@@ -367,4 +367,106 @@ mod tests {
         assert!(!a.intersects(&RectI::new(100, 0, 10, 10)));
         assert!(RectI::new(0, 0, 0, 10).is_empty());
     }
+
+    #[test]
+    fn negative_top_and_100_percent_monitor_roundtrips_at_seams() {
+        let top = monitor(
+            "display-top",
+            RectI::new(0, -1080, 1920, 1080),
+            RectI::new(0, -1080, 1920, 1040),
+            Dpi::new(96, 96),
+            false,
+        );
+        let layout = MonitorLayout {
+            monitors: vec![
+                top.clone(),
+                mixed_layout().monitors[0].clone(),
+                mixed_layout().monitors[1].clone(),
+            ],
+        };
+        assert_eq!(
+            top.logical_to_physical(RectI::new(0, 0, 1920, 1080)),
+            top.bounds
+        );
+        assert_eq!(
+            top.physical_to_logical(top.bounds),
+            RectI::new(0, 0, 1920, 1080)
+        );
+        let left = &layout.monitors[1];
+        let primary = &layout.monitors[2];
+        assert_eq!(
+            left.logical_to_physical(RectI::new(0, 0, 1280, 720))
+                .right(),
+            primary.bounds.x
+        );
+        assert_eq!(
+            top.logical_to_physical(RectI::new(0, 0, 1920, 1080))
+                .bottom(),
+            primary.bounds.y
+        );
+        assert_eq!(
+            layout.virtual_bounds(),
+            Some(RectI::new(-1920, -1080, 4480, 2520))
+        );
+        let spanning = RectI::new(-960, 0, 1920, 540);
+        let left_part = spanning.intersection(&left.bounds).unwrap();
+        let right_part = spanning.intersection(&primary.bounds).unwrap();
+        assert_eq!(
+            left.physical_to_logical(left_part),
+            RectI::new(640, 0, 640, 360)
+        );
+        assert_eq!(
+            primary.physical_to_logical(right_part),
+            RectI::new(0, 0, 480, 270)
+        );
+        assert_eq!(left_part.right(), right_part.x);
+    }
+
+    #[test]
+    fn adjacent_logical_edges_stay_contiguous_across_supported_dpis() {
+        for dpi in [96u32, 120, 144, 168, 192] {
+            let monitor = monitor(
+                "display-rounding",
+                RectI::new(-2400, -900, 1920, 1080),
+                RectI::new(-2400, -860, 1920, 1040),
+                Dpi::new(dpi, dpi),
+                false,
+            );
+            for logical_x in [0, 1, 7, 333, 1279] {
+                let first = monitor.logical_to_physical(RectI::new(logical_x, 0, 1, 1));
+                let second = monitor.logical_to_physical(RectI::new(logical_x + 1, 0, 1, 1));
+                assert_eq!(first.right(), second.x, "dpi={dpi} logical_x={logical_x}");
+                assert!(first.width > 0 && second.width > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn clamp_keeps_a_window_straddling_the_mixed_dpi_seam_visible() {
+        let layout = mixed_layout();
+        let mostly_right = layout.clamp_to_work_area(RectI::new(-100, 20, 500, 300));
+        assert_eq!(mostly_right, RectI::new(0, 20, 500, 300));
+        assert_eq!(
+            layout
+                .monitor_at(PointI::new(mostly_right.x, mostly_right.y))
+                .unwrap()
+                .id,
+            "display-right"
+        );
+        let mostly_left = layout.clamp_to_work_area(RectI::new(-800, 20, 1000, 300));
+        assert_eq!(mostly_left, RectI::new(-1000, 20, 1000, 300));
+        assert_eq!(
+            layout
+                .monitor_at(PointI::new(mostly_left.x, mostly_left.y))
+                .unwrap()
+                .id,
+            "display-left"
+        );
+        let left_only = layout.clamp_to_work_area(RectI::new(-1800, 20, 1000, 300));
+        assert_eq!(left_only, RectI::new(-1800, 20, 1000, 300));
+        assert_eq!(
+            layout.monitor_at(PointI::new(-1300, 100)).unwrap().id,
+            "display-left"
+        );
+    }
 }

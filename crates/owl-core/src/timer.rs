@@ -28,7 +28,7 @@ pub enum TimerError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelfTimer {
-    remaining_ms: u64,
+    remaining: Duration,
     state: TimerState,
 }
 
@@ -38,7 +38,7 @@ impl SelfTimer {
             return Err(TimerError::InvalidDelay);
         }
         Ok(Self {
-            remaining_ms: (delay_seconds as u64) * 1_000,
+            remaining: Duration::from_secs(delay_seconds as u64),
             state: TimerState::Running,
         })
     }
@@ -53,7 +53,7 @@ impl SelfTimer {
     }
 
     pub fn remaining_ms(&self) -> u64 {
-        self.remaining_ms
+        self.remaining.as_millis().min(u128::from(u64::MAX)) as u64
     }
 
     /// Advance a monotonic fake/real clock while running. Returns `true` on the
@@ -62,13 +62,12 @@ impl SelfTimer {
         if self.state != TimerState::Running {
             return false;
         }
-        let elapsed = delta.as_millis().min(u128::from(u64::MAX)) as u64;
-        if elapsed >= self.remaining_ms {
-            self.remaining_ms = 0;
+        if delta >= self.remaining {
+            self.remaining = Duration::ZERO;
             self.state = TimerState::Fired;
             true
         } else {
-            self.remaining_ms -= elapsed;
+            self.remaining -= delta;
             false
         }
     }
@@ -181,5 +180,31 @@ mod tests {
         );
         custom.screenshots.self_timer_seconds = 0;
         assert!(SelfTimer::from_settings(&custom).is_err());
+    }
+
+    #[test]
+    fn accumulates_sub_millisecond_time_without_loss() {
+        let mut timer = SelfTimer::start(5).unwrap();
+        for _ in 0..5_000 {
+            assert!(!timer.advance(Duration::from_micros(999)));
+        }
+        assert_eq!(timer.remaining_ms(), 5);
+        assert_eq!(timer.state(), TimerState::Running);
+        assert!(timer.advance(Duration::from_millis(5)));
+        assert_eq!(timer.state(), TimerState::Fired);
+    }
+
+    #[test]
+    fn sixty_hz_ticks_fire_at_the_correct_elapsed_time() {
+        let mut timer = SelfTimer::start(5).unwrap();
+        let tick = Duration::from_nanos(1_000_000_000 / 60);
+        let mut false_ticks = 0;
+        while !timer.advance(tick) {
+            false_ticks += 1;
+            assert!(false_ticks < 400, "60Hz timer never fired");
+        }
+        assert_eq!(false_ticks, 300);
+        assert_eq!(timer.state(), TimerState::Fired);
+        assert!(!timer.advance(tick));
     }
 }

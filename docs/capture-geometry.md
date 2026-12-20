@@ -52,7 +52,10 @@ and empty rectangles are excluded. Handles are opaque local identifiers; no
 Tauri command accepts handles as privileged input.
 
 Tauri commands `list_monitors` and `list_windows` return these serializable
-snapshots. Non-Windows builds return a typed unsupported error. The platform
+snapshots. Both are async commands using `spawn_blocking`, so Win32 enumeration
+and cross-process metadata queries never run on the Tauri main thread. Cheap
+visibility/minimized/cloak/tool/bounds filters run before title, class or icon
+queries. Non-Windows builds return a typed unsupported error. The platform
 layer never captures pixels.
 
 ## Self-timer semantics
@@ -62,8 +65,9 @@ states. `start(delay_seconds)` accepts integers `1..=3600`; zero, negative and
 overlong values return `TimerError::InvalidDelay`. `from_settings(&Settings)`
 uses the saved validated `screenshots.self_timer_seconds`.
 
-`advance(Duration)` is the only clock input. While running it subtracts elapsed
-milliseconds, clamps overshoot to zero, and returns `true` exactly once on the
+`advance(Duration)` is the only clock input. While running it subtracts exact
+`Duration` time (no sub-millisecond truncation, including 60Hz tick cadences),
+clamps overshoot to zero, and returns `true` exactly once on the
 transition to `Fired`. Paused/cancelled/fired timers ignore further advances;
 `pause`, `resume`, `cancel` are pure boolean transitions. Tests use explicit
 `Duration` values (no sleeps/wall-clock flakes) for exact fire, overshoot,

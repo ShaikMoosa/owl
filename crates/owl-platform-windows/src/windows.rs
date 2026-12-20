@@ -25,14 +25,29 @@ pub struct WindowCandidate {
     pub tool_window: bool,
 }
 
+/// Cheap predicates use only local metadata and must run before title/class/icon
+/// queries, which can block on another process's message loop.
+pub(crate) fn passes_cheap_filters(
+    visible: bool,
+    minimized: bool,
+    cloaked: bool,
+    own_process: bool,
+    tool_window: bool,
+    bounds: RectI,
+) -> bool {
+    visible && !minimized && !cloaked && !own_process && !tool_window && !bounds.is_empty()
+}
+
 pub fn is_capturable_window(candidate: &WindowCandidate) -> bool {
     let window = &candidate.geometry;
-    window.visible
-        && !window.minimized
-        && !window.bounds.is_empty()
-        && !candidate.cloaked
-        && !candidate.own_process
-        && !candidate.tool_window
+    passes_cheap_filters(
+        window.visible,
+        window.minimized,
+        candidate.cloaked,
+        candidate.own_process,
+        candidate.tool_window,
+        window.bounds,
+    )
 }
 
 /// Keep capturable windows in top-to-bottom z-order and assign dense z indices.
@@ -184,6 +199,16 @@ mod imp {
             // SAFETY: reading window style bits is valid for an enumerated HWND.
             let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
             let tool_window = style & WS_EX_TOOLWINDOW.0 != 0;
+            if !passes_cheap_filters(
+                visible,
+                minimized,
+                cloaked,
+                own_process,
+                tool_window,
+                bounds,
+            ) {
+                continue;
+            }
             // SAFETY: GetWindow returns Err/no owner when there is no owner.
             let owner_hwnd = unsafe { GetWindow(hwnd, GW_OWNER) }
                 .ok()

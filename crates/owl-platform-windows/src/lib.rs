@@ -95,6 +95,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cheap_filters_reject_windows_before_metadata_queries() {
+        let bounds = RectI::new(0, 0, 800, 600);
+        assert!(crate::windows::passes_cheap_filters(
+            true, false, false, false, false, bounds
+        ));
+        assert!(!crate::windows::passes_cheap_filters(
+            false, false, false, false, false, bounds
+        ));
+        assert!(!crate::windows::passes_cheap_filters(
+            true, true, false, false, false, bounds
+        ));
+        assert!(!crate::windows::passes_cheap_filters(
+            true, false, true, false, false, bounds
+        ));
+        assert!(!crate::windows::passes_cheap_filters(
+            true, false, false, true, false, bounds
+        ));
+        assert!(!crate::windows::passes_cheap_filters(
+            true, false, false, false, true, bounds
+        ));
+        assert!(!crate::windows::passes_cheap_filters(
+            true,
+            false,
+            false,
+            false,
+            false,
+            RectI::new(0, 0, 0, 1)
+        ));
+    }
+
     #[cfg(windows)]
     #[test]
     fn enumerates_at_least_one_monitor() {

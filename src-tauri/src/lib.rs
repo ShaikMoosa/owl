@@ -37,13 +37,19 @@ fn describe_action(id: String) -> Result<ActionDescriptor, String> {
 }
 
 #[tauri::command]
-fn list_monitors() -> Result<Vec<owl_core::geometry::MonitorGeometry>, String> {
-    owl_platform_windows::list_monitors().map_err(|error| error.to_string())
+async fn list_monitors() -> Result<Vec<owl_core::geometry::MonitorGeometry>, String> {
+    tauri::async_runtime::spawn_blocking(owl_platform_windows::list_monitors)
+        .await
+        .map_err(|error| format!("monitor enumeration task failed: {error}"))?
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn list_windows() -> Result<Vec<owl_platform_windows::WindowGeometry>, String> {
-    owl_platform_windows::list_windows().map_err(|error| error.to_string())
+async fn list_windows() -> Result<Vec<owl_platform_windows::WindowGeometry>, String> {
+    tauri::async_runtime::spawn_blocking(owl_platform_windows::list_windows)
+        .await
+        .map_err(|error| format!("window enumeration task failed: {error}"))?
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -401,12 +407,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn platform_commands_return_real_snapshots() {
-        assert!(!list_monitors().unwrap().is_empty());
-        assert!(
-            list_windows()
-                .unwrap()
-                .iter()
-                .all(|window| !window.bounds.is_empty())
-        );
+        let monitors = tauri::async_runtime::block_on(list_monitors()).unwrap();
+        let windows = tauri::async_runtime::block_on(list_windows()).unwrap();
+        assert!(!monitors.is_empty());
+        assert!(windows.iter().all(|window| !window.bounds.is_empty()));
     }
 }
