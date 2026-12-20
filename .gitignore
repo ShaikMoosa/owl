@@ -1,9 +1,12 @@
 node_modules/
 target/
+src-tauri/gen/
 dist/
 .vite/
 .turbo/
 *.log
+*.tsbuildinfo
+*.pdb
 .DS_Store
 Thumbs.db
 .idea/

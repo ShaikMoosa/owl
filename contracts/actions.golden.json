@@ -1,0 +1,181 @@
+{
+  "schemaVersion": 1,
+  "actions": [
+    {
+      "id": "capture.all_in_one",
+      "label": "Open All-In-One capture",
+      "description": "Open the capture bar and choose a capture mode.",
+      "category": "capture",
+      "defaultAccelerator": "Ctrl+Alt+Space",
+      "mutatesData": false
+    },
+    {
+      "id": "capture.area",
+      "label": "Capture area",
+      "description": "Select a region of the desktop to capture.",
+      "category": "capture",
+      "defaultAccelerator": "Ctrl+Shift+4",
+      "mutatesData": true
+    },
+    {
+      "id": "capture.previous_area",
+      "label": "Capture previous area",
+      "description": "Repeat the last area capture on the same display.",
+      "category": "capture",
+      "defaultAccelerator": "Ctrl+Shift+5",
+      "mutatesData": true
+    },
+    {
+      "id": "capture.fullscreen",
+      "label": "Capture fullscreen",
+      "description": "Capture the display under the pointer.",
+      "category": "capture",
+      "defaultAccelerator": "Ctrl+Shift+3",
+      "mutatesData": true
+    },
+    {
+      "id": "capture.window",
+      "label": "Capture window",
+      "description": "Select a window, including occluded content.",
+      "category": "capture",
+      "defaultAccelerator": "Ctrl+Shift+6",
+      "mutatesData": true
+    },
+    {
+      "id": "capture.scrolling",
+      "label": "Scrolling capture",
+      "description": "Capture content beyond the visible fold and stitch it.",
+      "category": "capture",
+      "defaultAccelerator": "Ctrl+Shift+7",
+      "mutatesData": true
+    },
+    {
+      "id": "capture.timer",
+      "label": "Timed capture",
+      "description": "Start a configurable countdown before capturing.",
+      "category": "capture",
+      "defaultAccelerator": "Ctrl+Shift+T",
+      "mutatesData": true
+    },
+    {
+      "id": "capture.text",
+      "label": "Capture text",
+      "description": "Recognise on-device text from a screen region.",
+      "category": "capture",
+      "defaultAccelerator": null,
+      "mutatesData": false
+    },
+    {
+      "id": "record.video",
+      "label": "Record video",
+      "description": "Record a region, window or display to MP4/GIF or Studio.",
+      "category": "recording",
+      "defaultAccelerator": "Ctrl+Shift+V",
+      "mutatesData": true
+    },
+    {
+      "id": "record.gif",
+      "label": "Record GIF",
+      "description": "Record a short clip directly to an optimised GIF.",
+      "category": "recording",
+      "defaultAccelerator": "Ctrl+Shift+G",
+      "mutatesData": true
+    },
+    {
+      "id": "record.studio",
+      "label": "Record in Studio Mode",
+      "description": "Start a signal-recording session editable after capture.",
+      "category": "recording",
+      "defaultAccelerator": "Ctrl+Shift+S",
+      "mutatesData": true
+    },
+    {
+      "id": "overlay.copy",
+      "label": "Copy capture",
+      "description": "Copy the latest capture to the clipboard.",
+      "category": "overlay",
+      "defaultAccelerator": null,
+      "mutatesData": false
+    },
+    {
+      "id": "overlay.save",
+      "label": "Save capture",
+      "description": "Save the latest capture to the configured export folder.",
+      "category": "overlay",
+      "defaultAccelerator": "Ctrl+S",
+      "mutatesData": true
+    },
+    {
+      "id": "overlay.annotate",
+      "label": "Annotate capture",
+      "description": "Open the latest still capture in the image editor.",
+      "category": "overlay",
+      "defaultAccelerator": null,
+      "mutatesData": true
+    },
+    {
+      "id": "overlay.pin",
+      "label": "Pin to screen",
+      "description": "Create an always-on-top pinned window from the capture.",
+      "category": "overlay",
+      "defaultAccelerator": "Ctrl+Shift+P",
+      "mutatesData": true
+    },
+    {
+      "id": "overlay.upload",
+      "label": "Upload to Owl Cloud",
+      "description": "Explicitly queue the capture for cloud upload.",
+      "category": "overlay",
+      "defaultAccelerator": null,
+      "mutatesData": true
+    },
+    {
+      "id": "history.open",
+      "label": "Open capture history",
+      "description": "Open searchable local capture history.",
+      "category": "library",
+      "defaultAccelerator": "Ctrl+Alt+H",
+      "mutatesData": false
+    },
+    {
+      "id": "overlay.hide",
+      "label": "Hide overlays",
+      "description": "Temporarily hide Quick Access and other Owl overlays.",
+      "category": "overlay",
+      "defaultAccelerator": null,
+      "mutatesData": false
+    },
+    {
+      "id": "editor.annotate",
+      "label": "Open Annotate",
+      "description": "Open the image annotation workspace.",
+      "category": "editor",
+      "defaultAccelerator": null,
+      "mutatesData": false
+    },
+    {
+      "id": "editor.studio",
+      "label": "Open Studio editor",
+      "description": "Open the video editing workspace.",
+      "category": "editor",
+      "defaultAccelerator": null,
+      "mutatesData": false
+    },
+    {
+      "id": "settings.open",
+      "label": "Open Owl settings",
+      "description": "Open preferences, optionally on a specific section.",
+      "category": "preferences",
+      "defaultAccelerator": "Ctrl+,",
+      "mutatesData": false
+    },
+    {
+      "id": "app.quit",
+      "label": "Quit Owl",
+      "description": "Exit the tray agent after finishing active work.",
+      "category": "app",
+      "defaultAccelerator": null,
+      "mutatesData": false
+    }
+  ]
+}
