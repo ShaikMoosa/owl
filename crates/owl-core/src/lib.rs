@@ -4,3 +4,6 @@
 //! tray menu, shortcuts, IPC and automation surfaces.
 
 pub mod actions;
+pub mod blob_store;
+pub mod settings;
+pub mod shortcuts;
