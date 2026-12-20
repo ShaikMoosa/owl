@@ -1,0 +1,132 @@
+/* Owl — Desktop Capture OS
+   An original system for fast capture, careful privacy and finished stories. */
+/* Inter — SIL Open Font License 1.1. Vendored for deterministic desktop builds. */
+@font-face { font-family: "Inter"; src: url("../assets/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+/* /dsh-fonts */
+:root {
+  color-scheme: dark;
+
+  /* Midnight surfaces */
+  --ink-1000: #050913;
+  --ink-950: #070c18;
+  --ink-900: #0b1324;
+  --ink-850: #0e182b;
+  --ink-800: #121e35;
+  --ink-750: #17253e;
+  --ink-700: #1d3050;
+  --ink-600: #2c4470;
+  --ink-500: #415e8a;
+
+  /* Paper surfaces */
+  --paper-50: #fbfcfe;
+  --paper-100: #f5f7fb;
+  --paper-150: #eef2f7;
+  --paper-200: #e7edf5;
+  --paper-300: #d9e2ed;
+  --paper-400: #b6c4d6;
+
+  /* Brand spectrum */
+  --cobalt: #3568f0;
+  --cobalt-bright: #6a94ff;
+  --cobalt-deep: #2a56cf;
+  --iris: #8a72ff;
+  --aqua: #57d5f5;
+  --coral: #ff766a;
+  --mint: #43daa6;
+  --amber: #ffbd61;
+
+  /* Semantic aliases — dark is the default studio canvas */
+  --color-bg: var(--ink-950);
+  --color-surface: var(--ink-850);
+  --color-surface-2: var(--ink-800);
+  --color-surface-3: var(--ink-750);
+  --color-text: #f3f7ff;
+  --color-text-soft: #c8d4e7;
+  --color-muted: #92a5c0;
+  --color-faint: #6f84a2;
+  --color-line: #22344f;
+  --color-line-soft: #182740;
+  --color-primary: var(--cobalt);
+  --color-primary-hover: var(--cobalt-bright);
+  --color-primary-ink: #ffffff;
+  --color-primary-soft: #162b53;
+  --color-success: var(--mint);
+  --color-warning: var(--amber);
+  --color-danger: var(--coral);
+  --color-accent: var(--aqua);
+
+  --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 24px;
+  --text-2xl: 32px;
+  --text-3xl: 46px;
+  --text-4xl: 64px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-2xl: 28px;
+  --radius-full: 999px;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / .22), 0 4px 12px rgb(0 0 0 / .12);
+  --shadow-md: 0 10px 30px rgb(0 0 0 / .28), 0 2px 6px rgb(0 0 0 / .18);
+  --shadow-lg: 0 30px 80px -12px rgb(0 0 0 / .56), 0 8px 22px rgb(0 0 0 / .25);
+  --highlight: inset 0 1px 0 rgb(255 255 255 / .06);
+
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-sheet: 320ms;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --ease-sheet: cubic-bezier(.32, .72, 0, 1);
+  --ease-spring: cubic-bezier(.34, 1.4, .64, 1);
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: var(--paper-100);
+  --color-surface: #ffffff;
+  --color-surface-2: var(--paper-150);
+  --color-surface-3: var(--paper-200);
+  --color-text: #13223c;
+  --color-text-soft: #384b67;
+  --color-muted: #687b96;
+  --color-faint: #8c9bb0;
+  --color-line: #dce4ee;
+  --color-line-soft: #edf1f6;
+  --color-primary: #3768f0;
+  --color-primary-hover: #2c58d6;
+  --color-primary-ink: #ffffff;
+  --color-primary-soft: #eaf0ff;
+  --color-success: #0d9d72;
+  --color-warning: #b36a0c;
+  --color-danger: #da514c;
+  --color-accent: #0e8bab;
+  --shadow-sm: 0 1px 2px rgb(31 53 86 / .06), 0 2px 6px rgb(31 53 86 / .05);
+  --shadow-md: 0 4px 12px rgb(31 53 86 / .08), 0 12px 32px rgb(31 53 86 / .08);
+  --shadow-lg: 0 2px 6px rgb(31 53 86 / .06), 0 24px 56px -12px rgb(31 53 86 / .18);
+  --highlight: inset 0 1px 0 rgb(255 255 255 / .8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur: 0ms; --dur-sheet: 0ms; }
+}
