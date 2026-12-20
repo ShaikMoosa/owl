@@ -10,3 +10,4 @@ pub mod diagnostics;
 pub mod geometry;
 pub mod settings;
 pub mod shortcuts;
+pub mod timer;
