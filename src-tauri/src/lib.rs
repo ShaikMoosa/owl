@@ -37,6 +37,16 @@ fn describe_action(id: String) -> Result<ActionDescriptor, String> {
 }
 
 #[tauri::command]
+fn list_monitors() -> Result<Vec<owl_core::geometry::MonitorGeometry>, String> {
+    owl_platform_windows::list_monitors().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_windows() -> Result<Vec<owl_platform_windows::WindowGeometry>, String> {
+    owl_platform_windows::list_windows().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn shortcut_defaults() -> Vec<ShortcutBinding> {
     default_bindings()
 }
@@ -296,6 +306,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_actions,
             describe_action,
+            list_monitors,
+            list_windows,
             shortcut_defaults,
             active_shortcuts,
             apply_shortcuts,
@@ -383,6 +395,18 @@ mod tests {
                 .unwrap()
                 .policy,
             DeepLinkPolicy::RequiresConfirmation
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn platform_commands_return_real_snapshots() {
+        assert!(!list_monitors().unwrap().is_empty());
+        assert!(
+            list_windows()
+                .unwrap()
+                .iter()
+                .all(|window| !window.bounds.is_empty())
         );
     }
 }
