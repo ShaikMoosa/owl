@@ -20,6 +20,7 @@
         "minHeight": 720,
         "resizable": true,
         "center": true,
+        "skipTaskbar": true,
         "backgroundColor": "#070c18"
       }
     ],

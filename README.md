@@ -5,10 +5,13 @@ intentional annotation, privacy-first redaction, Studio recording, and optional
 Cloud review. This repository is the implementation source of truth; product
 requirements and delivery tickets live in Hoopoe project **OWL**.
 
-> **Current slice: foundation preview.** The React shell, Owl design tokens,
-> command dock preview and Rust action registry are wired and tested. Native
-> screen capture, editors, recording, persistence and Cloud are planned in
-> Hoopoe and are not claimed by this scaffold.
+> **Current slice: native platform foundation.** The React shell and Owl design
+> tokens are wired to a Rust action registry, tray menu, launch-at-login,
+> single-instance activation and global shortcut registration. The Rust core
+> now includes versioned settings, a content-addressed blob store with
+> integrity/GC/lineage and shortcut conflict planning. Native screen capture,
+> editors, recording, full persistence/credential wiring and Cloud remain
+> planned in Hoopoe and are not claimed yet.
 
 ![Owl foundation preview](foundation-preview.png)
 
@@ -17,6 +20,8 @@ requirements and delivery tickets live in Hoopoe project **OWL**.
 - **Desktop:** Tauri v2 (Rust host, minimal capability allowlist)
 - **Renderer:** React 19 + Vite 8 + strict TypeScript
 - **Core contracts:** Rust workspace crate `owl-core`, independent of Tauri
+- **Native integrations:** system tray/menu, single-instance, autostart and global shortcuts
+- **Local core:** atomic settings store + BLAKE3 blob store with lineage and GC
 - **Design system:** Inter, Midnight/Cobalt/Paper tokens from Owl Design Studio,
   Tabler outline icon subset (MIT)
 - **Tests:** Vitest + Testing Library (renderer), Cargo tests (Rust contract)
@@ -54,7 +59,7 @@ cargo check -p owl-desktop
 | `contracts/actions.golden.json` | Versioned action vocabulary snapshot exported from Rust |
 | `crates/owl-core/` | Platform-neutral domain: action registry and validation |
 | `src-tauri/` | Tauri app config, capabilities and IPC commands |
-| `docs/` | Architecture, ADRs, threat model, contract workflow |
+| `docs/` | Architecture, ADRs, threat model, native platform notes, contract workflow |
 | `.github/workflows/ci.yml` | Frontend, core and Windows desktop checks |
 
 ## Documentation
@@ -62,6 +67,7 @@ cargo check -p owl-desktop
 - [Engineering handbook](docs/README.md)
 - [Architecture](docs/architecture.md)
 - [Threat model](docs/security/threat-model.md)
+- [Native platform, settings, shortcuts and blob store](docs/native-platform.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 

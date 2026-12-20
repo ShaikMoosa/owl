@@ -37,7 +37,13 @@ Later engines live behind traits:
 
 ## Current slice
 
-The foundation PR provides the runnable shell, Owl tokens and accessible
+The first foundation PR provides the runnable shell, Owl tokens and accessible
 primitives, a Rust-owned action registry with snapshot tests, the Tauri
-boundary, and documentation/CI. Capture engines, persistence, recording and
+boundary, docs and CI.
+
+The native-platform follow-up adds a tray/menu-bar agent, single-instance
+activation, launch-at-login setting, global shortcut registration with rollback
+on conflict, a versioned settings service with corrupt-file recovery, and an
+immutable BLAKE3 blob store with atomic writes, integrity checks, lineage,
+backup and GC. Capture engines, full project repositories, recording and
 Cloud are intentionally not claimed yet; their Hoopoe tickets remain open.
