@@ -35,11 +35,11 @@
 
 **Interfaces:** `RectI { x:i32,y:i32,width:i32,height:i32 }` with `right/bottom/is_empty/intersection/contains/union/intersects`; `Dpi { x:u32,y:u32 }` with `scale_x/y`, `MonitorGeometry { id:String,device_name:String,bounds:RectI,work_area:RectI,dpi:Dpi,refresh_hz:Option<u32>,primary:bool }`, `MonitorLayout { monitors:Vec<MonitorGeometry> }` with `virtual_bounds`, `primary`, `monitor_at(PointI)`, `clamp_to_work_area(RectI) -> RectI`. Edge scaling uses integer `round_half_away(n/d)` separately on each edge.
 
-- [ ] **Step 1: Write failing tests** in `geometry.rs` `#[cfg(test)]`: `negative_origin_mixed_dpi_roundtrips_contiguously` (left `-1920..0` at 150%, right `0..2560` at 200%; adjacent logical edges map equal), `dpi_rounding_uses_edges_not_origin_plus_size`, `layout_finds_monitor_and_virtual_bounds`, `clamp_recovers_offscreen_window`, `intersection_union_and_contains`.
-- [ ] **Step 2: Run** `cargo test -p owl-core geometry`; expect missing module/types fail.
-- [ ] **Step 3: Implement** the signatures and minimal integer math; derive `Debug,Clone,PartialEq,Eq,Serialize,Deserialize` with camelCase fields.
-- [ ] **Step 4: Run** `cargo test -p owl-core geometry`; expect all geometry tests PASS.
-- [ ] **Step 5: Commit** `git add crates/owl-core/src/geometry.rs crates/owl-core/src/lib.rs && git commit -m "feat: add DPI-safe monitor geometry model"`.
+- [x] **Step 1: Write failing tests** in `geometry.rs` `#[cfg(test)]`: `negative_origin_mixed_dpi_roundtrips_contiguously` (left `-1920..0` at 150%, right `0..2560` at 200%; adjacent logical edges map equal), `dpi_rounding_uses_edges_not_origin_plus_size`, `layout_finds_monitor_and_virtual_bounds`, `clamp_recovers_offscreen_window`, `intersection_union_and_contains`.
+- [x] **Step 2: Run** `cargo test -p owl-core geometry`; expect missing module/types fail.
+- [x] **Step 3: Implement** the signatures and minimal integer math; derive `Debug,Clone,PartialEq,Eq,Serialize,Deserialize` with camelCase fields.
+- [x] **Step 4: Run** `cargo test -p owl-core geometry`; expect all geometry tests PASS.
+- [x] **Step 5: Commit** `git add crates/owl-core/src/geometry.rs crates/owl-core/src/lib.rs && git commit -m "feat: add DPI-safe monitor geometry model"`.
 
 ### Task 2: Deterministic self-timer
 
@@ -47,11 +47,11 @@
 
 **Interfaces:** `TimerState { Running,Paused,Cancelled,Fired }`; `TimerError` with invalid delay/max; `SelfTimer::start(delay_seconds:i64)->Result<Self,TimerError>`, `advance(Duration)->bool`, `pause()->bool`, `resume()->bool`, `cancel()->bool`, `remaining_ms()->u64`, `state()->TimerState`, `from_settings(&Settings)->Result<Self,TimerError>`.
 
-- [ ] **Step 1: Write failing tests** `rejects_non_positive_and_excessive_delay`, `fires_exactly_once_after_full_delay`, `advance_beyond_deadline_overshoot_is_clamped`, `pause_keeps_remaining_and_resume_continues`, `cancel_is_terminal`, `uses_saved_settings_delay`.
-- [ ] **Step 2: Run** `cargo test -p owl-core timer`; expect missing module/types fail.
-- [ ] **Step 3: Implement** pure state transitions, delay bound `1..=3600`, `remaining_ms` checked subtraction, `from_settings` uses `settings.screenshots.self_timer_seconds`.
-- [ ] **Step 4: Run** `cargo test -p owl-core timer`; expect PASS.
-- [ ] **Step 5: Commit** `git add crates/owl-core/src/timer.rs crates/owl-core/src/lib.rs && git commit -m "feat: add deterministic capture self-timer"`.
+- [x] **Step 1: Write failing tests** `rejects_non_positive_and_excessive_delay`, `fires_exactly_once_after_full_delay`, `advance_beyond_deadline_overshoot_is_clamped`, `pause_keeps_remaining_and_resume_continues`, `cancel_is_terminal`, `uses_saved_settings_delay`.
+- [x] **Step 2: Run** `cargo test -p owl-core timer`; expect missing module/types fail.
+- [x] **Step 3: Implement** pure state transitions, delay bound `1..=3600`, `remaining_ms` checked subtraction, `from_settings` uses `settings.screenshots.self_timer_seconds`.
+- [x] **Step 4: Run** `cargo test -p owl-core timer`; expect PASS.
+- [x] **Step 5: Commit** `git add crates/owl-core/src/timer.rs crates/owl-core/src/lib.rs && git commit -m "feat: add deterministic capture self-timer"`.
 
 ### Task 3: Windows monitor and window enumeration
 
@@ -59,17 +59,17 @@
 
 **Interfaces:** `PlatformError`; `list_monitors()->Result<Vec<MonitorGeometry>,PlatformError>`; `list_windows()->Result<Vec<WindowGeometry>,PlatformError>`; `WindowGeometry { hwnd:isize,title:String,class_name:String,owner_hwnd:Option<isize>,bounds:RectI,z_order:u32,visible:bool,minimized:bool,process_id:u32,icon_handle:Option<isize> }`; `is_capturable_window(fixture) -> bool` pure filter; Tauri commands `list_monitors`, `list_windows` returning snapshots.
 
-- [ ] **Step 1: Write failing pure filter tests** `filters_invisible_minimized_self_and_cloaked`, `keeps_visible_occluded_windows_in_z_order`; Windows-only smoke test `enumerates_at_least_one_monitor` and `window_rectangles_are_nonempty`.
-- [ ] **Step 2: Run** `cargo test -p owl-platform-windows`; expect crate not found / missing functions.
-- [ ] **Step 3: Implement** `#[cfg(windows)]` Win32 calls per design, `#[cfg(not(windows))]` typed unsupported errors; use DWM extended bounds fallback; filter with current pid; monitor IDs from device name; refresh via `EnumDisplaySettingsW`; register workspace crate and Tauri commands.
-- [ ] **Step 4: Run** `cargo test -p owl-platform-windows` (Windows smoke) and `cargo check -p owl-desktop` (temporary muda workaround only, lockfile restored); expect PASS / compile.
-- [ ] **Step 5: Commit** `git add Cargo.toml Cargo.lock crates/owl-platform-windows src-tauri && git commit -m "feat: enumerate Windows monitors and top-level windows"`.
+- [x] **Step 1: Write failing pure filter tests** `filters_invisible_minimized_self_and_cloaked`, `keeps_visible_occluded_windows_in_z_order`; Windows-only smoke test `enumerates_at_least_one_monitor` and `window_rectangles_are_nonempty`.
+- [x] **Step 2: Run** `cargo test -p owl-platform-windows`; expect crate not found / missing functions.
+- [x] **Step 3: Implement** `#[cfg(windows)]` Win32 calls per design, `#[cfg(not(windows))]` typed unsupported errors; use DWM extended bounds fallback; filter with current pid; monitor IDs from device name; refresh via `EnumDisplaySettingsW`; register workspace crate and Tauri commands.
+- [x] **Step 4: Run** `cargo test -p owl-platform-windows` (Windows smoke) and `cargo check -p owl-desktop` (temporary muda workaround only, lockfile restored); expect PASS / compile.
+- [x] **Step 5: Commit** `git add Cargo.toml Cargo.lock crates/owl-platform-windows src-tauri && git commit -m "feat: enumerate Windows monitors and top-level windows"`.
 
 ### Task 4: Docs and full verification
 
 **Files:** modify `README.md`, `docs/architecture.md`; create `docs/capture-geometry.md`; plan checkboxes.
 
-- [ ] Document geometry rules, platform snapshot fields, timer semantics and Tauri commands.
-- [ ] Run `cargo fmt --all -- --check`, `cargo clippy -p owl-core --all-targets -- -D warnings`, `cargo test -p owl-core --all-targets`, `cargo test -p owl-platform-windows`, `npm run check`.
-- [ ] Run Open Code Review delegation preview on committed diff; inspect changed files and report manual smoke caveats.
-- [ ] Push branch and open PR against `main` with issue keys, evidence and limitations; update Hoopoe `SMO-353`/`SMO-358` to In Review and `SMO-349` partial only if placement helper is actually added.
+- [x] Document geometry rules, platform snapshot fields, timer semantics and Tauri commands.
+- [x] Run `cargo fmt --all -- --check`, `cargo clippy -p owl-core --all-targets -- -D warnings`, `cargo test -p owl-core --all-targets`, `cargo test -p owl-platform-windows`, `npm run check`.
+- [x] Run Open Code Review delegation preview on committed diff; inspect changed files and report manual smoke caveats.
+- [x] Push branch and open PR against `main` with issue keys, evidence and limitations; update Hoopoe `SMO-353`/`SMO-358` to In Review and `SMO-349` partial only if placement helper is actually added.
