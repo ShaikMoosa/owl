@@ -5,5 +5,7 @@
 
 pub mod actions;
 pub mod blob_store;
+pub mod deep_link;
+pub mod diagnostics;
 pub mod settings;
 pub mod shortcuts;

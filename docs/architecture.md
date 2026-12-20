@@ -47,3 +47,8 @@ on conflict, a versioned settings service with corrupt-file recovery, and an
 immutable BLAKE3 blob store with atomic writes, integrity checks, lineage,
 backup and GC. Capture engines, full project repositories, recording and
 Cloud are intentionally not claimed yet; their Hoopoe tickets remain open.
+
+The automation/support follow-up adds `owl://v1` parsing/encoding with policy
+confirmation, Tauri cold/warm deep-link delivery, OS-vault credentials with
+settings import/export/reset commands, and redacted rotating diagnostics with
+panic containment and opt-in export bundles.

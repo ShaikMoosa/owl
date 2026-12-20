@@ -6,6 +6,8 @@
 use owl_core::actions::{
     ActionCategory, ActionDescriptor, DispatchError, find, registry, validate_action,
 };
+use owl_core::deep_link::{DeepLinkPolicy, DeepLinkRequest, parse_deep_link};
+use owl_core::settings::{LoadOutcome, Settings, SettingsStore};
 use owl_core::shortcuts::{Accelerator, ShortcutBinding, default_bindings, validate_bindings};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -13,6 +15,7 @@ use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
+use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
 #[derive(Default)]
@@ -70,6 +73,69 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> 
     manager
         .is_enabled()
         .map_err(|error| format!("Could not read launch-at-login state: {error}"))
+}
+
+#[tauri::command]
+fn load_settings(store: tauri::State<'_, SettingsStore>) -> LoadOutcome {
+    store.load_or_recover()
+}
+
+#[tauri::command]
+fn save_settings(
+    app: AppHandle,
+    store: tauri::State<'_, SettingsStore>,
+    settings: Settings,
+) -> Result<LoadOutcome, String> {
+    store.save(&settings).map_err(|error| error.to_string())?;
+    let _ = app.emit("owl://settings-changed", &settings);
+    Ok(store.load_or_recover())
+}
+
+#[tauri::command]
+fn import_settings(
+    app: AppHandle,
+    store: tauri::State<'_, SettingsStore>,
+    json: String,
+) -> Result<LoadOutcome, String> {
+    let settings = store
+        .import_json(json.as_bytes())
+        .map_err(|error| error.to_string())?;
+    let _ = app.emit("owl://settings-changed", &settings);
+    Ok(store.load_or_recover())
+}
+
+#[tauri::command]
+fn export_settings(store: tauri::State<'_, SettingsStore>) -> Result<String, String> {
+    let settings = store.load_or_recover().settings;
+    let bytes = SettingsStore::export_json(&settings).map_err(|error| error.to_string())?;
+    String::from_utf8(bytes).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn reset_settings(
+    app: AppHandle,
+    store: tauri::State<'_, SettingsStore>,
+) -> Result<LoadOutcome, String> {
+    let settings = store.reset().map_err(|error| error.to_string())?;
+    let _ = app.emit("owl://settings-changed", &settings);
+    Ok(store.load_or_recover())
+}
+
+#[tauri::command]
+fn resolve_deep_link(uri: String) -> Result<DeepLinkRequest, String> {
+    parse_deep_link(&uri).map_err(|error| error.to_string())
+}
+
+fn handle_deep_link<R: Runtime>(app: &AppHandle<R>, raw: &str) {
+    match parse_deep_link(raw) {
+        Ok(request) => {
+            if request.policy == DeepLinkPolicy::RequiresConfirmation {
+                show_main(app);
+            }
+            let _ = app.emit("owl://deep-link", request);
+        }
+        Err(error) => eprintln!("OWL_DEEPLINK_REJECTED {error}"),
+    }
 }
 
 fn install_shortcuts<R: Runtime>(
@@ -220,6 +286,7 @@ pub fn run() {
                 .arg("--hidden")
                 .build(),
         )
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(on_shortcut)
@@ -232,12 +299,35 @@ pub fn run() {
             shortcut_defaults,
             active_shortcuts,
             apply_shortcuts,
-            set_autostart_enabled
+            set_autostart_enabled,
+            load_settings,
+            save_settings,
+            import_settings,
+            export_settings,
+            reset_settings,
+            resolve_deep_link
         ])
         .setup(|app| {
             let handle = app.handle();
             if std::env::args().any(|argument| argument == "--hidden") {
                 hide_main(handle);
+            }
+            let settings_path = app.path().app_config_dir()?.join("settings.json");
+            app.manage(SettingsStore::new(settings_path));
+            #[cfg(all(debug_assertions, any(windows, target_os = "linux")))]
+            if let Err(error) = app.deep_link().register_all() {
+                eprintln!("OWL_DEEPLINK_WARNING could not register development scheme: {error}");
+            }
+            let deep_link_handle = handle.clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    handle_deep_link(&deep_link_handle, url.as_str());
+                }
+            });
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                for url in urls {
+                    handle_deep_link(handle, url.as_str());
+                }
             }
             let state = app.state::<ShortcutRuntimeState>();
             if let Err(error) = install_shortcuts(handle, &state, &default_bindings()) {
@@ -278,6 +368,21 @@ mod tests {
             parsed
                 .iter()
                 .all(|(id, _)| registry().iter().any(|action| action.id == id))
+        );
+    }
+
+    #[test]
+    fn deep_link_preview_uses_registry_and_rejects_unknown_actions() {
+        let request =
+            resolve_deep_link("owl://v1/capture.all_in_one?display=active&delay=2".into()).unwrap();
+        assert_eq!(request.action_id, "capture.all_in_one");
+        assert_eq!(request.policy, DeepLinkPolicy::Allowed);
+        assert!(resolve_deep_link("owl://v1/shell.exec".into()).is_err());
+        assert_eq!(
+            resolve_deep_link("owl://v1/overlay.upload?asset=shot_01".into())
+                .unwrap()
+                .policy,
+            DeepLinkPolicy::RequiresConfirmation
         );
     }
 }
