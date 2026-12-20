@@ -1,0 +1,10 @@
+node_modules/
+target/
+dist/
+.vite/
+.turbo/
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
