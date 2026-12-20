@@ -242,7 +242,8 @@ impl Settings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LoadOutcome {
     pub settings: Settings,
     /// Non-empty when the original file was corrupt and defaults were used.
@@ -318,6 +319,26 @@ impl SettingsStore {
         serde_json::to_value(settings)
             .map_err(|error| SettingsError::InvalidJson(error.to_string()))
     }
+
+    pub fn export_json(settings: &Settings) -> Result<Vec<u8>, SettingsError> {
+        settings.validate()?;
+        serde_json::to_vec_pretty(settings)
+            .map_err(|error| SettingsError::InvalidJson(error.to_string()))
+    }
+
+    /// Import validated JSON and persist it atomically. Older v0 input is
+    /// migrated; future versions and invalid values are rejected before save.
+    pub fn import_json(&self, bytes: &[u8]) -> Result<Settings, SettingsError> {
+        let settings = Settings::from_versioned_json(bytes)?;
+        self.save(&settings)?;
+        Ok(settings)
+    }
+
+    pub fn reset(&self) -> Result<Settings, SettingsError> {
+        let settings = Settings::default();
+        self.save(&settings)?;
+        Ok(settings)
+    }
 }
 
 /// Boundary for secrets (cloud tokens/license keys). Implementations must use
@@ -358,6 +379,53 @@ impl CredentialStore for MemoryCredentialStore {
     fn delete(&self, key: &str) -> Result<(), io::Error> {
         self.0.borrow_mut().remove(key);
         Ok(())
+    }
+}
+
+/// Production credential boundary backed by the OS vault
+/// (Windows Credential Manager, macOS Keychain, Secret Service on Linux).
+pub struct KeyringCredentialStore {
+    service: String,
+}
+
+impl KeyringCredentialStore {
+    pub const DEFAULT_SERVICE: &'static str = "sh.owl.desktop";
+
+    pub fn new(service: impl Into<String>) -> Self {
+        Self {
+            service: service.into(),
+        }
+    }
+
+    pub fn default_service() -> Self {
+        Self::new(Self::DEFAULT_SERVICE)
+    }
+
+    fn entry(&self, key: &str) -> Result<keyring::Entry, keyring::Error> {
+        keyring::Entry::new(&self.service, key)
+    }
+}
+
+impl CredentialStore for KeyringCredentialStore {
+    type Error = keyring::Error;
+
+    fn set(&self, key: &str, secret: &str) -> Result<(), keyring::Error> {
+        self.entry(key)?.set_password(secret)
+    }
+
+    fn get(&self, key: &str) -> Result<Option<String>, keyring::Error> {
+        match self.entry(key)?.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn delete(&self, key: &str) -> Result<(), keyring::Error> {
+        match self.entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -427,5 +495,44 @@ mod tests {
             settings.validate(),
             Err(SettingsError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn import_export_reset_never_include_credentials() {
+        let dir = test_tempdir();
+        let store = SettingsStore::new(dir.path().join("settings.json"));
+        let mut settings = Settings::default();
+        settings.general.launch_at_login = true;
+        let exported = SettingsStore::export_json(&settings).unwrap();
+        assert!(!String::from_utf8_lossy(&exported).contains("token"));
+        let restored = store.import_json(&exported).unwrap();
+        assert_eq!(restored, settings);
+        assert_eq!(store.reset().unwrap(), Settings::default());
+        assert!(store.import_json(br#"{"schemaVersion":99}"#).is_err());
+        let memory = MemoryCredentialStore::new();
+        memory.set("cloud.token", "not-in-settings").unwrap();
+        assert_eq!(
+            memory.get("cloud.token").unwrap().as_deref(),
+            Some("not-in-settings")
+        );
+        memory.delete("cloud.token").unwrap();
+        assert_eq!(memory.get("cloud.token").unwrap(), None);
+    }
+
+    #[test]
+    #[ignore = "writes a temporary entry to the OS credential vault"]
+    fn os_credential_vault_roundtrip() {
+        let store =
+            KeyringCredentialStore::new(format!("sh.owl.desktop.test.{}", std::process::id()));
+        let key = "credential-roundtrip";
+        let _ = store.delete(key);
+        assert_eq!(store.get(key).unwrap(), None);
+        store.set(key, "local-vault-smoke-secret").unwrap();
+        assert_eq!(
+            store.get(key).unwrap().as_deref(),
+            Some("local-vault-smoke-secret")
+        );
+        store.delete(key).unwrap();
+        assert_eq!(store.get(key).unwrap(), None);
     }
 }

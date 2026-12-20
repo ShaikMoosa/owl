@@ -38,7 +38,7 @@ engine ticket.
 Tests cover normalization, duplicates, disabled actions, rebind/reset/suspend,
 and backend conflict rollback.
 
-## Settings — PLT-06 foundation
+## Settings — PLT-06
 
 - `owl-core/src/settings.rs` defines typed v1 sections for general, screenshots,
   Quick Access, history and advanced/OCR preferences. Validation rejects
@@ -47,9 +47,16 @@ and backend conflict rollback.
   atomic (temp + sync + rename). `load_or_recover` returns defaults plus a
   diagnostic for corrupt files, so a bad settings file cannot brick the app.
 - `CredentialStore` is the boundary for secrets; settings/export never carry
-  tokens. The OS-vault implementation (Windows Credential Manager) and the
-  Settings UI wiring remain open under this ticket, so it stays **In Progress**
-  until those are implemented and integration-tested.
+  tokens. `KeyringCredentialStore` is backed by the OS vault (Windows Credential
+  Manager on Windows, Keychain on macOS, Secret Service on Linux). A Windows
+  vault round-trip was run locally with a temporary entry and cleaned up.
+- `import_json`, `export_json` and `reset` are atomic and ignore credential
+  material by construction. Tauri commands `load_settings`, `save_settings`,
+  `import_settings`, `export_settings` and `reset_settings` emit
+  `owl://settings-changed` after writes. Settings currently persist under the
+  app config directory as `settings.json`.
+- The Settings window controls/visual import-export section and typed TS bridge
+  remain UI follow-up; backend behavior is covered by core tests.
 
 ## Content-addressed blobs — DAT-02
 

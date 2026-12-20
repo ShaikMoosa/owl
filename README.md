@@ -7,11 +7,13 @@ requirements and delivery tickets live in Hoopoe project **OWL**.
 
 > **Current slice: native platform foundation.** The React shell and Owl design
 > tokens are wired to a Rust action registry, tray menu, launch-at-login,
-> single-instance activation and global shortcut registration. The Rust core
-> now includes versioned settings, a content-addressed blob store with
+> single-instance activation, global shortcut registration and an `owl://v1`
+> automation surface with confirmation policy. The Rust core now includes
+> versioned settings backed by the OS credential vault, redacted rotating
+> diagnostics with panic containment, a content-addressed blob store with
 > integrity/GC/lineage and shortcut conflict planning. Native screen capture,
-> editors, recording, full persistence/credential wiring and Cloud remain
-> planned in Hoopoe and are not claimed yet.
+> editors, recording, full UI wiring and Cloud remain planned in Hoopoe and are
+> not claimed yet.
 
 ![Owl foundation preview](foundation-preview.png)
 
@@ -22,6 +24,7 @@ requirements and delivery tickets live in Hoopoe project **OWL**.
 - **Core contracts:** Rust workspace crate `owl-core`, independent of Tauri
 - **Native integrations:** system tray/menu, single-instance, autostart and global shortcuts
 - **Local core:** atomic settings store + BLAKE3 blob store with lineage and GC
+- **Automation and support:** versioned `owl://` links, redacted local diagnostics and opt-in bundles
 - **Design system:** Inter, Midnight/Cobalt/Paper tokens from Owl Design Studio,
   Tabler outline icon subset (MIT)
 - **Tests:** Vitest + Testing Library (renderer), Cargo tests (Rust contract)
@@ -68,6 +71,8 @@ cargo check -p owl-desktop
 - [Architecture](docs/architecture.md)
 - [Threat model](docs/security/threat-model.md)
 - [Native platform, settings, shortcuts and blob store](docs/native-platform.md)
+- [Deep links](docs/deep-links.md)
+- [Diagnostics](docs/diagnostics.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 
