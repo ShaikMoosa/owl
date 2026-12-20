@@ -37,6 +37,22 @@ fn describe_action(id: String) -> Result<ActionDescriptor, String> {
 }
 
 #[tauri::command]
+async fn list_monitors() -> Result<Vec<owl_core::geometry::MonitorGeometry>, String> {
+    tauri::async_runtime::spawn_blocking(owl_platform_windows::list_monitors)
+        .await
+        .map_err(|error| format!("monitor enumeration task failed: {error}"))?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn list_windows() -> Result<Vec<owl_platform_windows::WindowGeometry>, String> {
+    tauri::async_runtime::spawn_blocking(owl_platform_windows::list_windows)
+        .await
+        .map_err(|error| format!("window enumeration task failed: {error}"))?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn shortcut_defaults() -> Vec<ShortcutBinding> {
     default_bindings()
 }
@@ -296,6 +312,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_actions,
             describe_action,
+            list_monitors,
+            list_windows,
             shortcut_defaults,
             active_shortcuts,
             apply_shortcuts,
@@ -384,5 +402,14 @@ mod tests {
                 .policy,
             DeepLinkPolicy::RequiresConfirmation
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn platform_commands_return_real_snapshots() {
+        let monitors = tauri::async_runtime::block_on(list_monitors()).unwrap();
+        let windows = tauri::async_runtime::block_on(list_windows()).unwrap();
+        assert!(!monitors.is_empty());
+        assert!(windows.iter().all(|window| !window.bounds.is_empty()));
     }
 }

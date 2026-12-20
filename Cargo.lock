@@ -2580,6 +2580,7 @@ name = "owl-desktop"
 version = "0.1.0"
 dependencies = [
  "owl-core",
+ "owl-platform-windows",
  "serde",
  "serde_json",
  "tauri",
@@ -2588,6 +2589,16 @@ dependencies = [
  "tauri-plugin-deep-link",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
+]
+
+[[package]]
+name = "owl-platform-windows"
+version = "0.1.0"
+dependencies = [
+ "owl-core",
+ "serde",
+ "thiserror 2.0.21",
+ "windows",
 ]
 
 [[package]]

@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/obra/superpowers",
+  "version": "7.1.0",
+  "tag": "v7.1.0",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "sourcePath": "skills",
+  "destinationPath": ".agents/skills",
+  "vendoredOn": "2026-12-20",
+  "license": "MIT",
+  "localAdaptations": [
+    "Removed the superpowers: namespace prefix from skill references so DeepSeek Harness can resolve the plain kebab-case skill names.",
+    "Added using-superpowers/references/deepseek-harness-tools.md and listed it in using-superpowers/SKILL.md."
+  ]
+}

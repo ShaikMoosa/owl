@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/owl-core", "src-tauri"]
+members = ["crates/owl-core", "crates/owl-platform-windows", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

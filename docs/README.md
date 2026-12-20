@@ -13,6 +13,7 @@ language and assets. We do not ship CleanShot trademarks, artwork, copy or the
 - [Contract workflow](contracts.md) — how Rust owns the command vocabulary.
 - [Deep links](deep-links.md) — Owl URI grammar, policy and examples.
 - [Diagnostics](diagnostics.md) — redacted logs, panic containment and bundles.
+- [Capture geometry and self-timer](capture-geometry.md) — DPI-safe rectangles, Windows snapshots and deterministic countdown.
 - [Contributing](../CONTRIBUTING.md) — setup, tests and review expectations.
 
 ## Product context

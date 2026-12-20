@@ -11,7 +11,9 @@ requirements and delivery tickets live in Hoopoe project **OWL**.
 > automation surface with confirmation policy. The Rust core now includes
 > versioned settings backed by the OS credential vault, redacted rotating
 > diagnostics with panic containment, a content-addressed blob store with
-> integrity/GC/lineage and shortcut conflict planning. Native screen capture,
+> integrity/GC/lineage and shortcut conflict planning. The capture foundation
+> now exposes DPI-safe monitor geometry, live Windows monitor/top-level-window
+> snapshots and a deterministic self-timer. Native screen-pixel capture,
 > editors, recording, full UI wiring and Cloud remain planned in Hoopoe and are
 > not claimed yet.
 
@@ -23,6 +25,7 @@ requirements and delivery tickets live in Hoopoe project **OWL**.
 - **Renderer:** React 19 + Vite 8 + strict TypeScript
 - **Core contracts:** Rust workspace crate `owl-core`, independent of Tauri
 - **Native integrations:** system tray/menu, single-instance, autostart and global shortcuts
+- **Capture foundations:** `owl-core` geometry/timer + `owl-platform-windows` Win32 snapshots
 - **Local core:** atomic settings store + BLAKE3 blob store with lineage and GC
 - **Automation and support:** versioned `owl://` links, redacted local diagnostics and opt-in bundles
 - **Design system:** Inter, Midnight/Cobalt/Paper tokens from Owl Design Studio,
@@ -61,6 +64,7 @@ cargo check -p owl-desktop
 | `src/styles/` | Owl tokens and shared layout/theme |
 | `contracts/actions.golden.json` | Versioned action vocabulary snapshot exported from Rust |
 | `crates/owl-core/` | Platform-neutral domain: action registry and validation |
+| `crates/owl-platform-windows/` | Windows monitor/window enumeration snapshots |
 | `src-tauri/` | Tauri app config, capabilities and IPC commands |
 | `docs/` | Architecture, ADRs, threat model, native platform notes, contract workflow |
 | `.github/workflows/ci.yml` | Frontend, core and Windows desktop checks |
@@ -73,6 +77,7 @@ cargo check -p owl-desktop
 - [Native platform, settings, shortcuts and blob store](docs/native-platform.md)
 - [Deep links](docs/deep-links.md)
 - [Diagnostics](docs/diagnostics.md)
+- [Capture geometry and self-timer](docs/capture-geometry.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 

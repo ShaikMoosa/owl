@@ -7,9 +7,10 @@ it can be tested natively and reused for a later macOS port.
 ```text
 React renderer ── typed IPC invoke ── Tauri adapter (src-tauri)
                                           │
-                                          ▼
-                                  owl-core (Rust)
-                          commands · contracts · domain engines
+                      ┌───────────────────┴───────────────────┐
+                      ▼                                       ▼
+          owl-platform-windows (Win32)                 owl-core (Rust)
+          monitor/window snapshots              contracts · geometry · timer · storage
 
 Later engines live behind traits:
   capture · input telemetry · audio · OCR · encoding · storage
@@ -21,6 +22,7 @@ Later engines live behind traits:
 |---|---|---|
 | Renderer | `src/` | Accessible UI, local view state, calls typed bridge functions |
 | Native adapter | `src-tauri/` | Tauri configuration, capability allowlist, IPC commands |
+| Windows platform | `crates/owl-platform-windows/` | Win32 monitor/window snapshots and filtering |
 | Domain | `crates/owl-core/` | Platform-neutral contracts, validation, domain state machines |
 | Generated contract | `contracts/` | Reproducible renderer-friendly snapshot of Rust-owned vocabulary |
 | Product docs | `docs/` | Decisions, threat model and process |
@@ -52,3 +54,8 @@ The automation/support follow-up adds `owl://v1` parsing/encoding with policy
 confirmation, Tauri cold/warm deep-link delivery, OS-vault credentials with
 settings import/export/reset commands, and redacted rotating diagnostics with
 panic containment and opt-in export bundles.
+
+The capture-foundation follow-up adds integer DPI geometry, off-screen window
+recovery, Windows monitor/top-level-window enumeration and a deterministic
+self-timer. It does not capture pixels yet; capture modes will consume these
+snapshots in later Hoopoe tickets.
