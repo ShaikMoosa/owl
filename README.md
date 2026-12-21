@@ -80,6 +80,7 @@ cargo check -p owl-desktop
 - [Capture geometry and self-timer](docs/capture-geometry.md)
 - [Still-image codec and capture state machine](docs/capture-codec-state.md)
 - [Previous-area recapture policy](docs/previous-area-recapture.md)
+- [Quick Access controller](docs/quick-access-controller.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 
