@@ -213,9 +213,8 @@ mod tests {
             b: 0,
             a: 255,
         };
-        let bytes =
-            compose_collage_png_blocking(vec![first.clone(), second], 100, 50, 4, 4, color.clone())
-                .unwrap();
+        let bytes = compose_collage_png_blocking(vec![first.clone(), second], 100, 50, 4, 4, color)
+            .unwrap();
         let decoded = decode_still(&bytes, OutputFormat::Png, MAX_PIXELS).unwrap();
         assert_eq!((decoded.width, decoded.height), (100, 50));
         assert!(
@@ -224,10 +223,7 @@ mod tests {
                 .chunks_exact(4)
                 .any(|p| p[0] > 100 && p[1] < 100)
         );
-        assert!(
-            compose_collage_png_blocking(vec![first.clone()], 100, 50, 4, 4, color.clone())
-                .is_err()
-        );
+        assert!(compose_collage_png_blocking(vec![first.clone()], 100, 50, 4, 4, color).is_err());
         assert!(compose_collage_png_blocking(vec![first; 10], 100, 50, 4, 4, color).is_err());
     }
 }
