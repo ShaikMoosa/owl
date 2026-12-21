@@ -5,14 +5,17 @@
 
 pub mod actions;
 pub mod after_capture;
+pub mod annotation;
 pub mod blob_store;
 pub mod capture_state;
 pub mod codec;
+pub mod color_style;
 pub mod deep_link;
 pub mod diagnostics;
 pub mod export_save;
 pub mod geometry;
 pub mod history_retention;
+pub mod image_transform;
 pub mod overlay_behavior;
 pub mod pinned;
 pub mod previous_area;

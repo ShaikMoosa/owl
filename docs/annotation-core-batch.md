@@ -1,0 +1,26 @@
+# Annotation core batch
+
+Bundles ANN-01 (`SMO-381`), ANN-05 (`SMO-385`) and crop/resize/quarter-turn math for ANN-06 (`SMO-386`).
+
+## `owl-core::annotation`
+
+Serializable ImageProject: immutable source asset id/canvas, stable layer IDs,
+all requested layer kinds, transforms (position/size/rotation/opacity),
+visibility/lock/properties, selection and revision. AnnotationDocument snapshot
+undo/redo with same-layer move coalescing, content-based dirty tracking,
+mark_saved, locked source protection, failed-command no-mutation and
+render_plan filtering hidden layers. 100-layer test. Original source blob is
+only referenced by id and never edited. UI/canvas gestures/rendering remain follow-up.
+
+## `owl-core::color_style`
+
+RgbaColor parses/validates #RRGGBB and #RRGGBBAA, roundtrips lowercase hex.
+AnnotationStyle validates opacity 0..100 and stroke width 1..100. ColorPalette
+keeps MRU deduped recent colors (max 8) and saved palette with add/remove and
+serde persistence. Eyedropper and controls remain UI follow-up.
+
+## `owl-core::image_transform`
+
+Pure crop validation (non-empty physical rect fully inside bounds), aspect/free
+resize, clockwise quarter-turn dimension and point mapping. Flip/arbitrary-angle
+and pixel resampling are not implemented here; this is planning math only.
