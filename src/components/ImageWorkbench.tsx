@@ -59,11 +59,12 @@ export type BrandPreset = {
   customAspect?: { width: number; height: number };
 };
 export const BRAND_STORAGE_KEY = "owl.image-workbench.brand-preset.v1";
+export const BRAND_LIBRARY_STORAGE_KEY = "owl.image-workbench.brand-library.v1";
 const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24 };
+export type NamedBrandPreset = BrandPreset & { name: string };
 
-export function readBrandPreset(): BrandPreset | null {
-  try {
-    const raw = JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "null") as Partial<BrandPreset> | null;
+function parseBrandPreset(value: unknown): BrandPreset | null {
+  const raw = value as Partial<BrandPreset> | null;
     if (!raw || !Number.isInteger(raw.version) || (raw.version ?? 0) < 1) return null;
     if (raw.aspectId !== "custom" && !ASPECT_PRESETS.some((preset) => preset.id === raw.aspectId)) return null;
     if (raw.aspectId === "custom") {
@@ -73,14 +74,47 @@ export function readBrandPreset(): BrandPreset | null {
     if (!BACKGROUND_PAINTS.some((preset) => preset.id === raw.backgroundId)) return null;
     if (!Number.isInteger(raw.padding) || (raw.padding ?? -1) < 0 || (raw.padding ?? 257) > 256) return null;
     return raw as BrandPreset;
+}
+export function readBrandPreset(): BrandPreset | null {
+  try {
+    return parseBrandPreset(JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "null"));
   } catch {
     return null;
+  }
+}
+export function readBrandLibrary(): NamedBrandPreset[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BRAND_LIBRARY_STORAGE_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(raw)) return [];
+    const names = new Set<string>();
+    const presets: NamedBrandPreset[] = [];
+    for (const item of raw.slice(0, 20)) {
+      const candidate = item as { name?: unknown } | null;
+      if (!candidate || typeof candidate.name !== "string") continue;
+      const name = candidate.name.trim();
+      if (!name || name.length > 40 || names.has(name.toLowerCase())) continue;
+      const preset = parseBrandPreset(candidate);
+      if (!preset) continue;
+      names.add(name.toLowerCase());
+      presets.push({ ...preset, name });
+    }
+    return presets;
+  } catch {
+    return [];
   }
 }
 function persistBrand(preset: BrandPreset | null): boolean {
   try {
     if (preset) localStorage.setItem(BRAND_STORAGE_KEY, JSON.stringify(preset));
     else localStorage.removeItem(BRAND_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function persistBrandLibrary(library: NamedBrandPreset[]): boolean {
+  try {
+    localStorage.setItem(BRAND_LIBRARY_STORAGE_KEY, JSON.stringify(library));
     return true;
   } catch {
     return false;
@@ -97,14 +131,17 @@ function errorMessage(error: unknown): string {
  */
 export default function ImageWorkbench() {
   const [initialBrand] = useState(readBrandPreset);
+  const [initialLibrary] = useState(readBrandLibrary);
   const [original, setOriginal] = useState<number[] | null>(null);
   const [png, setPng] = useState<number[] | null>(null);
   const [undoStack, setUndoStack] = useState<number[][]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(initialBrand ? `Restored saved brand preset v${initialBrand.version}.` : "Choose a PNG capture, then apply a transform or padded background.");
   const [savedBrand, setSavedBrand] = useState<BrandPreset | null>(initialBrand);
+  const [brandLibrary, setBrandLibrary] = useState<NamedBrandPreset[]>(initialLibrary);
+  const [presetName, setPresetName] = useState("");
   const [brandHistory, setBrandHistory] = useState<BrandPreset[]>([]);
-  const [brandHighWater, setBrandHighWater] = useState(initialBrand?.version ?? 0);
+  const [brandHighWater, setBrandHighWater] = useState(Math.max(initialBrand?.version ?? 0, ...initialLibrary.map((preset) => preset.version), 0));
   const [aspectId, setAspectId] = useState<AspectId>(initialBrand?.aspectId ?? "original");
   const [customWidth, setCustomWidth] = useState(String(initialBrand?.customAspect?.width ?? 16));
   const [customHeight, setCustomHeight] = useState(String(initialBrand?.customAspect?.height ?? 9));
@@ -277,6 +314,60 @@ export default function ImageWorkbench() {
     setMessage(`Saved brand preset v${next.version}: ${selectedAspect.label}, ${selectedBackground.label}, ${padding} px.`);
   }
 
+  function saveNamedPreset() {
+    const name = presetName.trim();
+    if (!name || name.length > 40) {
+      setMessage("Enter a preset name between 1 and 40 characters.");
+      return;
+    }
+    const next: NamedBrandPreset = {
+      name,
+      version: brandHighWater + 1,
+      aspectId,
+      backgroundId,
+      padding,
+      customAspect: aspectId === "custom" && customAspect ? customAspect : undefined
+    };
+    if (!persistBrand(next)) {
+      setMessage("Could not save named preset: persistent storage is unavailable.");
+      return;
+    }
+    const existing = brandLibrary.findIndex((preset) => preset.name.toLowerCase() === name.toLowerCase());
+    const updated = existing >= 0
+      ? brandLibrary.map((preset, index) => index === existing ? next : preset)
+      : [...brandLibrary, next].slice(-20);
+    if (!persistBrandLibrary(updated)) {
+      persistBrand(savedBrand);
+      setMessage("Could not save named preset: preset library storage is unavailable.");
+      return;
+    }
+    setBrandLibrary(updated);
+    setBrandHistory((previous) => [...previous, savedBrand ?? DEFAULT_BRAND]);
+    setBrandHighWater(next.version);
+    setSavedBrand(next);
+    setMessage(`Saved named preset “${name}” v${next.version}.`);
+  }
+
+  function applyNamedPreset(preset: NamedBrandPreset) {
+    const persisted = restoreBrand(preset);
+    if (!persisted) {
+      setMessage("Applied the named preset in memory, but could not update persistent storage.");
+      return;
+    }
+    setPresetName(preset.name);
+    setMessage(`Applied named preset “${preset.name}” v${preset.version}.`);
+  }
+
+  function deleteNamedPreset(name: string) {
+    const updated = brandLibrary.filter((preset) => preset.name !== name);
+    if (!persistBrandLibrary(updated)) {
+      setMessage("Could not delete the named preset: preset library storage is unavailable.");
+      return;
+    }
+    setBrandLibrary(updated);
+    setMessage(`Deleted named preset “${name}”. The current style is unchanged.`);
+  }
+
   function applyCustomAspect() {
     const width = Number(customWidth);
     const height = Number(customHeight);
@@ -324,7 +415,6 @@ export default function ImageWorkbench() {
   function resetBrand() {
     const persisted = restoreBrand(DEFAULT_BRAND);
     setBrandHistory([]);
-    setBrandHighWater(0);
     setMessage(
       persisted
         ? "Reset aspect, paint and padding to built-in brand defaults."
@@ -408,6 +498,27 @@ export default function ImageWorkbench() {
         <Button size="sm" disabled={brandHistory.length === 0} onClick={undoBrand}>Undo style</Button>
         <Button size="sm" onClick={resetBrand}>Reset style</Button>
         <span>Preset v{savedBrand?.version ?? 0}</span>
+      </div>
+      <div className="info-card" style={{ marginTop: 16 }}>
+        <SectionLabel>NAMED BRAND PRESET LIBRARY</SectionLabel>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
+          <label>
+            <span>Preset name</span>
+            <input aria-label="Preset name" type="text" maxLength={40} value={presetName} onChange={(event) => setPresetName(event.target.value)} />
+          </label>
+          <Button size="sm" onClick={saveNamedPreset}>Save named preset</Button>
+        </div>
+        {brandLibrary.length > 0 && (
+          <ul aria-label="Named brand presets" style={{ marginTop: 12 }}>
+            {brandLibrary.map((preset) => (
+              <li key={preset.name} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
+                <span>{preset.name} · v{preset.version}{savedBrand?.version === preset.version ? " (active)" : ""}</span>
+                <Button size="sm" aria-label={`Apply ${preset.name}`} onClick={() => applyNamedPreset(preset)}>Apply</Button>
+                <Button size="sm" aria-label={`Delete ${preset.name}`} onClick={() => deleteNamedPreset(preset.name)}>Delete</Button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div role="group" aria-label="Image transform controls" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0" }}>

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import ImageWorkbench, { BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES } from "./ImageWorkbench";
+import ImageWorkbench, { BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES } from "./ImageWorkbench";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
@@ -267,5 +267,42 @@ describe("ImageWorkbench", () => {
     expect(screen.getByLabelText("Custom aspect width")).toHaveValue(21);
     expect(screen.getByLabelText("Custom aspect height")).toHaveValue(9);
     expect(screen.getByText("Custom 21:9")).toBeInTheDocument();
+  });
+
+  it("saves, lists, applies, deletes and reloads multiple named brand presets", () => {
+    const first = render(<ImageWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "Save named preset" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Enter a preset name");
+    fireEvent.click(screen.getByRole("button", { name: "Paper" }));
+    fireEvent.change(screen.getByLabelText("Background padding"), { target: { value: "64" } });
+    fireEvent.change(screen.getByLabelText("Preset name"), { target: { value: "Report" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save named preset" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Saved named preset “Report” v1");
+    expect(screen.getByRole("list", { name: "Named brand presets" })).toHaveTextContent("Report · v1 (active)");
+
+    fireEvent.change(screen.getByLabelText("Preset name"), { target: { value: "Social" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ocean gradient" }));
+    fireEvent.click(screen.getByRole("button", { name: "16:9" }));
+    fireEvent.change(screen.getByLabelText("Background padding"), { target: { value: "32" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save named preset" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Saved named preset “Social” v2");
+    expect(JSON.parse(localStorage.getItem(BRAND_LIBRARY_STORAGE_KEY) ?? "[]")).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Report" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Applied named preset “Report” v1");
+    expect(screen.getByRole("button", { name: "Paper" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Background padding")).toHaveValue("64");
+    expect(screen.getByRole("list", { name: "Named brand presets" })).toHaveTextContent("Report · v1 (active)");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Social" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Deleted named preset “Social”");
+    expect(screen.queryByRole("button", { name: "Apply Social" })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(BRAND_LIBRARY_STORAGE_KEY) ?? "[]")).toHaveLength(1);
+    first.unmount();
+
+    render(<ImageWorkbench />);
+    expect(screen.getByRole("status")).toHaveTextContent("Restored saved brand preset v1");
+    expect(screen.getByRole("list", { name: "Named brand presets" })).toHaveTextContent("Report · v1");
+    expect(screen.queryByRole("button", { name: "Apply Social" })).not.toBeInTheDocument();
   });
 });
