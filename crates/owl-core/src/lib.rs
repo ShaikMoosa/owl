@@ -25,6 +25,7 @@ pub mod previous_area;
 pub mod project_journal;
 pub mod quick_access;
 pub mod recording_preflight;
+pub mod recording_signals;
 pub mod recording_state;
 pub mod settings;
 pub mod shortcuts;
