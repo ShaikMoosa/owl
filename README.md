@@ -83,6 +83,7 @@ cargo check -p owl-desktop
 - [Quick Access controller](docs/quick-access-controller.md)
 - [After-capture automation](docs/after-capture-automation.md)
 - [Overlay positioning and behavior](docs/overlay-behavior.md)
+- [Export naming and atomic save](docs/export-save-service.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 
