@@ -49,9 +49,15 @@ const COLLAGE_OPTIONS = {
 };
 type CollageInput = { name: string; bytes: number[] };
 export const MAX_COLLAGE_INPUT_BYTES = 16 * 1024 * 1024;
-type AspectId = (typeof ASPECT_PRESETS)[number]["id"];
+type AspectId = (typeof ASPECT_PRESETS)[number]["id"] | "custom";
 type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"];
-export type BrandPreset = { version: number; aspectId: AspectId; backgroundId: BackgroundId; padding: number };
+export type BrandPreset = {
+  version: number;
+  aspectId: AspectId;
+  backgroundId: BackgroundId;
+  padding: number;
+  customAspect?: { width: number; height: number };
+};
 export const BRAND_STORAGE_KEY = "owl.image-workbench.brand-preset.v1";
 const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24 };
 
@@ -59,7 +65,11 @@ export function readBrandPreset(): BrandPreset | null {
   try {
     const raw = JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "null") as Partial<BrandPreset> | null;
     if (!raw || !Number.isInteger(raw.version) || (raw.version ?? 0) < 1) return null;
-    if (!ASPECT_PRESETS.some((preset) => preset.id === raw.aspectId)) return null;
+    if (raw.aspectId !== "custom" && !ASPECT_PRESETS.some((preset) => preset.id === raw.aspectId)) return null;
+    if (raw.aspectId === "custom") {
+      const custom = raw.customAspect;
+      if (!custom || !Number.isInteger(custom.width) || !Number.isInteger(custom.height) || custom.width < 1 || custom.height < 1 || custom.width > 20_000 || custom.height > 20_000) return null;
+    }
     if (!BACKGROUND_PAINTS.some((preset) => preset.id === raw.backgroundId)) return null;
     if (!Number.isInteger(raw.padding) || (raw.padding ?? -1) < 0 || (raw.padding ?? 257) > 256) return null;
     return raw as BrandPreset;
@@ -96,7 +106,12 @@ export default function ImageWorkbench() {
   const [brandHistory, setBrandHistory] = useState<BrandPreset[]>([]);
   const [brandHighWater, setBrandHighWater] = useState(initialBrand?.version ?? 0);
   const [aspectId, setAspectId] = useState<AspectId>(initialBrand?.aspectId ?? "original");
-  const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
+  const [customWidth, setCustomWidth] = useState(String(initialBrand?.customAspect?.width ?? 16));
+  const [customHeight, setCustomHeight] = useState(String(initialBrand?.customAspect?.height ?? 9));
+  const [customAspect, setCustomAspect] = useState<{ width: number; height: number } | null>(initialBrand?.aspectId === "custom" ? initialBrand.customAspect ?? null : null);
+  const selectedAspect = aspectId === "custom" && customAspect
+    ? { id: "custom", label: `${customAspect.width}:${customAspect.height}`, aspect: customAspect }
+    : ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
   const [backgroundId, setBackgroundId] = useState<BackgroundId>(initialBrand?.backgroundId ?? "midnight");
   const selectedBackground = BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
   const [padding, setPadding] = useState(initialBrand?.padding ?? 24);
@@ -249,7 +264,8 @@ export default function ImageWorkbench() {
       version: brandHighWater + 1,
       aspectId,
       backgroundId,
-      padding
+      padding,
+      customAspect: aspectId === "custom" && customAspect ? customAspect : undefined
     };
     if (!persistBrand(next)) {
       setMessage("Could not save brand preset: persistent storage is unavailable.");
@@ -261,10 +277,27 @@ export default function ImageWorkbench() {
     setMessage(`Saved brand preset v${next.version}: ${selectedAspect.label}, ${selectedBackground.label}, ${padding} px.`);
   }
 
+  function applyCustomAspect() {
+    const width = Number(customWidth);
+    const height = Number(customHeight);
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 20_000 || height > 20_000) {
+      setMessage("Custom aspect dimensions must be whole numbers between 1 and 20,000.");
+      return;
+    }
+    setCustomAspect({ width, height });
+    setAspectId("custom");
+    setMessage(`Custom aspect ${width}:${height} selected.`);
+  }
+
   function restoreBrand(preset: BrandPreset): boolean {
     setAspectId(preset.aspectId);
     setBackgroundId(preset.backgroundId);
     setPadding(preset.padding);
+    if (preset.aspectId === "custom" && preset.customAspect) {
+      setCustomAspect(preset.customAspect);
+      setCustomWidth(String(preset.customAspect.width));
+      setCustomHeight(String(preset.customAspect.height));
+    }
     if (preset.version === 0) {
       setSavedBrand(null);
       return persistBrand(null);
@@ -351,6 +384,19 @@ export default function ImageWorkbench() {
             {preset.label}
           </button>
         ))}
+      </div>
+      <div role="group" aria-label="Custom aspect ratio" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
+        <label>
+          <span>Custom width</span>
+          <input aria-label="Custom aspect width" type="number" min={1} max={20_000} value={customWidth} onChange={(event) => setCustomWidth(event.target.value)} />
+        </label>
+        <span>:</span>
+        <label>
+          <span>Custom height</span>
+          <input aria-label="Custom aspect height" type="number" min={1} max={20_000} value={customHeight} onChange={(event) => setCustomHeight(event.target.value)} />
+        </label>
+        <Button size="sm" onClick={applyCustomAspect}>Apply custom aspect</Button>
+        {customAspect && <span>Custom {customAspect.width}:{customAspect.height}</span>}
       </div>
       <label style={{ display: "inline-flex", gap: 10, alignItems: "center", marginTop: 12 }}>
         <span>Background padding</span>

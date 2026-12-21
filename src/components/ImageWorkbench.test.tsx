@@ -240,4 +240,32 @@ describe("ImageWorkbench", () => {
     expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("2. b.png");
     expect(screen.queryByRole("button", { name: "Undo collage edit" })).not.toBeInTheDocument();
   });
+
+  it("validates, applies and persists custom aspect-ratio dimensions", async () => {
+    const first = render(<ImageWorkbench />);
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("Custom aspect width"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply custom aspect" }));
+    expect(screen.getByRole("status")).toHaveTextContent("whole numbers between 1 and 20,000");
+    fireEvent.change(screen.getByLabelText("Custom aspect width"), { target: { value: "21" } });
+    fireEvent.change(screen.getByLabelText("Custom aspect height"), { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply custom aspect" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Custom aspect 21:9 selected");
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(pixels, expect.objectContaining({ aspect: { width: 21, height: 9 } }))
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("21:9 aspect");
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "{}")).toMatchObject({
+      aspectId: "custom",
+      customAspect: { width: 21, height: 9 }
+    });
+    first.unmount();
+    render(<ImageWorkbench />);
+    expect(screen.getByLabelText("Custom aspect width")).toHaveValue(21);
+    expect(screen.getByLabelText("Custom aspect height")).toHaveValue(9);
+    expect(screen.getByText("Custom 21:9")).toBeInTheDocument();
+  });
 });
