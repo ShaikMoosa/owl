@@ -122,4 +122,38 @@ describe("ImageWorkbench", () => {
     expect(screen.getByRole("button", { name: "Compose collage" })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("Removed a.png");
   });
+
+  it("sends the selected gradient or solid background paint to Rust", async () => {
+    render(<ImageWorkbench />);
+    const ocean = screen.getByRole("button", { name: "Ocean gradient" });
+    expect(ocean).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(ocean);
+    expect(ocean).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(
+        pixels,
+        expect.objectContaining({
+          paint: {
+            Gradient: {
+              start: { r: 11, g: 35, b: 71, a: 255 },
+              end: { r: 53, g: 104, b: 240, a: 255 },
+              angle_degrees: 135
+            }
+          }
+        })
+      )
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("24 px Ocean gradient padded background");
+    fireEvent.click(screen.getByRole("button", { name: "Paper" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenLastCalledWith(
+        [5, 6, 7, 8],
+        expect.objectContaining({ paint: { Solid: { r: 244, g: 240, b: 228, a: 255 } } })
+      )
+    );
+  });
 });

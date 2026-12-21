@@ -34,11 +34,13 @@ export type TransformOp =
   | "FlipVertical"
   | { RotateFree: number };
 
+export type RgbaColor = { r: number; g: number; b: number; a: number };
+export type BackgroundPaint =
+  | { Solid: RgbaColor }
+  | { Gradient: { start: RgbaColor; end: RgbaColor; angle_degrees: number } }
+  | { Wallpaper: { preset: string } };
 export type BackgroundStyle = {
-  paint:
-    | { Solid: { r: number; g: number; b: number; a: number } }
-    | { Gradient: { start: unknown; end: unknown; angle_degrees: number } }
-    | { Wallpaper: { preset: string } };
+  paint: BackgroundPaint;
   padding: number;
   shadow: boolean;
   corner_radius: number;

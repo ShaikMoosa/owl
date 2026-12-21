@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
-import type { BackgroundStyle, TransformOp } from "../lib/bridge";
+import type { BackgroundPaint, BackgroundStyle, TransformOp } from "../lib/bridge";
 import { Button, Icon, SectionLabel } from "./ui";
 
 const PADDING_STYLE: BackgroundStyle = {
@@ -17,6 +17,29 @@ export const ASPECT_PRESETS = [
   { id: "classic", label: "4:3", aspect: { width: 4, height: 3 } },
   { id: "portrait", label: "9:16", aspect: { width: 9, height: 16 } }
 ] as const;
+export const BACKGROUND_PAINTS = [
+  {
+    id: "midnight",
+    label: "Midnight",
+    paint: { Solid: { r: 7, g: 12, b: 24, a: 255 } }
+  },
+  {
+    id: "ocean",
+    label: "Ocean gradient",
+    paint: {
+      Gradient: {
+        start: { r: 11, g: 35, b: 71, a: 255 },
+        end: { r: 53, g: 104, b: 240, a: 255 },
+        angle_degrees: 135
+      }
+    }
+  },
+  {
+    id: "paper",
+    label: "Paper",
+    paint: { Solid: { r: 244, g: 240, b: 228, a: 255 } }
+  }
+] as const satisfies readonly { id: string; label: string; paint: BackgroundPaint }[];
 const COLLAGE_OPTIONS = {
   width: 1200,
   height: 600,
@@ -42,6 +65,8 @@ export default function ImageWorkbench() {
   const [message, setMessage] = useState("Choose a PNG capture, then apply a transform or padded background.");
   const [aspectId, setAspectId] = useState<(typeof ASPECT_PRESETS)[number]["id"]>("original");
   const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
+  const [backgroundId, setBackgroundId] = useState<(typeof BACKGROUND_PAINTS)[number]["id"]>("midnight");
+  const selectedBackground = BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
   const [collageInputs, setCollageInputs] = useState<CollageInput[]>([]);
   const previewUrl = useMemo(() => {
     if (!png || typeof URL.createObjectURL !== "function") return null;
@@ -93,11 +118,12 @@ export default function ImageWorkbench() {
     try {
       const result = await composeBackgroundPng(png, {
         ...PADDING_STYLE,
+        paint: selectedBackground.paint,
         aspect: selectedAspect.aspect
       });
       setUndoStack((previous) => [...previous, png]);
       setPng(result);
-      setMessage(`Added a 24 px Midnight padded background (${selectedAspect.label} aspect) around the current image.`);
+      setMessage(`Added a 24 px ${selectedBackground.label} padded background (${selectedAspect.label} aspect) around the current image.`);
     } catch (error) {
       setMessage(`Background composition failed: ${errorMessage(error)}`);
     } finally {
@@ -206,6 +232,13 @@ export default function ImageWorkbench() {
       <div role="group" aria-label="Aspect ratio presets" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0 0" }}>
         {ASPECT_PRESETS.map((preset) => (
           <button key={preset.id} type="button" className={`dock-tool ${preset.id === aspectId ? "is-active" : ""}`.trim()} aria-pressed={preset.id === aspectId} onClick={() => setAspectId(preset.id)}>
+            {preset.label}
+          </button>
+        ))}
+      </div>
+      <div role="group" aria-label="Background paint presets" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0 0" }}>
+        {BACKGROUND_PAINTS.map((preset) => (
+          <button key={preset.id} type="button" className={`dock-tool ${preset.id === backgroundId ? "is-active" : ""}`.trim()} aria-pressed={preset.id === backgroundId} onClick={() => setBackgroundId(preset.id)}>
             {preset.label}
           </button>
         ))}
