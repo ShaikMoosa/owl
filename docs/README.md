@@ -25,6 +25,7 @@ language and assets. We do not ship CleanShot trademarks, artwork, copy or the
 - [Annotation core batch](annotation-core-batch.md) — scene graph/undo, colors/palette and transform math.
 - [In-progress batch](in-progress-batch.md) — complete pixel transforms, clipboard payload formats, window recipe descriptors.
 - [Export services batch](export-services-batch.md) — EXP-02 settings/planner and EXP-04 job queue manager.
+- [Recording core batch](recording-core-batch.md) — REC-01 preflight/remediation and REC-02 recording state machine.
 - [Contributing](../CONTRIBUTING.md) — setup, tests and review expectations.
 
 ## Product context

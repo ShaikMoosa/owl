@@ -89,6 +89,7 @@ cargo check -p owl-desktop
 - [Annotation core batch](docs/annotation-core-batch.md)
 - [In-progress batch](docs/in-progress-batch.md)
 - [Export services batch](docs/export-services-batch.md)
+- [Recording core batch](docs/recording-core-batch.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 
