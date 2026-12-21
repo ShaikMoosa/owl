@@ -29,7 +29,8 @@ Delivering → Archived`.
 
 - `CaptureMachine::new(now_ms)` takes an injected monotonic clock. Transition
   methods take `now_ms` and record milliseconds per stage; `total_ms(now)` is
-  elapsed from construction.
+  elapsed from construction. `timing_snapshot(now)` includes live current-stage
+  time while active, freezes at Archived, and guarantees stage sum == total.
 - `begin_selection`, `confirm_selection`, `capture_succeeded`,
   `processing_succeeded`, `begin_delivery`, `finish_delivery` implement the
   forward path. `capture_failed`/`retry_capture` and

@@ -1,7 +1,7 @@
 //! Deterministic still-image encoding and derivative thumbnails.
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageFormat, RgbaImage};
+use image::{DynamicImage, ImageFormat, ImageReader, RgbaImage};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -21,33 +21,48 @@ pub enum CodecError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawImage {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
 }
 
 impl RawImage {
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, CodecError> {
-        if width == 0 || height == 0 {
-            return Err(CodecError::InvalidDimensions);
-        }
-        let pixels = width
-            .checked_mul(height)
-            .ok_or(CodecError::InvalidDimensions)?;
-        let expected = usize::try_from(pixels.checked_mul(4).ok_or(CodecError::InvalidDimensions)?)
-            .map_err(|_| CodecError::InvalidDimensions)?;
-        if rgba.len() != expected {
-            return Err(CodecError::PixelLength {
-                expected,
-                actual: rgba.len(),
-            });
-        }
+        validate_layout(width, height, rgba.len())?;
         Ok(Self {
             width,
             height,
             rgba,
         })
     }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+    pub fn into_rgba(self) -> Vec<u8> {
+        self.rgba
+    }
+}
+
+fn validate_layout(width: u32, height: u32, actual: usize) -> Result<(), CodecError> {
+    if width == 0 || height == 0 {
+        return Err(CodecError::InvalidDimensions);
+    }
+    let pixels = width
+        .checked_mul(height)
+        .ok_or(CodecError::InvalidDimensions)?;
+    let expected = usize::try_from(pixels.checked_mul(4).ok_or(CodecError::InvalidDimensions)?)
+        .map_err(|_| CodecError::InvalidDimensions)?;
+    if actual != expected {
+        return Err(CodecError::PixelLength { expected, actual });
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +133,7 @@ pub struct DecodedStill {
 }
 
 pub fn encode_still(raw: &RawImage, options: &EncodeOptions) -> Result<EncodedStill, CodecError> {
+    validate_layout(raw.width, raw.height, raw.rgba.len())?;
     let pixels = u64::from(raw.width) * u64::from(raw.height);
     if pixels > options.max_pixels {
         return Err(CodecError::PixelLimit {
@@ -187,11 +203,12 @@ pub fn decode_still(
     format: OutputFormat,
     max_pixels: u64,
 ) -> Result<DecodedStill, CodecError> {
-    let image = image::load_from_memory_with_format(bytes, format.image_format())?;
-    let (width, height) = (image.width(), image.height());
+    let reader = ImageReader::with_format(std::io::Cursor::new(bytes), format.image_format());
+    let (width, height) = reader.into_dimensions()?;
     if u64::from(width) * u64::from(height) > max_pixels {
         return Err(CodecError::PixelLimit { limit: max_pixels });
     }
+    let image = image::load_from_memory_with_format(bytes, format.image_format())?;
     let rgba = image.to_rgba8().into_raw();
     let has_alpha = rgba.chunks_exact(4).any(|pixel| pixel[3] < 255);
     Ok(DecodedStill {
@@ -341,6 +358,29 @@ mod tests {
         assert!(matches!(
             decode_still(&png.bytes, OutputFormat::Png, 5),
             Err(CodecError::PixelLimit { .. })
+        ));
+        assert!(decode_still(&png.bytes, OutputFormat::Png, 6).is_ok());
+    }
+
+    #[test]
+    fn encode_revalidates_layout_for_internal_struct_literals() {
+        let overlong = RawImage {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 17],
+        };
+        assert!(matches!(
+            encode_still(&overlong, &EncodeOptions::new(OutputFormat::Png)),
+            Err(CodecError::PixelLength { .. })
+        ));
+        let zero = RawImage {
+            width: 0,
+            height: 2,
+            rgba: vec![],
+        };
+        assert!(matches!(
+            encode_still(&zero, &EncodeOptions::new(OutputFormat::Png)),
+            Err(CodecError::InvalidDimensions)
         ));
     }
 }

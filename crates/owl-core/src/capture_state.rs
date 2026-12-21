@@ -50,6 +50,12 @@ pub struct DeliveryEffects {
     pub effects: Vec<CaptureEffect>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimingSnapshot {
+    pub stages: BTreeMap<CaptureStage, u64>,
+    pub total_ms: u64,
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum TransitionError {
     #[error("cannot {operation} while capture is {stage:?}")]
@@ -104,6 +110,22 @@ impl CaptureMachine {
     }
     pub fn total_ms(&self, now_ms: u64) -> u64 {
         now_ms.saturating_sub(self.started_at)
+    }
+
+    /// Includes live current-stage elapsed while active; freezes once Archived.
+    pub fn timing_snapshot(&self, now_ms: u64) -> TimingSnapshot {
+        let mut stages = self.timings.clone();
+        if self.stage == CaptureStage::Archived {
+            return TimingSnapshot {
+                stages,
+                total_ms: self.stage_started_at.saturating_sub(self.started_at),
+            };
+        }
+        *stages.entry(self.stage).or_default() += now_ms.saturating_sub(self.stage_started_at);
+        TimingSnapshot {
+            stages,
+            total_ms: now_ms.saturating_sub(self.started_at),
+        }
     }
 
     fn enter(&mut self, next: CaptureStage, now_ms: u64) {
@@ -285,6 +307,9 @@ mod tests {
         assert_eq!(m.stage(), CaptureStage::Ready);
         assert_eq!(m.asset(), Some(&asset()));
         m.begin_delivery(225).unwrap();
+        let mid = m.timing_snapshot(250);
+        assert_eq!(mid.total_ms, 250);
+        assert_eq!(mid.stages.values().sum::<u64>(), 250);
         let delivered = m.finish_delivery(325).unwrap();
         assert_eq!(m.stage(), CaptureStage::Archived);
         assert_eq!(delivered.asset, asset());
@@ -316,6 +341,10 @@ mod tests {
         assert_eq!(timings[&CaptureStage::Ready], 10);
         assert_eq!(timings[&CaptureStage::Delivering], 100);
         assert_eq!(timings.values().sum::<u64>(), 325);
+        let snapshot = m.timing_snapshot(999);
+        assert_eq!(snapshot.total_ms, 325);
+        assert_eq!(snapshot.stages, *m.timings());
+        assert_eq!(snapshot.stages.values().sum::<u64>(), snapshot.total_ms);
     }
 
     #[test]
