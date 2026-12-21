@@ -20,6 +20,7 @@ language and assets. We do not ship CleanShot trademarks, artwork, copy or the
 - [After-capture automation](after-capture-automation.md) — per-trigger ordered action pipeline and idempotent resume.
 - [Overlay behavior](overlay-behavior.md) — work-area placement, stacking, timeout and hide/restore.
 - [Export naming and atomic save](export-save-service.md) — deterministic templates, overwrite policies, collision-safe writes.
+- [Persistence batch](persistence-batch.md) — retention/purge policy and crash-safe project journal.
 - [Contributing](../CONTRIBUTING.md) — setup, tests and review expectations.
 
 ## Product context
