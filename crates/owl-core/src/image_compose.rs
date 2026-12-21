@@ -3,6 +3,7 @@ use crate::background_style::{BackgroundPaint, BackgroundStyle};
 use crate::codec::RawImage;
 use crate::collage::CollageLayout;
 use crate::color_style::RgbaColor;
+use crate::geometry::RectI;
 use crate::vector_shapes::{VectorShape, VectorShapeKind};
 
 fn rgba(c: RgbaColor) -> [u8; 4] {
@@ -32,14 +33,94 @@ fn blend_over(dst: &mut [u8], src: &[u8; 4]) {
     }
     dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
+fn rounded_contains(px: f32, py: f32, width: i32, height: i32, radius: i32) -> bool {
+    if px < 0.0 || py < 0.0 || px >= width as f32 || py >= height as f32 {
+        return false;
+    }
+    let radius = radius.max(0).min(width / 2).min(height / 2) as f32;
+    if radius <= 0.0 {
+        return true;
+    }
+    let w = width as f32;
+    let h = height as f32;
+    let center = if px < radius && py < radius {
+        Some((radius, radius))
+    } else if px > w - radius && py < radius {
+        Some((w - radius, radius))
+    } else if px < radius && py > h - radius {
+        Some((radius, h - radius))
+    } else if px > w - radius && py > h - radius {
+        Some((w - radius, h - radius))
+    } else {
+        None
+    };
+    match center {
+        Some((cx, cy)) => (px - cx).powi(2) + (py - cy).powi(2) <= radius * radius,
+        None => true,
+    }
+}
+fn blur_mask(mask: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let radius = radius.clamp(1, 32);
+    let denominator = (radius * 2 + 1) as u64;
+    let mut horizontal = vec![0u8; mask.len()];
+    let mut prefix = vec![0u64; width + 1];
+    for y in 0..height {
+        prefix[0] = 0;
+        for x in 0..width {
+            prefix[x + 1] = prefix[x] + u64::from(mask[y * width + x]);
+        }
+        for x in 0..width {
+            let lo = x.saturating_sub(radius);
+            let hi = (x + radius + 1).min(width);
+            horizontal[y * width + x] = ((prefix[hi] - prefix[lo]) / denominator) as u8;
+        }
+    }
+    let mut blurred = vec![0u8; mask.len()];
+    let mut column = vec![0u64; height + 1];
+    for x in 0..width {
+        column[0] = 0;
+        for y in 0..height {
+            column[y + 1] = column[y] + u64::from(horizontal[y * width + x]);
+        }
+        for y in 0..height {
+            let lo = y.saturating_sub(radius);
+            let hi = (y + radius + 1).min(height);
+            blurred[y * width + x] = ((column[hi] - column[lo]) / denominator) as u8;
+        }
+    }
+    blurred
+}
+fn shadow_mask(width: usize, height: usize, rect: RectI, corner_radius: i32) -> Vec<u8> {
+    let mut mask = vec![0u8; width * height];
+    let x0 = rect.x;
+    let y0 = rect.y + 12;
+    if rect.width <= 0 || rect.height <= 0 {
+        return mask;
+    }
+    let start_y = y0.max(0);
+    let end_y = y0.saturating_add(rect.height).min(height as i32);
+    let start_x = x0.max(0);
+    let end_x = x0.saturating_add(rect.width).min(width as i32);
+    for y in start_y..end_y {
+        for x in start_x..end_x {
+            if rounded_contains(
+                (x - x0) as f32 + 0.5,
+                (y - y0) as f32 + 0.5,
+                rect.width,
+                rect.height,
+                corner_radius,
+            ) {
+                mask[y as usize * width + x as usize] = 255;
+            }
+        }
+    }
+    blur_mask(&mask, width, height, 10)
+}
 
 pub fn render_background(
     source: &RawImage,
     style: &BackgroundStyle,
 ) -> Result<RawImage, &'static str> {
-    if style.shadow || style.corner_radius > 0 {
-        return Err("shadow and rounded-corner rasterization are not implemented");
-    }
     if matches!(&style.paint, BackgroundPaint::Wallpaper { .. }) {
         return Err("wallpaper preset rasterization is not implemented");
     }
@@ -72,10 +153,31 @@ pub fn render_background(
             canvas[(y * cw + x) * 4..(y * cw + x) * 4 + 4].copy_from_slice(&color);
         }
     }
+    if style.shadow {
+        let mask = shadow_mask(cw, ch, layout.source_rect, style.corner_radius as i32);
+        for (index, value) in mask.iter().enumerate() {
+            if *value == 0 {
+                continue;
+            }
+            let shadow = [0u8, 0, 0, ((u16::from(*value) * 100) / 255) as u8];
+            blend_over(&mut canvas[index * 4..index * 4 + 4], &shadow);
+        }
+    }
     let origin_x = layout.source_rect.x.max(0) as usize;
     let origin_y = layout.source_rect.y.max(0) as usize;
     for sy in 0..source.height() as usize {
         for sx in 0..source.width() as usize {
+            if style.corner_radius > 0
+                && !rounded_contains(
+                    sx as f32 + 0.5,
+                    sy as f32 + 0.5,
+                    source.width() as i32,
+                    source.height() as i32,
+                    style.corner_radius as i32,
+                )
+            {
+                continue;
+            }
             let (dx, dy) = (origin_x + sx, origin_y + sy);
             if dx >= cw || dy >= ch {
                 continue;
@@ -529,8 +631,50 @@ mod tests {
                     ..style.clone()
                 }
             )
-            .is_err()
+            .is_ok()
         );
+    }
+    #[test]
+    fn shadow_and_rounded_corners_render_without_touching_the_source() {
+        let source = raw(8, 8, [255, 0, 0, 255]);
+        let baseline = BackgroundStyle {
+            paint: BackgroundPaint::Solid(RgbaColor {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255,
+            }),
+            padding: 10,
+            ..Default::default()
+        };
+        let rounded = BackgroundStyle {
+            corner_radius: 4,
+            ..baseline.clone()
+        };
+        let out = render_background(&source, &rounded).unwrap();
+        let pixel = |image: &RawImage, x: usize, y: usize| {
+            let index = (y * image.width() as usize + x) * 4;
+            [
+                image.rgba()[index],
+                image.rgba()[index + 1],
+                image.rgba()[index + 2],
+            ]
+        };
+        assert_eq!(pixel(&out, 10, 10), [255, 255, 255]);
+        assert_eq!(pixel(&out, 14, 14), [255, 0, 0]);
+        let without_shadow = render_background(&source, &baseline).unwrap();
+        let shadowed = render_background(
+            &source,
+            &BackgroundStyle {
+                shadow: true,
+                corner_radius: 4,
+                ..baseline
+            },
+        )
+        .unwrap();
+        assert_eq!(pixel(&without_shadow, 14, 21), [255, 255, 255]);
+        assert!(pixel(&shadowed, 14, 21)[0] < 255);
+        assert_eq!(source.rgba(), raw(8, 8, [255, 0, 0, 255]).rgba());
     }
     #[test]
     fn arrow_preserves_drag_direction_ellipse_strokes_and_opacity_is_honored() {

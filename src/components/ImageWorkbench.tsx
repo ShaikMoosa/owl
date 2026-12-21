@@ -141,12 +141,14 @@ export type BrandPreset = {
   padding: number;
   customAspect?: { width: number; height: number };
   alignment: AlignmentId;
+  shadow: boolean;
+  cornerRadius: number;
 };
 export const BRAND_STORAGE_KEY = "owl.image-workbench.brand-preset.v1";
 export const BRAND_LIBRARY_STORAGE_KEY = "owl.image-workbench.brand-library.v1";
 export const AUTO_APPLY_STORAGE_KEY = "owl.image-workbench.auto-apply.v1";
 export const RECENT_BACKGROUNDS_STORAGE_KEY = "owl.image-workbench.recent-backgrounds.v1";
-const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24, alignment: "center" };
+const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24, alignment: "center", shadow: false, cornerRadius: 0 };
 export type NamedBrandPreset = BrandPreset & { name: string };
 
 function parseBrandPreset(value: unknown): BrandPreset | null {
@@ -161,7 +163,10 @@ function parseBrandPreset(value: unknown): BrandPreset | null {
     if (!Number.isInteger(raw.padding) || (raw.padding ?? -1) < 0 || (raw.padding ?? 257) > 256) return null;
     const alignment = raw.alignment ?? "center";
     if (!ALIGNMENT_PRESETS.some((preset) => preset.id === alignment)) return null;
-    return { ...raw, alignment } as BrandPreset;
+    const shadow = raw.shadow ?? false;
+    const cornerRadius = raw.cornerRadius ?? 0;
+    if (typeof shadow !== "boolean" || !Number.isInteger(cornerRadius) || cornerRadius < 0 || cornerRadius > 256) return null;
+    return { ...raw, alignment, shadow, cornerRadius } as BrandPreset;
 }
 export function readBrandPreset(): BrandPreset | null {
   try {
@@ -310,6 +315,8 @@ export default function ImageWorkbench() {
   const selectedBackground = BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
   const [alignment, setAlignment] = useState<AlignmentId>(initialBrand?.alignment ?? "center");
   const selectedAlignment = ALIGNMENT_PRESETS.find((preset) => preset.id === alignment) ?? ALIGNMENT_PRESETS[4];
+  const [shadow, setShadow] = useState(initialBrand?.shadow ?? false);
+  const [cornerRadius, setCornerRadius] = useState(initialBrand?.cornerRadius ?? 0);
   const [padding, setPadding] = useState(initialBrand?.padding ?? 24);
   const [collageInputs, setCollageInputs] = useState<CollageInput[]>([]);
   const [collageHistory, setCollageHistory] = useState<CollageInput[][]>([]);
@@ -344,7 +351,9 @@ export default function ImageWorkbench() {
             padding,
             paint: selectedBackground.paint,
             aspect: selectedAspect.aspect,
-            alignment
+            alignment,
+            shadow,
+            corner_radius: cornerRadius
           });
           history.push(bytes);
           loadedMessage = `Loaded ${file.name} and auto-applied ${selectedBackground.label} / ${selectedAspect.label} / ${padding} px / ${selectedAlignment.label}.`;
@@ -387,7 +396,9 @@ export default function ImageWorkbench() {
         padding,
         paint: selectedBackground.paint,
         aspect: selectedAspect.aspect,
-        alignment
+        alignment,
+        shadow,
+        corner_radius: cornerRadius
       });
       setUndoStack((previous) => [...previous, png]);
       setPng(result);
@@ -541,6 +552,8 @@ export default function ImageWorkbench() {
       backgroundId,
       padding,
       alignment,
+      shadow,
+      cornerRadius,
       customAspect: aspectId === "custom" && customAspect ? customAspect : undefined
     };
     if (!persistBrand(next)) {
@@ -566,6 +579,8 @@ export default function ImageWorkbench() {
       backgroundId,
       padding,
       alignment,
+      shadow,
+      cornerRadius,
       customAspect: aspectId === "custom" && customAspect ? customAspect : undefined
     };
     if (!persistBrand(next)) {
@@ -636,6 +651,8 @@ export default function ImageWorkbench() {
     setBackgroundId(preset.backgroundId);
     setPadding(preset.padding);
     setAlignment(preset.alignment);
+    setShadow(preset.shadow);
+    setCornerRadius(preset.cornerRadius);
     if (preset.aspectId === "custom" && preset.customAspect) {
       setCustomAspect(preset.customAspect);
       setCustomWidth(String(preset.customAspect.width));
@@ -742,6 +759,17 @@ export default function ImageWorkbench() {
             {preset.label}
           </button>
         ))}
+      </div>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
+        <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={shadow} aria-label="Drop shadow" onChange={(event) => setShadow(event.target.checked)} />
+          <span>Drop shadow</span>
+        </label>
+        <label style={{ display: "inline-flex", gap: 10, alignItems: "center" }}>
+          <span>Corner radius</span>
+          <input type="range" min={0} max={128} step={1} value={cornerRadius} aria-label="Corner radius" onChange={(event) => setCornerRadius(Number(event.target.value))} />
+          <span>{cornerRadius} px</span>
+        </label>
       </div>
       {recentBackgrounds.length > 0 && (
         <div role="group" aria-label="Recent backgrounds" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0 0" }}>

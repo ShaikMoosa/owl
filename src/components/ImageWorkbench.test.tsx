@@ -520,4 +520,22 @@ describe("ImageWorkbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo collage edit" }));
     expect(screen.getByRole("list", { name: "Collage image order" }).querySelectorAll("li")).toHaveLength(2);
   });
+
+  it("passes drop shadow and corner radius to Rust and persists both in brand presets", async () => {
+    const first = render(<ImageWorkbench />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Drop shadow" }));
+    fireEvent.change(screen.getByLabelText("Corner radius"), { target: { value: "24" } });
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(pixels, expect.objectContaining({ shadow: true, corner_radius: 24 }))
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "{}")).toMatchObject({ shadow: true, cornerRadius: 24 });
+    first.unmount();
+    render(<ImageWorkbench />);
+    expect(screen.getByRole("checkbox", { name: "Drop shadow" })).toBeChecked();
+    expect(screen.getByLabelText("Corner radius")).toHaveValue("24");
+  });
 });
