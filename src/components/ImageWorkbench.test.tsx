@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import ImageWorkbench, { BRAND_STORAGE_KEY } from "./ImageWorkbench";
+import ImageWorkbench, { BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES } from "./ImageWorkbench";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
@@ -88,6 +88,9 @@ describe("ImageWorkbench", () => {
     expect(input).toHaveAttribute("multiple");
     fireEvent.change(input, { target: { files: [fakePng("one.png")] } });
     expect(screen.getByRole("status")).toHaveTextContent("between 2 and 9");
+    Object.defineProperty(input, "value", { value: "C:\\fakepath\\one.png", writable: true, configurable: true });
+    fireEvent.change(input, { target: { files: [fakePng("one.png"), fakePng("two.png")] } });
+    expect(input).toHaveValue("");
 
     fireEvent.change(input, { target: { files: [fakePng("a.png"), fakePng("b.png"), fakePng("c.png")] } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Compose collage" })).toBeEnabled());
@@ -101,6 +104,8 @@ describe("ImageWorkbench", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent("3-image collage (2×2)");
     expect(screen.getByRole("button", { name: "Download edited PNG" })).toBeEnabled();
+    fireEvent.change(input, { target: { files: [fakePng("a.png"), Object.assign(fakePng("huge.png"), { size: MAX_COLLAGE_INPUT_BYTES + 1 })] } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("16 MB aggregate byte budget"));
   });
 
   it("reorders and removes named collage inputs before sending them to Rust", async () => {
@@ -204,5 +209,18 @@ describe("ImageWorkbench", () => {
     expect(screen.getByRole("button", { name: "Original" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("Background padding")).toHaveValue("24");
     expect(localStorage.getItem(BRAND_STORAGE_KEY)).toBeNull();
+  });
+
+  it("does not claim a brand preset was saved when persistent storage rejects writes", () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota exceeded");
+    });
+    render(<ImageWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Could not save brand preset");
+    expect(screen.getByText("Preset v0")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo style" })).toBeDisabled();
+    expect(localStorage.getItem(BRAND_STORAGE_KEY)).toBeNull();
+    setItem.mockRestore();
   });
 });

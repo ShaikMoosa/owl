@@ -2,6 +2,7 @@
 use owl_core::background_style::{BackgroundStyle, MAX_COMPOSITE_PIXELS};
 use owl_core::codec::{
     DecodedStill, EncodeOptions, OutputFormat, RawImage, decode_still, encode_still,
+    peek_dimensions,
 };
 use owl_core::collage::grid_layout;
 use owl_core::color_style::RgbaColor;
@@ -11,6 +12,7 @@ use owl_core::image_transform::{
 };
 
 const MAX_PIXELS: u64 = MAX_TRANSFORM_PIXELS;
+const MAX_COLLAGE_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
 fn decode_png(bytes: &[u8]) -> Result<RawImage, String> {
     let DecodedStill {
@@ -90,6 +92,27 @@ fn compose_collage_png_blocking(
     }
     let width = i32::try_from(width).map_err(|_| "collage width is too large".to_string())?;
     let height = i32::try_from(height).map_err(|_| "collage height is too large".to_string())?;
+    let mut total_bytes = 0usize;
+    let mut total_pixels = 0u64;
+    for png in &pngs {
+        total_bytes = total_bytes
+            .checked_add(png.len())
+            .ok_or_else(|| "collage input bytes overflow".to_string())?;
+        if total_bytes > MAX_COLLAGE_INPUT_BYTES {
+            return Err("collage inputs exceed the 16 MB aggregate byte budget".into());
+        }
+        let (input_width, input_height) =
+            peek_dimensions(png, OutputFormat::Png).map_err(|e| e.to_string())?;
+        let pixels = u64::from(input_width)
+            .checked_mul(u64::from(input_height))
+            .ok_or_else(|| "collage input pixels overflow".to_string())?;
+        total_pixels = total_pixels
+            .checked_add(pixels)
+            .ok_or_else(|| "collage aggregate pixels overflow".to_string())?;
+        if total_pixels > MAX_PIXELS {
+            return Err("collage inputs exceed the aggregate decoded pixel budget".into());
+        }
+    }
     let layout = grid_layout(pngs.len(), width, height, gap, padding).map_err(str::to_string)?;
     let mut images = Vec::with_capacity(pngs.len());
     for png in pngs {
@@ -225,5 +248,16 @@ mod tests {
         );
         assert!(compose_collage_png_blocking(vec![first.clone()], 100, 50, 4, 4, color).is_err());
         assert!(compose_collage_png_blocking(vec![first; 10], 100, 50, 4, 4, color).is_err());
+        assert!(
+            compose_collage_png_blocking(
+                vec![source_png(), vec![0; MAX_COLLAGE_INPUT_BYTES]],
+                100,
+                50,
+                4,
+                4,
+                color
+            )
+            .is_err()
+        );
     }
 }

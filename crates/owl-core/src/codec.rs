@@ -181,6 +181,37 @@ pub fn encode_still(raw: &RawImage, options: &EncodeOptions) -> Result<EncodedSt
         bytes,
     })
 }
+/// Encode only the bounded thumbnail derivative. Unlike `encode_still`, this
+/// does not encode or hash the full-resolution primary image first.
+pub fn encode_thumbnail(
+    raw: &RawImage,
+    options: &EncodeOptions,
+) -> Result<Option<Vec<u8>>, CodecError> {
+    validate_layout(raw.width, raw.height, raw.rgba.len())?;
+    if u64::from(raw.width) * u64::from(raw.height) > options.max_pixels {
+        return Err(CodecError::PixelLimit {
+            limit: options.max_pixels,
+        });
+    }
+    if options.max_thumbnail_edge == 0 {
+        return Ok(None);
+    }
+    if options.format == OutputFormat::Jpeg && raw.rgba.chunks_exact(4).any(|pixel| pixel[3] < 255)
+    {
+        return Err(CodecError::TransparentJpeg);
+    }
+    let image = RgbaImage::from_raw(raw.width, raw.height, raw.rgba.clone())
+        .ok_or(CodecError::InvalidDimensions)?;
+    let edge = options.max_thumbnail_edge;
+    let thumb = if raw.width > edge || raw.height > edge {
+        DynamicImage::ImageRgba8(image)
+            .thumbnail(edge, edge)
+            .to_rgba8()
+    } else {
+        image
+    };
+    encode_rgba(&thumb, options).map(Some)
+}
 
 fn encode_rgba(image: &RgbaImage, options: &EncodeOptions) -> Result<Vec<u8>, CodecError> {
     let mut bytes = Vec::new();
@@ -201,13 +232,19 @@ fn encode_rgba(image: &RgbaImage, options: &EncodeOptions) -> Result<Vec<u8>, Co
     Ok(bytes)
 }
 
+/// Read dimensions without allocating the decoded pixel buffer.
+pub fn peek_dimensions(bytes: &[u8], format: OutputFormat) -> Result<(u32, u32), CodecError> {
+    ImageReader::with_format(std::io::Cursor::new(bytes), format.image_format())
+        .into_dimensions()
+        .map_err(CodecError::from)
+}
+
 pub fn decode_still(
     bytes: &[u8],
     format: OutputFormat,
     max_pixels: u64,
 ) -> Result<DecodedStill, CodecError> {
-    let reader = ImageReader::with_format(std::io::Cursor::new(bytes), format.image_format());
-    let (width, height) = reader.into_dimensions()?;
+    let (width, height) = peek_dimensions(bytes, format)?;
     if u64::from(width) * u64::from(height) > max_pixels {
         return Err(CodecError::PixelLimit { limit: max_pixels });
     }

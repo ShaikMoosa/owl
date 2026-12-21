@@ -1,5 +1,5 @@
 //! EXP-05 derivative cache keyed by immutable input + recipe/revision/version.
-use crate::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
+use crate::codec::{EncodeOptions, OutputFormat, RawImage, encode_thumbnail};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -177,9 +177,8 @@ impl DerivativeCache {
     ) -> Result<Vec<u8>, CacheError> {
         let mut options = EncodeOptions::new(OutputFormat::Png);
         options.max_thumbnail_edge = max_edge.clamp(1, 1024);
-        let encoded = encode_still(raw, &options).map_err(|e| CacheError::Codec(e.to_string()))?;
-        let thumbnail = encoded
-            .thumbnail
+        let thumbnail = encode_thumbnail(raw, &options)
+            .map_err(|e| CacheError::Codec(e.to_string()))?
             .ok_or_else(|| CacheError::Codec("codec returned no thumbnail".into()))?;
         self.put(key, &thumbnail)?;
         Ok(thumbnail)

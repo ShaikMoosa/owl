@@ -48,6 +48,7 @@ const COLLAGE_OPTIONS = {
   background: { r: 7, g: 12, b: 24, a: 255 }
 };
 type CollageInput = { name: string; bytes: number[] };
+export const MAX_COLLAGE_INPUT_BYTES = 16 * 1024 * 1024;
 type AspectId = (typeof ASPECT_PRESETS)[number]["id"];
 type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"];
 export type BrandPreset = { version: number; aspectId: AspectId; backgroundId: BackgroundId; padding: number };
@@ -66,12 +67,13 @@ export function readBrandPreset(): BrandPreset | null {
     return null;
   }
 }
-function persistBrand(preset: BrandPreset | null) {
+function persistBrand(preset: BrandPreset | null): boolean {
   try {
     if (preset) localStorage.setItem(BRAND_STORAGE_KEY, JSON.stringify(preset));
     else localStorage.removeItem(BRAND_STORAGE_KEY);
+    return true;
   } catch {
-    // Storage can be unavailable in hardened webviews; the in-memory preset still works.
+    return false;
   }
 }
 
@@ -163,8 +165,7 @@ export default function ImageWorkbench() {
     }
   }
 
-  async function loadCollage(files: FileList | null) {
-    const selected = Array.from(files ?? []);
+  async function loadCollage(selected: File[]) {
     setCollageInputs([]);
     if (selected.length < 2 || selected.length > 9) {
       setMessage("Choose between 2 and 9 PNG captures to make a collage.");
@@ -173,10 +174,18 @@ export default function ImageWorkbench() {
     setBusy(true);
     try {
       const loaded: CollageInput[] = [];
+      let totalBytes = 0;
       for (const file of selected) {
         if (file.type !== "image/png") throw new Error(`${file.name} is not a PNG capture`);
+        if (typeof file.size === "number" && file.size > MAX_COLLAGE_INPUT_BYTES) {
+          throw new Error("collage inputs exceed the 16 MB aggregate byte budget");
+        }
         const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
         if (bytes.length < 8) throw new Error(`${file.name} is not a valid PNG`);
+        totalBytes += bytes.length;
+        if (totalBytes > MAX_COLLAGE_INPUT_BYTES) {
+          throw new Error("collage inputs exceed the 16 MB aggregate byte budget");
+        }
         loaded.push({ name: file.name, bytes });
       }
       setCollageInputs(loaded);
@@ -229,23 +238,26 @@ export default function ImageWorkbench() {
       backgroundId,
       padding
     };
+    if (!persistBrand(next)) {
+      setMessage("Could not save brand preset: persistent storage is unavailable.");
+      return;
+    }
     setBrandHistory((previous) => [...previous, savedBrand ?? DEFAULT_BRAND]);
     setBrandHighWater(next.version);
     setSavedBrand(next);
-    persistBrand(next);
     setMessage(`Saved brand preset v${next.version}: ${selectedAspect.label}, ${selectedBackground.label}, ${padding} px.`);
   }
 
-  function restoreBrand(preset: BrandPreset) {
+  function restoreBrand(preset: BrandPreset): boolean {
     setAspectId(preset.aspectId);
     setBackgroundId(preset.backgroundId);
     setPadding(preset.padding);
     if (preset.version === 0) {
       setSavedBrand(null);
-      persistBrand(null);
+      return persistBrand(null);
     } else {
       setSavedBrand(preset);
-      persistBrand(preset);
+      return persistBrand(preset);
     }
   }
 
@@ -253,15 +265,25 @@ export default function ImageWorkbench() {
     const previous = brandHistory[brandHistory.length - 1];
     if (!previous) return;
     setBrandHistory((history) => history.slice(0, -1));
-    restoreBrand(previous);
-    setMessage(previous.version === 0 ? "Restored built-in brand defaults." : `Restored brand preset v${previous.version}.`);
+    const persisted = restoreBrand(previous);
+    setMessage(
+      persisted
+        ? previous.version === 0
+          ? "Restored built-in brand defaults."
+          : `Restored brand preset v${previous.version}.`
+        : "Restored the style in memory, but could not update persistent storage."
+    );
   }
 
   function resetBrand() {
-    restoreBrand(DEFAULT_BRAND);
+    const persisted = restoreBrand(DEFAULT_BRAND);
     setBrandHistory([]);
     setBrandHighWater(0);
-    setMessage("Reset aspect, paint and padding to built-in brand defaults.");
+    setMessage(
+      persisted
+        ? "Reset aspect, paint and padding to built-in brand defaults."
+        : "Reset the style in memory, but could not update persistent storage."
+    );
   }
 
   function undo() {
@@ -343,7 +365,18 @@ export default function ImageWorkbench() {
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
           <label className="file-pick">
             <span>Choose 2–9 PNG captures for a 2-up / 3-up grid</span>
-            <input type="file" accept="image/png" multiple disabled={busy} aria-label="Collage PNG files" onChange={(event) => void loadCollage(event.target.files)} />
+            <input
+              type="file"
+              accept="image/png"
+              multiple
+              disabled={busy}
+              aria-label="Collage PNG files"
+              onChange={(event) => {
+                const selected = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                void loadCollage(selected);
+              }}
+            />
           </label>
           <Button disabled={collageInputs.length < 2 || busy} onClick={() => void composeCollage()} icon={<Icon name="photo" size={16} />}>Compose collage</Button>
         </div>
