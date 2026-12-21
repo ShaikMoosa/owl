@@ -11,6 +11,7 @@ pub mod deep_link;
 pub mod diagnostics;
 pub mod geometry;
 pub mod previous_area;
+pub mod quick_access;
 pub mod settings;
 pub mod shortcuts;
 pub mod timer;
