@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import ImageWorkbench, { AUTO_APPLY_STORAGE_KEY, BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES } from "./ImageWorkbench";
+import ImageWorkbench, { AUTO_APPLY_STORAGE_KEY, BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES, RECENT_BACKGROUNDS_STORAGE_KEY } from "./ImageWorkbench";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
@@ -16,6 +16,14 @@ function fakePng(name = "shot.png", type = "image/png", bytes = pixels): File {
     type,
     arrayBuffer: async () => new Uint8Array(bytes).buffer
   } as unknown as File;
+}
+function sizedPng(width: number, height: number): number[] {
+  const bytes = new Uint8Array(24);
+  bytes.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width, false);
+  view.setUint32(20, height, false);
+  return Array.from(bytes);
 }
 
 describe("ImageWorkbench", () => {
@@ -327,5 +335,21 @@ describe("ImageWorkbench", () => {
     first.unmount();
     render(<ImageWorkbench />);
     expect(screen.getByRole("checkbox", { name: "Auto-apply saved style to new captures" })).toBeChecked();
+  });
+
+  it("previews planned output size and remembers recent backgrounds across remounts", async () => {
+    const first = render(<ImageWorkbench />);
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng("big.png", "image/png", sizedPng(800, 600))] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    expect(screen.getByLabelText("Output size preview")).toHaveTextContent("848×648 px");
+    fireEvent.click(screen.getByRole("button", { name: "1:1" }));
+    expect(screen.getByLabelText("Output size preview")).toHaveTextContent("848×848 px");
+    fireEvent.click(screen.getByRole("button", { name: "Ocean gradient" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Recent backgrounds" })).toBeInTheDocument());
+    expect(JSON.parse(localStorage.getItem(RECENT_BACKGROUNDS_STORAGE_KEY) ?? "[]")).toEqual(["ocean"]);
+    first.unmount();
+    render(<ImageWorkbench />);
+    expect(screen.getByRole("button", { name: "Recent Ocean gradient" })).toBeInTheDocument();
   });
 });

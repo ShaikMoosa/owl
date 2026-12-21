@@ -61,6 +61,7 @@ export type BrandPreset = {
 export const BRAND_STORAGE_KEY = "owl.image-workbench.brand-preset.v1";
 export const BRAND_LIBRARY_STORAGE_KEY = "owl.image-workbench.brand-library.v1";
 export const AUTO_APPLY_STORAGE_KEY = "owl.image-workbench.auto-apply.v1";
+export const RECENT_BACKGROUNDS_STORAGE_KEY = "owl.image-workbench.recent-backgrounds.v1";
 const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24 };
 export type NamedBrandPreset = BrandPreset & { name: string };
 
@@ -136,6 +137,50 @@ function persistAutoApply(value: boolean): boolean {
     return false;
   }
 }
+function readRecentBackgrounds(): BackgroundId[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_BACKGROUNDS_STORAGE_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(raw)) return [];
+    const ids: BackgroundId[] = [];
+    for (const item of raw.slice(0, 8)) {
+      if (typeof item === "string" && BACKGROUND_PAINTS.some((preset) => preset.id === item) && !ids.includes(item as BackgroundId)) {
+        ids.push(item as BackgroundId);
+      }
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+function persistRecentBackgrounds(ids: BackgroundId[]): boolean {
+  try {
+    localStorage.setItem(RECENT_BACKGROUNDS_STORAGE_KEY, JSON.stringify(ids));
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function readPngDimensions(bytes: number[] | null): { width: number; height: number } | null {
+  if (!bytes || bytes.length < 24) return null;
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (!signature.every((value, index) => bytes[index] === value)) return null;
+  const view = new DataView(Uint8Array.from(bytes.slice(0, 24)).buffer);
+  const width = view.getUint32(16, false);
+  const height = view.getUint32(20, false);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+function plannedOutputSize(size: { width: number; height: number }, padding: number, aspect: { width: number; height: number } | null): { width: number; height: number } | null {
+  const requiredW = size.width + padding * 2;
+  const requiredH = size.height + padding * 2;
+  let width = requiredW;
+  let height = requiredH;
+  if (aspect) {
+    width = Math.max(requiredW, Math.ceil(requiredH * aspect.width / aspect.height));
+    height = Math.ceil(width * aspect.height / aspect.width);
+  }
+  if (width > 0xffffffff || height > 0xffffffff || width * height > 25_000_000) return null;
+  return { width, height };
+}
 function paintPreviewStyle(paint: BackgroundPaint): { background: string } {
   if ("Solid" in paint) return { background: `rgb(${paint.Solid.r}, ${paint.Solid.g}, ${paint.Solid.b})` };
   if ("Gradient" in paint) {
@@ -166,6 +211,7 @@ export default function ImageWorkbench() {
   const [brandLibrary, setBrandLibrary] = useState<NamedBrandPreset[]>(initialLibrary);
   const [presetName, setPresetName] = useState("");
   const [autoApply, setAutoApply] = useState(readAutoApply);
+  const [recentBackgrounds, setRecentBackgrounds] = useState<BackgroundId[]>(readRecentBackgrounds);
   const [brandHistory, setBrandHistory] = useState<BrandPreset[]>([]);
   const [brandHighWater, setBrandHighWater] = useState(Math.max(initialBrand?.version ?? 0, ...initialLibrary.map((preset) => preset.version), 0));
   const [aspectId, setAspectId] = useState<AspectId>(initialBrand?.aspectId ?? "original");
@@ -184,6 +230,8 @@ export default function ImageWorkbench() {
     if (!png || typeof URL.createObjectURL !== "function") return null;
     return URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
   }, [png]);
+  const sourceSize = useMemo(() => readPngDimensions(png), [png]);
+  const outputSize = useMemo(() => sourceSize ? plannedOutputSize(sourceSize, padding, aspectId === "custom" ? customAspect : selectedAspect.aspect) : null, [sourceSize, padding, aspectId, customAspect, selectedAspect.aspect]);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
@@ -253,6 +301,8 @@ export default function ImageWorkbench() {
       });
       setUndoStack((previous) => [...previous, png]);
       setPng(result);
+      const nextRecent = [backgroundId, ...recentBackgrounds.filter((id) => id !== backgroundId)].slice(0, 8);
+      if (persistRecentBackgrounds(nextRecent)) setRecentBackgrounds(nextRecent);
       setMessage(`Added a ${padding} px ${selectedBackground.label} padded background (${selectedAspect.label} aspect) around the current image.`);
     } catch (error) {
       setMessage(`Background composition failed: ${errorMessage(error)}`);
@@ -527,6 +577,23 @@ export default function ImageWorkbench() {
           </button>
         ))}
       </div>
+      {recentBackgrounds.length > 0 && (
+        <div role="group" aria-label="Recent backgrounds" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0 0" }}>
+          {recentBackgrounds.map((id) => {
+            const preset = BACKGROUND_PAINTS.find((candidate) => candidate.id === id);
+            if (!preset) return null;
+            return (
+              <button key={id} type="button" className={`dock-tool ${id === backgroundId ? "is-active" : ""}`.trim()} aria-label={`Recent ${preset.label}`} onClick={() => setBackgroundId(id)}>
+                <span aria-hidden="true" style={{ ...paintPreviewStyle(preset.paint), display: "inline-block", width: 14, height: 14, borderRadius: 4, marginRight: 6 }} />
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {outputSize && (
+        <p aria-label="Output size preview">Planned output: {outputSize.width}×{outputSize.height} px PNG</p>
+      )}
       <div role="group" aria-label="Custom aspect ratio" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
         <label>
           <span>Custom width</span>
