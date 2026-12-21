@@ -82,6 +82,7 @@ cargo check -p owl-desktop
 - [Previous-area recapture policy](docs/previous-area-recapture.md)
 - [Quick Access controller](docs/quick-access-controller.md)
 - [After-capture automation](docs/after-capture-automation.md)
+- [Overlay positioning and behavior](docs/overlay-behavior.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 
