@@ -60,7 +60,7 @@ pub fn rotate_point_90_cw(x: i32, y: i32, _width: i32, height: i32) -> (i32, i32
     (height - 1 - y, x)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TransformOp {
     Crop(RectI),
     Resize {

@@ -24,3 +24,35 @@ export async function describeAction(id: string): Promise<ActionDescriptor> {
   if (!action) throw new Error(`unknown action: ${id}`);
   return action;
 }
+
+export type Rect = { x: number; y: number; width: number; height: number };
+export type TransformOp =
+  | { Crop: Rect }
+  | { Resize: { width: number; height: number; lock_aspect: boolean } }
+  | { RotateQuarter: number }
+  | "FlipHorizontal"
+  | "FlipVertical"
+  | { RotateFree: number };
+
+export type BackgroundStyle = {
+  paint:
+    | { Solid: { r: number; g: number; b: number; a: number } }
+    | { Gradient: { start: unknown; end: unknown; angle_degrees: number } }
+    | { Wallpaper: { preset: string } };
+  padding: number;
+  shadow: boolean;
+  corner_radius: number;
+  aspect: { width: number; height: number } | null;
+};
+
+/** Ask the Rust host to apply a validated pixel transform to PNG bytes. */
+export async function transformPng(png: number[], op: TransformOp): Promise<number[]> {
+  if (!isTauriRuntime()) throw new Error("PNG transforms require the Owl desktop runtime");
+  return invoke<number[]>("transform_png", { png, op });
+}
+
+/** Ask the Rust host to compose PNG bytes over a validated background. */
+export async function composeBackgroundPng(png: number[], style: BackgroundStyle): Promise<number[]> {
+  if (!isTauriRuntime()) throw new Error("image composition requires the Owl desktop runtime");
+  return invoke<number[]>("compose_background_png", { png, style });
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeAction, isTauriRuntime, listActions } from "./bridge";
+import { composeBackgroundPng, describeAction, isTauriRuntime, listActions, transformPng } from "./bridge";
 
 describe("renderer bridge fallback", () => {
   it("is a browser outside Tauri", () => expect(isTauriRuntime()).toBe(false));
@@ -17,5 +17,20 @@ describe("renderer bridge fallback", () => {
       category: "capture"
     });
     await expect(describeAction("shell.exec")).rejects.toThrow("unknown action: shell.exec");
+  });
+
+  it("keeps native media commands out of the browser fallback", async () => {
+    await expect(transformPng([137, 80, 78, 71], "FlipHorizontal")).rejects.toThrow(
+      "require the Owl desktop runtime"
+    );
+    await expect(
+      composeBackgroundPng([137, 80, 78, 71], {
+        paint: { Solid: { r: 7, g: 12, b: 24, a: 255 } },
+        padding: 16,
+        shadow: false,
+        corner_radius: 0,
+        aspect: null
+      })
+    ).rejects.toThrow(/requires? the Owl desktop runtime/);
   });
 });

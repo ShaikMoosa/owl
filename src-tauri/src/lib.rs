@@ -18,6 +18,8 @@ use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
+mod media_ipc;
+
 #[derive(Default)]
 struct ShortcutRuntimeState {
     active: Mutex<BTreeMap<String, String>>,
@@ -323,7 +325,9 @@ pub fn run() {
             import_settings,
             export_settings,
             reset_settings,
-            resolve_deep_link
+            resolve_deep_link,
+            media_ipc::transform_png,
+            media_ipc::compose_background_png
         ])
         .setup(|app| {
             let handle = app.handle();
