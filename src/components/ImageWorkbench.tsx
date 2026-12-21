@@ -48,6 +48,32 @@ const COLLAGE_OPTIONS = {
   background: { r: 7, g: 12, b: 24, a: 255 }
 };
 type CollageInput = { name: string; bytes: number[] };
+type AspectId = (typeof ASPECT_PRESETS)[number]["id"];
+type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"];
+export type BrandPreset = { version: number; aspectId: AspectId; backgroundId: BackgroundId; padding: number };
+export const BRAND_STORAGE_KEY = "owl.image-workbench.brand-preset.v1";
+const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24 };
+
+export function readBrandPreset(): BrandPreset | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "null") as Partial<BrandPreset> | null;
+    if (!raw || !Number.isInteger(raw.version) || (raw.version ?? 0) < 1) return null;
+    if (!ASPECT_PRESETS.some((preset) => preset.id === raw.aspectId)) return null;
+    if (!BACKGROUND_PAINTS.some((preset) => preset.id === raw.backgroundId)) return null;
+    if (!Number.isInteger(raw.padding) || (raw.padding ?? -1) < 0 || (raw.padding ?? 257) > 256) return null;
+    return raw as BrandPreset;
+  } catch {
+    return null;
+  }
+}
+function persistBrand(preset: BrandPreset | null) {
+  try {
+    if (preset) localStorage.setItem(BRAND_STORAGE_KEY, JSON.stringify(preset));
+    else localStorage.removeItem(BRAND_STORAGE_KEY);
+  } catch {
+    // Storage can be unavailable in hardened webviews; the in-memory preset still works.
+  }
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -58,16 +84,20 @@ function errorMessage(error: unknown): string {
  * uploads PNG bytes, requests validated operations and previews the result.
  */
 export default function ImageWorkbench() {
+  const [initialBrand] = useState(readBrandPreset);
   const [original, setOriginal] = useState<number[] | null>(null);
   const [png, setPng] = useState<number[] | null>(null);
   const [undoStack, setUndoStack] = useState<number[][]>([]);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("Choose a PNG capture, then apply a transform or padded background.");
-  const [aspectId, setAspectId] = useState<(typeof ASPECT_PRESETS)[number]["id"]>("original");
+  const [message, setMessage] = useState(initialBrand ? `Restored saved brand preset v${initialBrand.version}.` : "Choose a PNG capture, then apply a transform or padded background.");
+  const [savedBrand, setSavedBrand] = useState<BrandPreset | null>(initialBrand);
+  const [brandHistory, setBrandHistory] = useState<BrandPreset[]>([]);
+  const [brandHighWater, setBrandHighWater] = useState(initialBrand?.version ?? 0);
+  const [aspectId, setAspectId] = useState<AspectId>(initialBrand?.aspectId ?? "original");
   const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
-  const [backgroundId, setBackgroundId] = useState<(typeof BACKGROUND_PAINTS)[number]["id"]>("midnight");
+  const [backgroundId, setBackgroundId] = useState<BackgroundId>(initialBrand?.backgroundId ?? "midnight");
   const selectedBackground = BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
-  const [padding, setPadding] = useState(24);
+  const [padding, setPadding] = useState(initialBrand?.padding ?? 24);
   const [collageInputs, setCollageInputs] = useState<CollageInput[]>([]);
   const previewUrl = useMemo(() => {
     if (!png || typeof URL.createObjectURL !== "function") return null;
@@ -192,6 +222,48 @@ export default function ImageWorkbench() {
     setMessage(`Removed ${removed.name} from the collage.`);
   }
 
+  function saveBrand() {
+    const next: BrandPreset = {
+      version: brandHighWater + 1,
+      aspectId,
+      backgroundId,
+      padding
+    };
+    setBrandHistory((previous) => [...previous, savedBrand ?? DEFAULT_BRAND]);
+    setBrandHighWater(next.version);
+    setSavedBrand(next);
+    persistBrand(next);
+    setMessage(`Saved brand preset v${next.version}: ${selectedAspect.label}, ${selectedBackground.label}, ${padding} px.`);
+  }
+
+  function restoreBrand(preset: BrandPreset) {
+    setAspectId(preset.aspectId);
+    setBackgroundId(preset.backgroundId);
+    setPadding(preset.padding);
+    if (preset.version === 0) {
+      setSavedBrand(null);
+      persistBrand(null);
+    } else {
+      setSavedBrand(preset);
+      persistBrand(preset);
+    }
+  }
+
+  function undoBrand() {
+    const previous = brandHistory[brandHistory.length - 1];
+    if (!previous) return;
+    setBrandHistory((history) => history.slice(0, -1));
+    restoreBrand(previous);
+    setMessage(previous.version === 0 ? "Restored built-in brand defaults." : `Restored brand preset v${previous.version}.`);
+  }
+
+  function resetBrand() {
+    restoreBrand(DEFAULT_BRAND);
+    setBrandHistory([]);
+    setBrandHighWater(0);
+    setMessage("Reset aspect, paint and padding to built-in brand defaults.");
+  }
+
   function undo() {
     const prior = undoStack[undoStack.length - 1];
     if (prior === undefined) return;
@@ -250,6 +322,12 @@ export default function ImageWorkbench() {
         <input type="range" min={0} max={256} step={1} value={padding} aria-label="Background padding" onChange={(event) => setPadding(Number(event.target.value))} />
         <span>{padding} px</span>
       </label>
+      <div role="group" aria-label="Brand preset controls" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
+        <Button size="sm" onClick={saveBrand}>Save brand preset</Button>
+        <Button size="sm" disabled={brandHistory.length === 0} onClick={undoBrand}>Undo style</Button>
+        <Button size="sm" onClick={resetBrand}>Reset style</Button>
+        <span>Preset v{savedBrand?.version ?? 0}</span>
+      </div>
 
       <div role="group" aria-label="Image transform controls" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0" }}>
         <Button disabled={!png || busy} onClick={() => void apply("FlipHorizontal", "Flip horizontal")} icon={<Icon name="crop" size={16} />}>Flip horizontal</Button>

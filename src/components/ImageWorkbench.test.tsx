@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import ImageWorkbench from "./ImageWorkbench";
+import ImageWorkbench, { BRAND_STORAGE_KEY } from "./ImageWorkbench";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
@@ -20,6 +20,7 @@ function fakePng(name = "shot.png", type = "image/png", bytes = pixels): File {
 
 describe("ImageWorkbench", () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.mocked(transformPng).mockReset().mockResolvedValue([1, 2, 3, 4]);
     vi.mocked(composeBackgroundPng).mockReset().mockResolvedValue([5, 6, 7, 8]);
     vi.mocked(composeCollagePng).mockReset().mockResolvedValue([9, 8, 7, 6]);
@@ -168,5 +169,40 @@ describe("ImageWorkbench", () => {
       expect(composeBackgroundPng).toHaveBeenCalledWith(pixels, expect.objectContaining({ padding: 64 }))
     );
     expect(screen.getByRole("status")).toHaveTextContent("64 px Midnight padded background");
+  });
+
+  it("persists versioned brand presets across remount and supports style undo and reset", () => {
+    const first = render(<ImageWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "Ocean gradient" }));
+    fireEvent.click(screen.getByRole("button", { name: "16:9" }));
+    fireEvent.change(screen.getByLabelText("Background padding"), { target: { value: "64" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Saved brand preset v1");
+    expect(screen.getByText("Preset v1")).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "{}")).toMatchObject({
+      version: 1,
+      aspectId: "wide",
+      backgroundId: "ocean",
+      padding: 64
+    });
+    first.unmount();
+
+    render(<ImageWorkbench />);
+    expect(screen.getByRole("status")).toHaveTextContent("Restored saved brand preset v1");
+    expect(screen.getByRole("button", { name: "Ocean gradient" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "16:9" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Background padding")).toHaveValue("64");
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Saved brand preset v2");
+    fireEvent.click(screen.getByRole("button", { name: "Undo style" }));
+    expect(screen.getByText("Preset v1")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Restored brand preset v1");
+    fireEvent.click(screen.getByRole("button", { name: "Reset style" }));
+    expect(screen.getByRole("status")).toHaveTextContent("built-in brand defaults");
+    expect(screen.getByText("Preset v0")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Midnight" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Original" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Background padding")).toHaveValue("24");
+    expect(localStorage.getItem(BRAND_STORAGE_KEY)).toBeNull();
   });
 });
