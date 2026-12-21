@@ -45,6 +45,9 @@ impl RawImage {
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
     }
+    pub fn rgba_mut(&mut self) -> &mut [u8] {
+        &mut self.rgba
+    }
     pub fn into_rgba(self) -> Vec<u8> {
         self.rgba
     }

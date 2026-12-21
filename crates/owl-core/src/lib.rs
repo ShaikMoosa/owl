@@ -24,6 +24,7 @@ pub mod export_settings;
 pub mod geometry;
 pub mod history_query;
 pub mod history_retention;
+pub mod image_compose;
 pub mod image_transform;
 pub mod media_quality;
 pub mod overlay_behavior;
