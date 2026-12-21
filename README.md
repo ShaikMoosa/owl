@@ -78,6 +78,7 @@ cargo check -p owl-desktop
 - [Deep links](docs/deep-links.md)
 - [Diagnostics](docs/diagnostics.md)
 - [Capture geometry and self-timer](docs/capture-geometry.md)
+- [Still-image codec and capture state machine](docs/capture-codec-state.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 

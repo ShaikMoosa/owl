@@ -5,6 +5,8 @@
 
 pub mod actions;
 pub mod blob_store;
+pub mod capture_state;
+pub mod codec;
 pub mod deep_link;
 pub mod diagnostics;
 pub mod geometry;

@@ -14,6 +14,7 @@ language and assets. We do not ship CleanShot trademarks, artwork, copy or the
 - [Deep links](deep-links.md) — Owl URI grammar, policy and examples.
 - [Diagnostics](diagnostics.md) — redacted logs, panic containment and bundles.
 - [Capture geometry and self-timer](capture-geometry.md) — DPI-safe rectangles, Windows snapshots and deterministic countdown.
+- [Still-image codec and capture state](capture-codec-state.md) — deterministic PNG/JPEG/WebP output, thumbnails and lifecycle timing.
 - [Contributing](../CONTRIBUTING.md) — setup, tests and review expectations.
 
 ## Product context
