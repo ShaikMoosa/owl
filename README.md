@@ -85,6 +85,7 @@ cargo check -p owl-desktop
 - [Overlay positioning and behavior](docs/overlay-behavior.md)
 - [Export naming and atomic save](docs/export-save-service.md)
 - [Persistence batch: retention and journal recovery](docs/persistence-batch.md)
+- [Pinned-window controller](docs/pinned-window-controller.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 

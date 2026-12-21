@@ -21,6 +21,7 @@ language and assets. We do not ship CleanShot trademarks, artwork, copy or the
 - [Overlay behavior](overlay-behavior.md) — work-area placement, stacking, timeout and hide/restore.
 - [Export naming and atomic save](export-save-service.md) — deterministic templates, overwrite policies, collision-safe writes.
 - [Persistence batch](persistence-batch.md) — retention/purge policy and crash-safe project journal.
+- [Pinned-window controller](pinned-window-controller.md) — PIN-01/02 geometry, lock/click-through and restart state.
 - [Contributing](../CONTRIBUTING.md) — setup, tests and review expectations.
 
 ## Product context
