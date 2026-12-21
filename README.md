@@ -86,6 +86,7 @@ cargo check -p owl-desktop
 - [Export naming and atomic save](docs/export-save-service.md)
 - [Persistence batch: retention and journal recovery](docs/persistence-batch.md)
 - [Pinned-window controller](docs/pinned-window-controller.md)
+- [Annotation core batch](docs/annotation-core-batch.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 
