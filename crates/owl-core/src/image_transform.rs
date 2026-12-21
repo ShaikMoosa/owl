@@ -3,12 +3,16 @@ use crate::codec::RawImage;
 use crate::geometry::RectI;
 use thiserror::Error;
 
+pub const MAX_TRANSFORM_PIXELS: u64 = 25_000_000;
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum TransformError {
     #[error("crop rectangle must be non-empty and contained in image bounds")]
     InvalidCrop,
     #[error("target dimensions must be positive")]
     InvalidSize,
+    #[error("target image exceeds the output pixel budget or dimension limits")]
+    OutputTooLarge,
 }
 pub fn crop_rect(
     bounds_width: i32,
@@ -32,15 +36,22 @@ pub fn resize_size(
     if orig_w <= 0 || orig_h <= 0 || requested_w <= 0 || requested_h <= 0 {
         return Err(TransformError::InvalidSize);
     }
-    if lock_aspect {
-        Ok((
-            requested_w,
-            ((requested_w as i64 * orig_h as i64 + orig_w as i64 / 2) / orig_w as i64).max(1)
-                as i32,
-        ))
+    let (w, h) = if lock_aspect {
+        let w = i64::from(requested_w);
+        let h = ((w * i64::from(orig_h) + i64::from(orig_w) / 2) / i64::from(orig_w)).max(1);
+        (w, h)
     } else {
-        Ok((requested_w, requested_h))
+        (i64::from(requested_w), i64::from(requested_h))
+    };
+    if w > i64::from(i32::MAX)
+        || h > i64::from(i32::MAX)
+        || w as u64 > MAX_TRANSFORM_PIXELS
+        || h as u64 > MAX_TRANSFORM_PIXELS
+        || (w as u64).saturating_mul(h as u64) > MAX_TRANSFORM_PIXELS
+    {
+        return Err(TransformError::OutputTooLarge);
     }
+    Ok((w as i32, h as i32))
 }
 pub fn rotate_size(
     width: i32,
@@ -60,7 +71,7 @@ pub fn rotate_point_90_cw(x: i32, y: i32, _width: i32, height: i32) -> (i32, i32
     (height - 1 - y, x)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TransformOp {
     Crop(RectI),
     Resize {
@@ -117,18 +128,29 @@ pub fn apply_transform(raw: &RawImage, op: TransformOp) -> Result<RawImage, Tran
         },
         TransformOp::FlipHorizontal => image::imageops::flip_horizontal(&image),
         TransformOp::FlipVertical => image::imageops::flip_vertical(&image),
-        TransformOp::RotateFree(degrees) => rotate_free(&image, degrees),
+        TransformOp::RotateFree(degrees) => rotate_free(&image, degrees)?,
     };
     let (w, h) = result.dimensions();
     RawImage::new(w, h, result.into_raw()).map_err(|_| TransformError::InvalidSize)
 }
 
-fn rotate_free(image: &image::RgbaImage, degrees: f32) -> image::RgbaImage {
+fn rotate_free(image: &image::RgbaImage, degrees: f32) -> Result<image::RgbaImage, TransformError> {
     let (w, h) = image.dimensions();
     let radians = degrees.to_radians();
     let (sin, cos) = radians.sin_cos();
-    let ow = ((w as f32 * cos.abs() + h as f32 * sin.abs()).ceil() as u32).max(1);
-    let oh = ((w as f32 * sin.abs() + h as f32 * cos.abs()).ceil() as u32).max(1);
+    if !degrees.is_finite() {
+        return Err(TransformError::InvalidSize);
+    }
+    let ow_f = (f64::from(w) * f64::from(cos.abs()) + f64::from(h) * f64::from(sin.abs())).ceil();
+    let oh_f = (f64::from(w) * f64::from(sin.abs()) + f64::from(h) * f64::from(cos.abs())).ceil();
+    if ow_f > f64::from(i32::MAX)
+        || oh_f > f64::from(i32::MAX)
+        || ow_f.max(1.0) * oh_f.max(1.0) > MAX_TRANSFORM_PIXELS as f64
+    {
+        return Err(TransformError::OutputTooLarge);
+    }
+    let ow = (ow_f as u32).max(1);
+    let oh = (oh_f as u32).max(1);
     let mut out = image::RgbaImage::from_pixel(ow, oh, image::Rgba([0, 0, 0, 0]));
     let cx = (ow as f32) / 2.0;
     let cy = (oh as f32) / 2.0;
@@ -149,7 +171,7 @@ fn rotate_free(image: &image::RgbaImage, degrees: f32) -> image::RgbaImage {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -242,5 +264,22 @@ mod tests {
         assert_eq!(rotate_size(800, 600, 1).unwrap(), (600, 800));
         assert_eq!(rotate_size(800, 600, 2).unwrap(), (800, 600));
         assert_eq!(rotate_point_90_cw(0, 0, 800, 600), (599, 0));
+        assert_eq!(
+            resize_size(2, 1, 20_000, 20_000, false),
+            Err(TransformError::OutputTooLarge)
+        );
+        assert_eq!(
+            resize_size(2, 100, 100_000_000, 1, true),
+            Err(TransformError::OutputTooLarge)
+        );
+        assert!(!resize_size(2, 1, 20_000, 1, false).is_err());
+    }
+    #[test]
+    fn rotation_rejects_non_finite_and_unbounded_outputs() {
+        let sample = RawImage::new(2, 2, vec![0; 16]).unwrap();
+        assert_eq!(
+            apply_transform(&sample, TransformOp::RotateFree(f32::NAN)),
+            Err(TransformError::InvalidSize)
+        );
     }
 }

@@ -19,3 +19,7 @@ tempfile = "3.27.0"
 [[bin]]
 name = "export-contracts"
 path = "src/bin/export-contracts.rs"
+
+[[bin]]
+name = "media-quality-report"
+path = "src/bin/media-quality-report.rs"
