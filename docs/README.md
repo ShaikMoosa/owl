@@ -18,6 +18,7 @@ language and assets. We do not ship CleanShot trademarks, artwork, copy or the
 - [Previous-area recapture](previous-area-recapture.md) — per-display physical memory and stale-layout fallback.
 - [Quick Access controller](quick-access-controller.md) — deduped ready/upload/copy/error state machine.
 - [After-capture automation](after-capture-automation.md) — per-trigger ordered action pipeline and idempotent resume.
+- [Overlay behavior](overlay-behavior.md) — work-area placement, stacking, timeout and hide/restore.
 - [Contributing](../CONTRIBUTING.md) — setup, tests and review expectations.
 
 ## Product context

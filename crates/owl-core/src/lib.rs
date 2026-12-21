@@ -11,6 +11,7 @@ pub mod codec;
 pub mod deep_link;
 pub mod diagnostics;
 pub mod geometry;
+pub mod overlay_behavior;
 pub mod previous_area;
 pub mod quick_access;
 pub mod settings;
