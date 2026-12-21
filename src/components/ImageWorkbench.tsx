@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
-import type { BackgroundAlignment, BackgroundPaint, BackgroundStyle, TransformOp } from "../lib/bridge";
+import type { BackgroundAlignment, BackgroundPaint, BackgroundStyle, RgbaColor, TransformOp } from "../lib/bridge";
 import { Button, Icon, SectionLabel } from "./ui";
 
 const PADDING_STYLE: BackgroundStyle = {
@@ -159,7 +159,7 @@ export function parseCollageProject(text: string, fileName = "project"): Collage
   });
 }
 type AspectId = (typeof ASPECT_PRESETS)[number]["id"] | "custom";
-type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"];
+type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"] | "custom";
 type AlignmentId = (typeof ALIGNMENT_PRESETS)[number]["id"];
 export type BrandPreset = {
   version: number;
@@ -167,6 +167,7 @@ export type BrandPreset = {
   backgroundId: BackgroundId;
   padding: number;
   customAspect?: { width: number; height: number };
+  customBackground?: RgbaColor;
   alignment: AlignmentId;
   shadow: boolean;
   cornerRadius: number;
@@ -186,7 +187,11 @@ function parseBrandPreset(value: unknown): BrandPreset | null {
       const custom = raw.customAspect;
       if (!custom || !Number.isInteger(custom.width) || !Number.isInteger(custom.height) || custom.width < 1 || custom.height < 1 || custom.width > 20_000 || custom.height > 20_000) return null;
     }
-    if (!BACKGROUND_PAINTS.some((preset) => preset.id === raw.backgroundId)) return null;
+    if (raw.backgroundId !== "custom" && !BACKGROUND_PAINTS.some((preset) => preset.id === raw.backgroundId)) return null;
+    if (raw.backgroundId === "custom") {
+      const custom = raw.customBackground;
+      if (!custom || ![custom.r, custom.g, custom.b, custom.a].every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255)) return null;
+    }
     if (!Number.isInteger(raw.padding) || (raw.padding ?? -1) < 0 || (raw.padding ?? 257) > 256) return null;
     const alignment = raw.alignment ?? "center";
     if (!ALIGNMENT_PRESETS.some((preset) => preset.id === alignment)) return null;
@@ -307,6 +312,9 @@ function paintPreviewStyle(paint: BackgroundPaint): { background: string } {
   }
   return { background: "rgb(7, 12, 24)" };
 }
+function rgbaToHex(color: RgbaColor): string {
+  return `#${[color.r, color.g, color.b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -339,7 +347,11 @@ export default function ImageWorkbench() {
     ? { id: "custom", label: `${customAspect.width}:${customAspect.height}`, aspect: customAspect }
     : ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
   const [backgroundId, setBackgroundId] = useState<BackgroundId>(initialBrand?.backgroundId ?? "midnight");
-  const selectedBackground = BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
+  const [customColor, setCustomColor] = useState(initialBrand?.customBackground ? rgbaToHex(initialBrand.customBackground) : "#123456");
+  const [customBackground, setCustomBackground] = useState<RgbaColor | null>(initialBrand?.backgroundId === "custom" ? initialBrand.customBackground ?? null : null);
+  const selectedBackground = backgroundId === "custom" && customBackground
+    ? { id: "custom" as const, label: `Custom ${customColor}`, paint: { Solid: customBackground } as BackgroundPaint }
+    : BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
   const [alignment, setAlignment] = useState<AlignmentId>(initialBrand?.alignment ?? "center");
   const selectedAlignment = ALIGNMENT_PRESETS.find((preset) => preset.id === alignment) ?? ALIGNMENT_PRESETS[4];
   const [shadow, setShadow] = useState(initialBrand?.shadow ?? false);
@@ -429,8 +441,10 @@ export default function ImageWorkbench() {
       });
       setUndoStack((previous) => [...previous, png]);
       setPng(result);
-      const nextRecent = [backgroundId, ...recentBackgrounds.filter((id) => id !== backgroundId)].slice(0, 8);
-      if (persistRecentBackgrounds(nextRecent)) setRecentBackgrounds(nextRecent);
+      if (backgroundId !== "custom") {
+        const nextRecent = [backgroundId, ...recentBackgrounds.filter((id) => id !== backgroundId)].slice(0, 8);
+        if (persistRecentBackgrounds(nextRecent)) setRecentBackgrounds(nextRecent);
+      }
       setMessage(`Added a ${padding} px ${selectedBackground.label} padded background (${selectedAspect.label} aspect, ${selectedAlignment.label} alignment) around the current image.`);
     } catch (error) {
       setMessage(`Background composition failed: ${errorMessage(error)}`);
@@ -581,7 +595,8 @@ export default function ImageWorkbench() {
       alignment,
       shadow,
       cornerRadius,
-      customAspect: aspectId === "custom" && customAspect ? customAspect : undefined
+      customAspect: aspectId === "custom" && customAspect ? customAspect : undefined,
+      customBackground: backgroundId === "custom" && customBackground ? customBackground : undefined
     };
     if (!persistBrand(next)) {
       setMessage("Could not save brand preset: persistent storage is unavailable.");
@@ -608,7 +623,8 @@ export default function ImageWorkbench() {
       alignment,
       shadow,
       cornerRadius,
-      customAspect: aspectId === "custom" && customAspect ? customAspect : undefined
+      customAspect: aspectId === "custom" && customAspect ? customAspect : undefined,
+      customBackground: backgroundId === "custom" && customBackground ? customBackground : undefined
     };
     if (!persistBrand(next)) {
       setMessage("Could not save named preset: persistent storage is unavailable.");
@@ -673,9 +689,30 @@ export default function ImageWorkbench() {
     setMessage(`Custom aspect ${width}:${height} selected.`);
   }
 
+  function applyCustomColor() {
+    const raw = customColor.trim().toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(raw)) {
+      setMessage("Use a six-digit hex color such as #123abc.");
+      return;
+    }
+    setCustomColor(raw);
+    setCustomBackground({
+      r: parseInt(raw.slice(1, 3), 16),
+      g: parseInt(raw.slice(3, 5), 16),
+      b: parseInt(raw.slice(5, 7), 16),
+      a: 255
+    });
+    setBackgroundId("custom");
+    setMessage(`Custom background ${raw} selected.`);
+  }
+
   function restoreBrand(preset: BrandPreset): boolean {
     setAspectId(preset.aspectId);
     setBackgroundId(preset.backgroundId);
+    if (preset.backgroundId === "custom" && preset.customBackground) {
+      setCustomBackground(preset.customBackground);
+      setCustomColor(rgbaToHex(preset.customBackground));
+    }
     setPadding(preset.padding);
     setAlignment(preset.alignment);
     setShadow(preset.shadow);
@@ -780,6 +817,14 @@ export default function ImageWorkbench() {
           </button>
         ))}
       </div>
+      <div role="group" aria-label="Custom background controls" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
+        <span aria-label="Custom background swatch" aria-hidden="true" style={{ ...paintPreviewStyle({ Solid: customBackground ?? { r: 18, g: 52, b: 86, a: 255 } }), display: "inline-block", width: 24, height: 24, borderRadius: 6, border: "1px solid rgba(255,255,255,.25)" }} />
+        <label>
+          <span>Custom background color</span>
+          <input aria-label="Custom background color" type="text" maxLength={7} value={customColor} onChange={(event) => setCustomColor(event.target.value)} />
+        </label>
+        <Button size="sm" onClick={applyCustomColor}>Apply custom color</Button>
+      </div>
       <div role="group" aria-label="Alignment presets" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0 0" }}>
         {ALIGNMENT_PRESETS.map((preset) => (
           <button key={preset.id} type="button" className={`dock-tool ${preset.id === alignment ? "is-active" : ""}`.trim()} aria-pressed={preset.id === alignment} onClick={() => setAlignment(preset.id)}>
@@ -856,7 +901,7 @@ export default function ImageWorkbench() {
           <ul aria-label="Named brand presets" style={{ marginTop: 12 }}>
             {brandLibrary.map((preset) => (
               <li key={preset.name} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
-                <span aria-label={`Preview ${preset.name}`} style={{ ...paintPreviewStyle(BACKGROUND_PAINTS.find((paint) => paint.id === preset.backgroundId)?.paint ?? BACKGROUND_PAINTS[0].paint), display: "inline-block", width: 24, height: 24, borderRadius: 6, border: "1px solid rgba(255,255,255,.25)" }} />
+                <span aria-label={`Preview ${preset.name}`} style={{ ...paintPreviewStyle(preset.backgroundId === "custom" && preset.customBackground ? { Solid: preset.customBackground } : BACKGROUND_PAINTS.find((paint) => paint.id === preset.backgroundId)?.paint ?? BACKGROUND_PAINTS[0].paint), display: "inline-block", width: 24, height: 24, borderRadius: 6, border: "1px solid rgba(255,255,255,.25)" }} />
                 <span>{preset.name} · v{preset.version}{savedBrand?.version === preset.version ? " (active)" : ""}</span>
                 <Button size="sm" aria-label={`Apply ${preset.name}`} onClick={() => applyNamedPreset(preset)}>Apply</Button>
                 <Button size="sm" aria-label={`Delete ${preset.name}`} onClick={() => deleteNamedPreset(preset.name)}>Delete</Button>

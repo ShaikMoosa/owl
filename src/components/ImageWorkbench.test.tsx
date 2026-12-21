@@ -564,4 +564,32 @@ describe("ImageWorkbench", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent("Blurred capture padded background");
   });
+
+  it("validates, applies and persists a custom solid background color", async () => {
+    const first = render(<ImageWorkbench />);
+    const colorInput = screen.getByLabelText("Custom background color");
+    fireEvent.change(colorInput, { target: { value: "red" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply custom color" }));
+    expect(screen.getByRole("status")).toHaveTextContent("six-digit hex color");
+    fireEvent.change(colorInput, { target: { value: "#123abc" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply custom color" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Custom background #123abc selected");
+    expect(screen.getByLabelText("Custom background swatch")).toHaveStyle({ background: "rgb(18, 58, 188)" });
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(pixels, expect.objectContaining({ paint: { Solid: { r: 18, g: 58, b: 188, a: 255 } } }))
+    );
+    expect(screen.queryByRole("group", { name: "Recent backgrounds" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "{}")).toMatchObject({
+      backgroundId: "custom",
+      customBackground: { r: 18, g: 58, b: 188, a: 255 }
+    });
+    first.unmount();
+    render(<ImageWorkbench />);
+    expect(screen.getByLabelText("Custom background color")).toHaveValue("#123abc");
+    expect(screen.getByLabelText("Custom background swatch")).toHaveStyle({ background: "rgb(18, 58, 188)" });
+  });
 });
