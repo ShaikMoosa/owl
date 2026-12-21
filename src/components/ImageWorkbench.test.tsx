@@ -156,4 +156,17 @@ describe("ImageWorkbench", () => {
       )
     );
   });
+
+  it("passes the exact padding chosen by the range control to Rust", async () => {
+    render(<ImageWorkbench />);
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("Background padding"), { target: { value: "64" } });
+    expect(screen.getByText("64 px")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(pixels, expect.objectContaining({ padding: 64 }))
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("64 px Midnight padded background");
+  });
 });

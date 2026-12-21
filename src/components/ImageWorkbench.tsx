@@ -5,7 +5,7 @@ import { Button, Icon, SectionLabel } from "./ui";
 
 const PADDING_STYLE: BackgroundStyle = {
   paint: { Solid: { r: 7, g: 12, b: 24, a: 255 } },
-  padding: 24,
+  padding: 0,
   shadow: false,
   corner_radius: 0,
   aspect: null
@@ -67,6 +67,7 @@ export default function ImageWorkbench() {
   const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
   const [backgroundId, setBackgroundId] = useState<(typeof BACKGROUND_PAINTS)[number]["id"]>("midnight");
   const selectedBackground = BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
+  const [padding, setPadding] = useState(24);
   const [collageInputs, setCollageInputs] = useState<CollageInput[]>([]);
   const previewUrl = useMemo(() => {
     if (!png || typeof URL.createObjectURL !== "function") return null;
@@ -118,12 +119,13 @@ export default function ImageWorkbench() {
     try {
       const result = await composeBackgroundPng(png, {
         ...PADDING_STYLE,
+        padding,
         paint: selectedBackground.paint,
         aspect: selectedAspect.aspect
       });
       setUndoStack((previous) => [...previous, png]);
       setPng(result);
-      setMessage(`Added a 24 px ${selectedBackground.label} padded background (${selectedAspect.label} aspect) around the current image.`);
+      setMessage(`Added a ${padding} px ${selectedBackground.label} padded background (${selectedAspect.label} aspect) around the current image.`);
     } catch (error) {
       setMessage(`Background composition failed: ${errorMessage(error)}`);
     } finally {
@@ -243,6 +245,11 @@ export default function ImageWorkbench() {
           </button>
         ))}
       </div>
+      <label style={{ display: "inline-flex", gap: 10, alignItems: "center", marginTop: 12 }}>
+        <span>Background padding</span>
+        <input type="range" min={0} max={256} step={1} value={padding} aria-label="Background padding" onChange={(event) => setPadding(Number(event.target.value))} />
+        <span>{padding} px</span>
+      </label>
 
       <div role="group" aria-label="Image transform controls" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0" }}>
         <Button disabled={!png || busy} onClick={() => void apply("FlipHorizontal", "Flip horizontal")} icon={<Icon name="crop" size={16} />}>Flip horizontal</Button>
