@@ -1,4 +1,5 @@
 //! ANN-06 pure crop/resize/flip/quarter-turn planning.
+use crate::codec::RawImage;
 use crate::geometry::RectI;
 use thiserror::Error;
 
@@ -57,6 +58,159 @@ pub fn rotate_size(
 }
 pub fn rotate_point_90_cw(x: i32, y: i32, _width: i32, height: i32) -> (i32, i32) {
     (height - 1 - y, x)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TransformOp {
+    Crop(RectI),
+    Resize {
+        width: i32,
+        height: i32,
+        lock_aspect: bool,
+    },
+    RotateQuarter(u8),
+    FlipHorizontal,
+    FlipVertical,
+    RotateFree(f32),
+}
+
+/// Apply a non-destructive pixel transform, always returning new RGBA bytes.
+pub fn apply_transform(raw: &RawImage, op: TransformOp) -> Result<RawImage, TransformError> {
+    let image = image::RgbaImage::from_raw(raw.width(), raw.height(), raw.rgba().to_vec())
+        .ok_or(TransformError::InvalidSize)?;
+    let result = match op {
+        TransformOp::Crop(rect) => {
+            let checked = crop_rect(raw.width() as i32, raw.height() as i32, rect)?;
+            image::imageops::crop_imm(
+                &image,
+                checked.x as u32,
+                checked.y as u32,
+                checked.width as u32,
+                checked.height as u32,
+            )
+            .to_image()
+        }
+        TransformOp::Resize {
+            width,
+            height,
+            lock_aspect,
+        } => {
+            let (w, h) = resize_size(
+                raw.width() as i32,
+                raw.height() as i32,
+                width,
+                height,
+                lock_aspect,
+            )?;
+            image::imageops::resize(
+                &image,
+                w as u32,
+                h as u32,
+                image::imageops::FilterType::Lanczos3,
+            )
+        }
+        TransformOp::RotateQuarter(turns) => match turns % 4 {
+            1 => image::imageops::rotate90(&image),
+            2 => image::imageops::rotate180(&image),
+            3 => image::imageops::rotate270(&image),
+            _ => image.clone(),
+        },
+        TransformOp::FlipHorizontal => image::imageops::flip_horizontal(&image),
+        TransformOp::FlipVertical => image::imageops::flip_vertical(&image),
+        TransformOp::RotateFree(degrees) => rotate_free(&image, degrees),
+    };
+    let (w, h) = result.dimensions();
+    RawImage::new(w, h, result.into_raw()).map_err(|_| TransformError::InvalidSize)
+}
+
+fn rotate_free(image: &image::RgbaImage, degrees: f32) -> image::RgbaImage {
+    let (w, h) = image.dimensions();
+    let radians = degrees.to_radians();
+    let (sin, cos) = radians.sin_cos();
+    let ow = ((w as f32 * cos.abs() + h as f32 * sin.abs()).ceil() as u32).max(1);
+    let oh = ((w as f32 * sin.abs() + h as f32 * cos.abs()).ceil() as u32).max(1);
+    let mut out = image::RgbaImage::from_pixel(ow, oh, image::Rgba([0, 0, 0, 0]));
+    let cx = (ow as f32) / 2.0;
+    let cy = (oh as f32) / 2.0;
+    let sx = (w as f32) / 2.0;
+    let sy = (h as f32) / 2.0;
+    for oy in 0..oh {
+        for ox in 0..ow {
+            let dx = ox as f32 + 0.5 - cx;
+            let dy = oy as f32 + 0.5 - cy;
+            let fx = cos * dx + sin * dy + sx;
+            let fy = -sin * dx + cos * dy + sy;
+            if fx >= 0.0 && fy >= 0.0 && fx < w as f32 && fy < h as f32 {
+                out.put_pixel(
+                    ox,
+                    oy,
+                    *image.get_pixel(fx.floor() as u32, fy.floor() as u32),
+                );
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod pixel_tests {
+    use super::*;
+    fn raw() -> RawImage {
+        RawImage::new(
+            2,
+            2,
+            vec![
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+            ],
+        )
+        .unwrap()
+    }
+    #[test]
+    fn crop_flip_and_quarter_turns_are_pixel_exact() {
+        let flipped = apply_transform(&raw(), TransformOp::FlipHorizontal).unwrap();
+        assert_eq!(&flipped.rgba()[0..4], &[0, 255, 0, 255]);
+        let cropped = apply_transform(&raw(), TransformOp::Crop(RectI::new(1, 1, 1, 1))).unwrap();
+        assert_eq!(cropped.rgba(), &[255, 255, 255, 255]);
+        assert_eq!((cropped.width(), cropped.height()), (1, 1));
+        let rotated = apply_transform(&raw(), TransformOp::RotateQuarter(1)).unwrap();
+        assert_eq!((rotated.width(), rotated.height()), (2, 2));
+        assert_eq!(&rotated.rgba()[0..4], &[0, 0, 255, 255]);
+        assert!(apply_transform(&raw(), TransformOp::Crop(RectI::new(5, 5, 1, 1))).is_err());
+    }
+    #[test]
+    fn free_rotation_has_transparent_bounds_and_source_is_unchanged() {
+        let original = raw();
+        let before = original.rgba().to_vec();
+        let rotated = apply_transform(&original, TransformOp::RotateFree(45.0)).unwrap();
+        assert_eq!(original.rgba(), before.as_slice());
+        assert_eq!((rotated.width(), rotated.height()), (3, 3));
+        assert_eq!(&rotated.rgba()[0..4], &[0, 0, 0, 0]);
+        assert!(rotated.rgba().chunks_exact(4).any(|p| p[3] == 255));
+    }
+    #[test]
+    fn resize_preserves_bounds_and_aspect_request() {
+        let resized = apply_transform(
+            &raw(),
+            TransformOp::Resize {
+                width: 4,
+                height: 99,
+                lock_aspect: true,
+            },
+        )
+        .unwrap();
+        assert_eq!((resized.width(), resized.height()), (4, 4));
+        assert!(
+            apply_transform(
+                &raw(),
+                TransformOp::Resize {
+                    width: 0,
+                    height: 4,
+                    lock_aspect: false
+                }
+            )
+            .is_err()
+        );
+    }
 }
 #[cfg(test)]
 mod tests {
