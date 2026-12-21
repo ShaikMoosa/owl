@@ -79,6 +79,41 @@ pub fn evaluate_sample(sample: &SampleMetrics, budget: &BenchmarkBudget) -> QaRe
 pub fn evaluate_suite(samples: &[SampleMetrics], budget: &BenchmarkBudget) -> Vec<QaResult> {
     samples.iter().map(|s| evaluate_sample(s, budget)).collect()
 }
+/// Render a Markdown benchmark report and whether every sample met budget.
+pub fn render_markdown(budget: &BenchmarkBudget, samples: &[SampleMetrics]) -> (String, bool) {
+    let results = evaluate_suite(samples, budget);
+    let passed = !results.is_empty() && results.iter().all(|result| result.passed);
+    let mut report = String::from("# Owl media QA benchmark report\n\n");
+    report.push_str("| Sample | Result | Dropped ppm | Failures |\n|---|---|---:|---|\n");
+    for result in &results {
+        let failures = if result.failures.is_empty() {
+            "—".to_string()
+        } else {
+            result.failures.join("; ").replace('|', "\\|")
+        };
+        report.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            result.label.replace('|', "\\|"),
+            if result.passed { "PASS" } else { "FAIL" },
+            result.dropped_frame_ratio_ppm,
+            failures
+        ));
+    }
+    report.push_str(&format!(
+        "\nBudgets: A/V drift ≤ {} ms; dropped frames ≤ {} ppm; 1080p30 export ≤ {} ms; 4K30 export ≤ {} ms.\n\n",
+        budget.max_av_drift_ms,
+        budget.max_dropped_frame_ratio_ppm,
+        budget.max_export_ms_1080p30,
+        budget.max_export_ms_4k30
+    ));
+    if samples.is_empty() {
+        report.push_str(
+            "No samples supplied: result FAIL (an empty suite cannot prove the budget).\n",
+        );
+    }
+    report.push_str("\nThis report is deterministic from the supplied metrics; attach encoder logs and golden frames for release-candidate review.\n");
+    (report, passed)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +218,27 @@ mod tests {
             .iter()
             .any(|f| f.contains("more frames"))
         );
+    }
+    #[test]
+    fn markdown_report_lists_failures_escapes_pipes_and_fails_empty_suite() {
+        let b = budget();
+        let (report, passed) = render_markdown(&b, &[sample()]);
+        assert!(passed);
+        assert!(report.contains("| 1080p30 | PASS | 0 |"));
+        let (report, passed) = render_markdown(
+            &b,
+            &[SampleMetrics {
+                label: "bad|clip".into(),
+                av_drift_ms: 99,
+                ..sample()
+            }],
+        );
+        assert!(!passed);
+        assert!(report.contains("bad\\|clip"));
+        assert!(report.contains("FAIL"));
+        assert!(report.contains("A/V drift"));
+        let (empty, passed) = render_markdown(&b, &[]);
+        assert!(!passed);
+        assert!(empty.contains("No samples supplied"));
     }
 }
