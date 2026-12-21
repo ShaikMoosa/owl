@@ -59,7 +59,7 @@ fn rounded_contains(px: f32, py: f32, width: i32, height: i32, radius: i32) -> b
         None => true,
     }
 }
-fn blur_mask(mask: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+fn blur_mask(mask: Vec<u8>, width: usize, height: usize, radius: usize) -> Vec<u8> {
     let radius = radius.clamp(1, 32);
     let denominator = (radius * 2 + 1) as u64;
     let mut horizontal = vec![0u8; mask.len()];
@@ -75,7 +75,7 @@ fn blur_mask(mask: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8>
             horizontal[y * width + x] = ((prefix[hi] - prefix[lo]) / denominator) as u8;
         }
     }
-    let mut blurred = vec![0u8; mask.len()];
+    let mut blurred = mask;
     let mut column = vec![0u64; height + 1];
     for x in 0..width {
         column[0] = 0;
@@ -114,37 +114,101 @@ fn shadow_mask(width: usize, height: usize, rect: RectI, corner_radius: i32) -> 
             }
         }
     }
-    blur_mask(&mask, width, height, 10)
+    blur_mask(mask, width, height, 10)
 }
 
+struct BlurredBackdrop {
+    width: usize,
+    height: usize,
+    /// Area-averaged premultiplied RGB (0..=255) and alpha (0..=1).
+    pixels: Vec<[f32; 4]>,
+}
 fn blurred_backdrop(
     source: &RawImage,
     width: usize,
     height: usize,
     radius: u32,
-) -> Result<Vec<u8>, &'static str> {
-    let base = image::RgbaImage::from_raw(source.width(), source.height(), source.rgba().to_vec())
-        .ok_or("invalid blur source")?;
-    let stretched = image::imageops::resize(
-        &base,
-        width as u32,
-        height as u32,
-        image::imageops::FilterType::Triangle,
+) -> BlurredBackdrop {
+    let src_w = source.width() as usize;
+    let src_h = source.height() as usize;
+    let factor = radius.clamp(4, 64) as usize;
+    let reduced_w = (width / factor).max(1).min(src_w);
+    let reduced_h = (height / factor).max(1).min(src_h);
+    let mut pixels = Vec::with_capacity(reduced_w * reduced_h);
+    let rgba = source.rgba();
+    for reduced_y in 0..reduced_h {
+        let y0 = reduced_y * src_h / reduced_h;
+        let y1 = ((reduced_y + 1) * src_h)
+            .div_ceil(reduced_h)
+            .min(src_h)
+            .max(y0 + 1);
+        for reduced_x in 0..reduced_w {
+            let x0 = reduced_x * src_w / reduced_w;
+            let x1 = ((reduced_x + 1) * src_w)
+                .div_ceil(reduced_w)
+                .min(src_w)
+                .max(x0 + 1);
+            let mut sums = [0f32; 4];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let index = (y * src_w + x) * 4;
+                    let alpha = f32::from(rgba[index + 3]) / 255.0;
+                    sums[0] += f32::from(rgba[index]) * alpha;
+                    sums[1] += f32::from(rgba[index + 1]) * alpha;
+                    sums[2] += f32::from(rgba[index + 2]) * alpha;
+                    sums[3] += alpha;
+                }
+            }
+            let count = ((x1 - x0) * (y1 - y0)) as f32;
+            pixels.push([
+                sums[0] / count,
+                sums[1] / count,
+                sums[2] / count,
+                sums[3] / count,
+            ]);
+        }
+    }
+    BlurredBackdrop {
+        width: reduced_w,
+        height: reduced_h,
+        pixels,
+    }
+}
+fn sample_blurred(
+    backdrop: &BlurredBackdrop,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+) -> [u8; 4] {
+    let u = (((x as f32 + 0.5) / width as f32) * backdrop.width as f32 - 0.5)
+        .clamp(0.0, (backdrop.width - 1) as f32);
+    let v = (((y as f32 + 0.5) / height as f32) * backdrop.height as f32 - 0.5)
+        .clamp(0.0, (backdrop.height - 1) as f32);
+    let (x0, y0) = (u.floor() as usize, v.floor() as usize);
+    let (x1, y1) = (
+        (x0 + 1).min(backdrop.width - 1),
+        (y0 + 1).min(backdrop.height - 1),
     );
-    let factor = radius.clamp(1, 64);
-    let reduced = image::imageops::resize(
-        &stretched,
-        (width as u32 / factor).max(1),
-        (height as u32 / factor).max(1),
-        image::imageops::FilterType::Triangle,
-    );
-    Ok(image::imageops::resize(
-        &reduced,
-        width as u32,
-        height as u32,
-        image::imageops::FilterType::Triangle,
-    )
-    .into_raw())
+    let (fx, fy) = (u - x0 as f32, v - y0 as f32);
+    let mut sample = [0f32; 4];
+    for channel in 0..4 {
+        let top = backdrop.pixels[y0 * backdrop.width + x0][channel] * (1.0 - fx)
+            + backdrop.pixels[y0 * backdrop.width + x1][channel] * fx;
+        let bottom = backdrop.pixels[y1 * backdrop.width + x0][channel] * (1.0 - fx)
+            + backdrop.pixels[y1 * backdrop.width + x1][channel] * fx;
+        sample[channel] = top * (1.0 - fy) + bottom * fy;
+    }
+    let alpha = sample[3].clamp(0.0, 1.0);
+    if alpha <= f32::EPSILON {
+        return [0, 0, 0, 0];
+    }
+    [
+        (sample[0] / alpha).round().clamp(0.0, 255.0) as u8,
+        (sample[1] / alpha).round().clamp(0.0, 255.0) as u8,
+        (sample[2] / alpha).round().clamp(0.0, 255.0) as u8,
+        (alpha * 255.0).round() as u8,
+    ]
 }
 
 pub fn render_background(
@@ -157,11 +221,10 @@ pub fn render_background(
     let layout = style.layout(source.width(), source.height())?;
     let (cw, ch) = (layout.canvas_width as usize, layout.canvas_height as usize);
     let blurred = if let BackgroundPaint::BlurredSource { radius } = &style.paint {
-        Some(blurred_backdrop(source, cw, ch, *radius)?)
+        Some(blurred_backdrop(source, cw, ch, *radius))
     } else {
         None
     };
-    let blurred = blurred.as_deref().unwrap_or(&[]);
     let mut canvas = vec![0u8; cw * ch * 4];
     for y in 0..ch {
         for x in 0..cw {
@@ -185,15 +248,13 @@ pub fn render_background(
                     mix(*start, *end, t)
                 }
                 BackgroundPaint::Wallpaper { .. } => unreachable!("validated above"),
-                BackgroundPaint::BlurredSource { .. } => {
-                    let index = (y * cw + x) * 4;
-                    [
-                        blurred[index],
-                        blurred[index + 1],
-                        blurred[index + 2],
-                        blurred[index + 3],
-                    ]
-                }
+                BackgroundPaint::BlurredSource { .. } => sample_blurred(
+                    blurred.as_ref().expect("blurred backdrop prepared"),
+                    x,
+                    y,
+                    cw,
+                    ch,
+                ),
             };
             canvas[(y * cw + x) * 4..(y * cw + x) * 4 + 4].copy_from_slice(&color);
         }
@@ -746,6 +807,41 @@ mod tests {
         let center = (8 * 32 + 16) * 4;
         assert_eq!(&out.rgba()[center..center + 4], &[255, 255, 255, 255]);
         assert_eq!(source.rgba(), pixels.as_slice());
+    }
+    #[test]
+    fn blurred_backdrop_premultiplies_alpha_so_hidden_rgb_cannot_bleed() {
+        let mut pixels = Vec::new();
+        for _y in 0..4 {
+            for x in 0..4 {
+                if x < 2 {
+                    pixels.extend_from_slice(&[255, 0, 0, 0]);
+                } else {
+                    pixels.extend_from_slice(&[0, 0, 255, 255]);
+                }
+            }
+        }
+        let source = RawImage::new(4, 4, pixels).unwrap();
+        let style = BackgroundStyle {
+            paint: BackgroundPaint::BlurredSource { radius: 4 },
+            padding: 8,
+            ..Default::default()
+        };
+        let out = render_background(&source, &style).unwrap();
+        let left_padding = (10 * out.width() as usize) * 4;
+        assert_eq!(
+            out.rgba()[left_padding],
+            0,
+            "hidden transparent red must not bleed"
+        );
+        assert_eq!(out.rgba()[left_padding + 3], 0);
+        let right_padding = (10 * out.width() as usize + out.width() as usize - 1) * 4;
+        assert_eq!(
+            out.rgba()[right_padding],
+            0,
+            "no red halo around opaque blue"
+        );
+        assert!(out.rgba()[right_padding + 2] > 0);
+        assert!(out.rgba()[right_padding + 3] > 0);
     }
     #[test]
     fn arrow_preserves_drag_direction_ellipse_strokes_and_opacity_is_honored() {
