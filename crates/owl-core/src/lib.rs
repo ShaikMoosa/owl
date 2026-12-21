@@ -10,6 +10,7 @@ pub mod codec;
 pub mod deep_link;
 pub mod diagnostics;
 pub mod geometry;
+pub mod previous_area;
 pub mod settings;
 pub mod shortcuts;
 pub mod timer;
