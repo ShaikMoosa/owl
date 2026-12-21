@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import ImageWorkbench, { BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES } from "./ImageWorkbench";
+import ImageWorkbench, { AUTO_APPLY_STORAGE_KEY, BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES } from "./ImageWorkbench";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
@@ -279,6 +279,7 @@ describe("ImageWorkbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save named preset" }));
     expect(screen.getByRole("status")).toHaveTextContent("Saved named preset “Report” v1");
     expect(screen.getByRole("list", { name: "Named brand presets" })).toHaveTextContent("Report · v1 (active)");
+    expect(screen.getByLabelText("Preview Report")).toHaveStyle({ background: "rgb(244, 240, 228)" });
 
     fireEvent.change(screen.getByLabelText("Preset name"), { target: { value: "Social" } });
     fireEvent.click(screen.getByRole("button", { name: "Ocean gradient" }));
@@ -304,5 +305,27 @@ describe("ImageWorkbench", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Restored saved brand preset v1");
     expect(screen.getByRole("list", { name: "Named brand presets" })).toHaveTextContent("Report · v1");
     expect(screen.queryByRole("button", { name: "Apply Social" })).not.toBeInTheDocument();
+  });
+
+  it("persists auto-apply and automatically composes the active style on a new PNG", async () => {
+    const first = render(<ImageWorkbench />);
+    const toggle = screen.getByRole("checkbox", { name: "Auto-apply saved style to new captures" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(localStorage.getItem(AUTO_APPLY_STORAGE_KEY)).toBe("true");
+    expect(screen.getByRole("status")).toHaveTextContent("Auto-apply enabled");
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(
+        pixels,
+        expect.objectContaining({ padding: 24, aspect: null, paint: { Solid: { r: 7, g: 12, b: 24, a: 255 } } })
+      )
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("auto-applied Midnight / Original / 24 px");
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+    first.unmount();
+    render(<ImageWorkbench />);
+    expect(screen.getByRole("checkbox", { name: "Auto-apply saved style to new captures" })).toBeChecked();
   });
 });

@@ -60,6 +60,7 @@ export type BrandPreset = {
 };
 export const BRAND_STORAGE_KEY = "owl.image-workbench.brand-preset.v1";
 export const BRAND_LIBRARY_STORAGE_KEY = "owl.image-workbench.brand-library.v1";
+export const AUTO_APPLY_STORAGE_KEY = "owl.image-workbench.auto-apply.v1";
 const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24 };
 export type NamedBrandPreset = BrandPreset & { name: string };
 
@@ -120,6 +121,30 @@ function persistBrandLibrary(library: NamedBrandPreset[]): boolean {
     return false;
   }
 }
+function readAutoApply(): boolean {
+  try {
+    return localStorage.getItem(AUTO_APPLY_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+function persistAutoApply(value: boolean): boolean {
+  try {
+    localStorage.setItem(AUTO_APPLY_STORAGE_KEY, String(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function paintPreviewStyle(paint: BackgroundPaint): { background: string } {
+  if ("Solid" in paint) return { background: `rgb(${paint.Solid.r}, ${paint.Solid.g}, ${paint.Solid.b})` };
+  if ("Gradient" in paint) {
+    return {
+      background: `linear-gradient(${paint.Gradient.angle_degrees}deg, rgb(${paint.Gradient.start.r}, ${paint.Gradient.start.g}, ${paint.Gradient.start.b}), rgb(${paint.Gradient.end.r}, ${paint.Gradient.end.g}, ${paint.Gradient.end.b}))`
+    };
+  }
+  return { background: "rgb(7, 12, 24)" };
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -140,6 +165,7 @@ export default function ImageWorkbench() {
   const [savedBrand, setSavedBrand] = useState<BrandPreset | null>(initialBrand);
   const [brandLibrary, setBrandLibrary] = useState<NamedBrandPreset[]>(initialLibrary);
   const [presetName, setPresetName] = useState("");
+  const [autoApply, setAutoApply] = useState(readAutoApply);
   const [brandHistory, setBrandHistory] = useState<BrandPreset[]>([]);
   const [brandHighWater, setBrandHighWater] = useState(Math.max(initialBrand?.version ?? 0, ...initialLibrary.map((preset) => preset.version), 0));
   const [aspectId, setAspectId] = useState<AspectId>(initialBrand?.aspectId ?? "original");
@@ -172,10 +198,27 @@ export default function ImageWorkbench() {
     try {
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       if (bytes.length < 8) throw new Error("The selected file is not a valid PNG.");
+      let displayed = bytes;
+      const history: number[][] = [];
+      let loadedMessage = `Loaded ${file.name}. Edits are non-destructive until you download a copy.`;
+      if (autoApply) {
+        try {
+          displayed = await composeBackgroundPng(bytes, {
+            ...PADDING_STYLE,
+            padding,
+            paint: selectedBackground.paint,
+            aspect: selectedAspect.aspect
+          });
+          history.push(bytes);
+          loadedMessage = `Loaded ${file.name} and auto-applied ${selectedBackground.label} / ${selectedAspect.label} / ${padding} px.`;
+        } catch (error) {
+          loadedMessage = `Loaded ${file.name}, but auto-apply failed: ${errorMessage(error)}`;
+        }
+      }
       setOriginal(bytes);
-      setPng(bytes);
-      setUndoStack([]);
-      setMessage(`Loaded ${file.name}. Edits are non-destructive until you download a copy.`);
+      setPng(displayed);
+      setUndoStack(history);
+      setMessage(loadedMessage);
     } catch (error) {
       setMessage(`Could not read the PNG: ${errorMessage(error)}`);
     } finally {
@@ -422,6 +465,15 @@ export default function ImageWorkbench() {
     );
   }
 
+  function updateAutoApply(next: boolean) {
+    if (!persistAutoApply(next)) {
+      setMessage("Could not update auto-apply: persistent storage is unavailable.");
+      return;
+    }
+    setAutoApply(next);
+    setMessage(next ? "Auto-apply enabled for newly loaded captures." : "Auto-apply disabled for newly loaded captures.");
+  }
+
   function undo() {
     const prior = undoStack[undoStack.length - 1];
     if (prior === undefined) return;
@@ -499,6 +551,10 @@ export default function ImageWorkbench() {
         <Button size="sm" onClick={resetBrand}>Reset style</Button>
         <span>Preset v{savedBrand?.version ?? 0}</span>
       </div>
+      <label style={{ display: "inline-flex", gap: 8, alignItems: "center", marginTop: 12 }}>
+        <input type="checkbox" checked={autoApply} aria-label="Auto-apply saved style to new captures" onChange={(event) => updateAutoApply(event.target.checked)} />
+        <span>Auto-apply saved style to new captures</span>
+      </label>
       <div className="info-card" style={{ marginTop: 16 }}>
         <SectionLabel>NAMED BRAND PRESET LIBRARY</SectionLabel>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
@@ -512,6 +568,7 @@ export default function ImageWorkbench() {
           <ul aria-label="Named brand presets" style={{ marginTop: 12 }}>
             {brandLibrary.map((preset) => (
               <li key={preset.name} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
+                <span aria-label={`Preview ${preset.name}`} style={{ ...paintPreviewStyle(BACKGROUND_PAINTS.find((paint) => paint.id === preset.backgroundId)?.paint ?? BACKGROUND_PAINTS[0].paint), display: "inline-block", width: 24, height: 24, borderRadius: 6, border: "1px solid rgba(255,255,255,.25)" }} />
                 <span>{preset.name} · v{preset.version}{savedBrand?.version === preset.version ? " (active)" : ""}</span>
                 <Button size="sm" aria-label={`Apply ${preset.name}`} onClick={() => applyNamedPreset(preset)}>Apply</Button>
                 <Button size="sm" aria-label={`Delete ${preset.name}`} onClick={() => deleteNamedPreset(preset.name)}>Delete</Button>
