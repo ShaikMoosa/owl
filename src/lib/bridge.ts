@@ -38,7 +38,8 @@ export type RgbaColor = { r: number; g: number; b: number; a: number };
 export type BackgroundPaint =
   | { Solid: RgbaColor }
   | { Gradient: { start: RgbaColor; end: RgbaColor; angle_degrees: number } }
-  | { Wallpaper: { preset: string } };
+  | { Wallpaper: { preset: string } }
+  | { BlurredSource: { radius: number } };
 export type BackgroundAlignment =
   | "top_left" | "top" | "top_right"
   | "left" | "center" | "right"

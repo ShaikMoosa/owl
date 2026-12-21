@@ -15,6 +15,9 @@ pub enum BackgroundPaint {
     Wallpaper {
         preset: String,
     },
+    BlurredSource {
+        radius: u32,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

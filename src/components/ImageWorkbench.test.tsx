@@ -538,4 +538,30 @@ describe("ImageWorkbench", () => {
     expect(screen.getByRole("checkbox", { name: "Drop shadow" })).toBeChecked();
     expect(screen.getByLabelText("Corner radius")).toHaveValue("24");
   });
+
+  it("offers added wallpaper gradients and sends the blurred-capture paint to Rust", async () => {
+    render(<ImageWorkbench />);
+    expect(screen.getByRole("button", { name: "Sunset" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Aurora" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sunset" }));
+    expect(screen.getByRole("button", { name: "Sunset" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenLastCalledWith(
+        pixels,
+        expect.objectContaining({ paint: { Gradient: { start: { r: 245, g: 128, b: 80, a: 255 }, end: { r: 120, g: 48, b: 140, a: 255 }, angle_degrees: 135 } } })
+      )
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Blurred capture" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenLastCalledWith(
+        [5, 6, 7, 8],
+        expect.objectContaining({ paint: { BlurredSource: { radius: 24 } } })
+      )
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Blurred capture padded background");
+  });
 });

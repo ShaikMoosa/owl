@@ -39,6 +39,33 @@ export const BACKGROUND_PAINTS = [
     id: "paper",
     label: "Paper",
     paint: { Solid: { r: 244, g: 240, b: 228, a: 255 } }
+  },
+  {
+    id: "sunset",
+    label: "Sunset",
+    paint: {
+      Gradient: {
+        start: { r: 245, g: 128, b: 80, a: 255 },
+        end: { r: 120, g: 48, b: 140, a: 255 },
+        angle_degrees: 135
+      }
+    }
+  },
+  {
+    id: "aurora",
+    label: "Aurora",
+    paint: {
+      Gradient: {
+        start: { r: 24, g: 120, b: 112, a: 255 },
+        end: { r: 116, g: 71, b: 224, a: 255 },
+        angle_degrees: 45
+      }
+    }
+  },
+  {
+    id: "soft",
+    label: "Blurred capture",
+    paint: { BlurredSource: { radius: 24 } }
   }
 ] as const satisfies readonly { id: string; label: string; paint: BackgroundPaint }[];
 export const ALIGNMENT_PRESETS = [

@@ -117,6 +117,36 @@ fn shadow_mask(width: usize, height: usize, rect: RectI, corner_radius: i32) -> 
     blur_mask(&mask, width, height, 10)
 }
 
+fn blurred_backdrop(
+    source: &RawImage,
+    width: usize,
+    height: usize,
+    radius: u32,
+) -> Result<Vec<u8>, &'static str> {
+    let base = image::RgbaImage::from_raw(source.width(), source.height(), source.rgba().to_vec())
+        .ok_or("invalid blur source")?;
+    let stretched = image::imageops::resize(
+        &base,
+        width as u32,
+        height as u32,
+        image::imageops::FilterType::Triangle,
+    );
+    let factor = radius.clamp(1, 64);
+    let reduced = image::imageops::resize(
+        &stretched,
+        (width as u32 / factor).max(1),
+        (height as u32 / factor).max(1),
+        image::imageops::FilterType::Triangle,
+    );
+    Ok(image::imageops::resize(
+        &reduced,
+        width as u32,
+        height as u32,
+        image::imageops::FilterType::Triangle,
+    )
+    .into_raw())
+}
+
 pub fn render_background(
     source: &RawImage,
     style: &BackgroundStyle,
@@ -126,6 +156,12 @@ pub fn render_background(
     }
     let layout = style.layout(source.width(), source.height())?;
     let (cw, ch) = (layout.canvas_width as usize, layout.canvas_height as usize);
+    let blurred = if let BackgroundPaint::BlurredSource { radius } = &style.paint {
+        Some(blurred_backdrop(source, cw, ch, *radius)?)
+    } else {
+        None
+    };
+    let blurred = blurred.as_deref().unwrap_or(&[]);
     let mut canvas = vec![0u8; cw * ch * 4];
     for y in 0..ch {
         for x in 0..cw {
@@ -149,6 +185,15 @@ pub fn render_background(
                     mix(*start, *end, t)
                 }
                 BackgroundPaint::Wallpaper { .. } => unreachable!("validated above"),
+                BackgroundPaint::BlurredSource { .. } => {
+                    let index = (y * cw + x) * 4;
+                    [
+                        blurred[index],
+                        blurred[index + 1],
+                        blurred[index + 2],
+                        blurred[index + 3],
+                    ]
+                }
             };
             canvas[(y * cw + x) * 4..(y * cw + x) * 4 + 4].copy_from_slice(&color);
         }
@@ -675,6 +720,32 @@ mod tests {
         assert_eq!(pixel(&without_shadow, 14, 21), [255, 255, 255]);
         assert!(pixel(&shadowed, 14, 21)[0] < 255);
         assert_eq!(source.rgba(), raw(8, 8, [255, 0, 0, 255]).rgba());
+    }
+    #[test]
+    fn blurred_source_backdrop_fills_padding_and_keeps_center_source_sharp() {
+        let mut pixels = Vec::new();
+        for _y in 0..8 {
+            for x in 0..16 {
+                let value = if x < 8 { 0 } else { 255 };
+                pixels.extend_from_slice(&[value, value, value, 255]);
+            }
+        }
+        let source = RawImage::new(16, 8, pixels.clone()).unwrap();
+        let style = BackgroundStyle {
+            paint: BackgroundPaint::BlurredSource { radius: 8 },
+            padding: 8,
+            ..Default::default()
+        };
+        let out = render_background(&source, &style).unwrap();
+        assert_eq!((out.width(), out.height()), (32, 24));
+        let left = (12 * 32) * 4;
+        let right = (12 * 32 + 31) * 4;
+        assert!(out.rgba()[left] < out.rgba()[right]);
+        assert_eq!(out.rgba()[left + 3], 255);
+        assert_eq!(out.rgba()[right + 3], 255);
+        let center = (8 * 32 + 16) * 4;
+        assert_eq!(&out.rgba()[center..center + 4], &[255, 255, 255, 255]);
+        assert_eq!(source.rgba(), pixels.as_slice());
     }
     #[test]
     fn arrow_preserves_drag_direction_ellipse_strokes_and_opacity_is_honored() {
