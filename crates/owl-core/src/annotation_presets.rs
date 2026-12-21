@@ -80,7 +80,13 @@ impl PresetLibrary {
         }
         let before = self.brand.clone();
         let mut next = next;
-        next.version = before.version.saturating_add(1);
+        let highest = std::iter::once(&self.brand)
+            .chain(self.history.iter())
+            .chain(self.redo.iter())
+            .map(|preset| preset.version)
+            .max()
+            .unwrap_or(0);
+        next.version = highest.saturating_add(1);
         self.history.push(before);
         self.redo.clear();
         self.brand = next;
@@ -135,6 +141,12 @@ mod tests {
         assert_eq!(l.brand, before);
         assert!(l.redo());
         assert_eq!(l.brand.version, 2);
+        assert!(l.undo());
+        let mut alternate = l.brand.clone();
+        alternate.background = "forest".into();
+        l.save(alternate).unwrap();
+        assert_eq!(l.brand.version, 3);
+        assert_eq!(l.brand.background, "forest");
     }
     #[test]
     fn invalid_dims_rejected_and_builtin_reset_keeps_brand() {

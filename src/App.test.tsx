@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import App, { DOCK } from "./App";
 import golden from "../contracts/actions.golden.json";
@@ -54,5 +54,24 @@ describe("Owl foundation shell", () => {
     expect(screen.getByLabelText("PNG file")).toHaveAttribute("accept", "image/png");
     fireEvent.click(screen.getByRole("button", { name: "Capture" }));
     expect(screen.getByRole("heading", { name: /Capture clearly/i })).toBeInTheDocument();
+  });
+
+  it("keeps a loaded annotate image and undo state while navigating away and back", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Annotate" }));
+    const file = {
+      name: "keep.png",
+      type: "image/png",
+      arrayBuffer: async () => new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer
+    } as unknown as File;
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [file] } });
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent("Loaded keep.png")
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Capture" }));
+    expect(screen.queryByRole("status")).not.toHaveTextContent("Loaded keep.png");
+    fireEvent.click(screen.getByRole("button", { name: "Annotate" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Loaded keep.png");
+    expect(screen.getByRole("button", { name: "Flip horizontal" })).toBeEnabled();
   });
 });

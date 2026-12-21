@@ -85,13 +85,11 @@ export default function ImageWorkbench() {
   }
 
   function undo() {
-    setUndoStack((previous) => {
-      const prior = previous[previous.length - 1];
-      if (prior === undefined) return previous;
-      setPng(prior);
-      setMessage("Restored the previous image state.");
-      return previous.slice(0, -1);
-    });
+    const prior = undoStack[undoStack.length - 1];
+    if (prior === undefined) return;
+    setPng(prior);
+    setUndoStack((previous) => previous.slice(0, -1));
+    setMessage("Restored the previous image state.");
   }
 
   function reset() {

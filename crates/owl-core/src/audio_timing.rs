@@ -42,26 +42,34 @@ impl AudioTrack {
         self.peak() > 1.0
     }
 }
-/// Drift between sample-based duration and media-clock duration in nanoseconds.
-pub fn drift_ns(track: &AudioTrack) -> i128 {
-    let expected =
-        (track.samples.len() as i128 * 1_000_000_000) / track.sample_rate_hz.max(1) as i128;
-    expected - track.start_media_ns as i128
+/// Signed start drift in nanoseconds from the expected media-clock timestamp.
+pub fn drift_ns(track: &AudioTrack, expected_start_media_ns: u64) -> i128 {
+    track.start_media_ns as i128 - expected_start_media_ns as i128
 }
 /// Mix normalized tracks at start offsets, clipping only final mix to [-1,1].
-pub fn mix_48k(tracks: &[AudioTrack], total_duration_ms: u64) -> Vec<f32> {
-    let total = ((total_duration_ms * 48_000) / 1000) as usize;
+pub fn mix_48k(tracks: &[AudioTrack], total_duration_ms: u64) -> Result<Vec<f32>, &'static str> {
+    let total_u128 = u128::from(total_duration_ms) * 48_000 / 1000;
+    if total_u128 > 48_000 * 600 {
+        return Err("mix duration exceeds the 10 minute memory bound");
+    }
+    let total = total_u128 as usize;
     let mut out = vec![0.0f32; total];
     for track in tracks {
         let samples = track.normalized_48k(false);
-        let start = ((track.start_media_ns * 48_000) / 1_000_000_000) as usize;
+        let start_u128 = u128::from(track.start_media_ns) * 48_000 / 1_000_000_000;
+        let Ok(start) = usize::try_from(start_u128) else {
+            continue;
+        };
         for (i, s) in samples.iter().enumerate() {
             if let Some(dst) = out.get_mut(start + i) {
-                *dst = (*dst + *s).clamp(-1.0, 1.0);
+                *dst += *s;
             }
         }
     }
-    out
+    for sample in &mut out {
+        *sample = sample.clamp(-1.0, 1.0);
+    }
+    Ok(out)
 }
 #[cfg(test)]
 mod tests {
@@ -102,8 +110,10 @@ mod tests {
             start_media_ns: 5_000_000,
             samples: vec![-0.25; 480],
         };
-        assert_eq!(drift_ns(&mic), 10_000_000);
-        let mix = mix_48k(&[mic, sys], 20);
+        assert_eq!(drift_ns(&mic, 0), 0);
+        assert_eq!(drift_ns(&sys, 5_000_000), 0);
+        assert_eq!(drift_ns(&mic, 1_000_000), -1_000_000);
+        let mix = mix_48k(&[mic, sys], 20).unwrap();
         assert_eq!(mix.len(), 960);
         assert_eq!(mix[0], 0.5);
         assert_eq!(mix[479], 0.25);
@@ -132,7 +142,25 @@ mod tests {
                 },
             ],
             1,
-        );
+        )
+        .unwrap();
         assert_eq!(clipped[0], 1.0);
+    }
+    #[test]
+    fn mixing_is_order_independent_and_clamps_only_after_all_tracks() {
+        let track = |id: &str, sample: f32| AudioTrack {
+            id: id.into(),
+            kind: AudioKind::Microphone,
+            sample_rate_hz: 48_000,
+            start_media_ns: 0,
+            samples: vec![sample; 48],
+        };
+        let a = track("a", -0.8);
+        let b = track("b", 1.0);
+        let first = mix_48k(&[a.clone(), b.clone(), a.clone()], 1).unwrap();
+        let second = mix_48k(&[a.clone(), a.clone(), b], 1).unwrap();
+        assert_eq!(first, second);
+        assert!((first[0] - (-0.6)).abs() < 1e-6);
+        assert!(mix_48k(&[a], u64::MAX).is_err());
     }
 }

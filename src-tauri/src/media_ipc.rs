@@ -1,12 +1,14 @@
 //! Native IPC boundary for validated still-image transforms and composition.
-use owl_core::background_style::BackgroundStyle;
+use owl_core::background_style::{BackgroundStyle, MAX_COMPOSITE_PIXELS};
 use owl_core::codec::{
     DecodedStill, EncodeOptions, OutputFormat, RawImage, decode_still, encode_still,
 };
 use owl_core::image_compose::render_background;
-use owl_core::image_transform::{TransformError, TransformOp, apply_transform};
+use owl_core::image_transform::{
+    MAX_TRANSFORM_PIXELS, TransformError, TransformOp, apply_transform, resize_size,
+};
 
-const MAX_PIXELS: u64 = 100_000_000;
+const MAX_PIXELS: u64 = MAX_TRANSFORM_PIXELS;
 
 fn decode_png(bytes: &[u8]) -> Result<RawImage, String> {
     let DecodedStill {
@@ -22,19 +24,56 @@ fn encode_png(raw: &RawImage) -> Result<Vec<u8>, String> {
         .map(|e| e.bytes)
         .map_err(|e| e.to_string())
 }
-/// Apply one validated non-destructive transform to an encoded PNG.
-#[tauri::command]
-pub fn transform_png(png: Vec<u8>, op: TransformOp) -> Result<Vec<u8>, String> {
+fn transform_png_blocking(png: Vec<u8>, op: TransformOp) -> Result<Vec<u8>, String> {
     let raw = decode_png(&png)?;
+    if let TransformOp::Resize {
+        width,
+        height,
+        lock_aspect,
+    } = op
+    {
+        let _ = resize_size(
+            raw.width() as i32,
+            raw.height() as i32,
+            width,
+            height,
+            lock_aspect,
+        )
+        .map_err(|e: TransformError| e.to_string())?;
+    }
     let transformed = apply_transform(&raw, op).map_err(|e: TransformError| e.to_string())?;
     encode_png(&transformed)
 }
-/// Render a source PNG onto a solid/gradient background and return PNG bytes.
+/// Apply one validated non-destructive transform to an encoded PNG.
 #[tauri::command]
-pub fn compose_background_png(png: Vec<u8>, style: BackgroundStyle) -> Result<Vec<u8>, String> {
+pub async fn transform_png(png: Vec<u8>, op: TransformOp) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || transform_png_blocking(png, op))
+        .await
+        .map_err(|e| format!("image transform task failed: {e}"))?
+}
+fn compose_background_png_blocking(
+    png: Vec<u8>,
+    style: BackgroundStyle,
+) -> Result<Vec<u8>, String> {
     let raw = decode_png(&png)?;
+    let layout = style
+        .layout(raw.width(), raw.height())
+        .map_err(str::to_string)?;
+    if u64::from(layout.canvas_width) * u64::from(layout.canvas_height) > MAX_COMPOSITE_PIXELS {
+        return Err("composition exceeds the output pixel budget".into());
+    }
     let rendered = render_background(&raw, &style).map_err(str::to_string)?;
     encode_png(&rendered)
+}
+/// Render a source PNG onto a solid/gradient background and return PNG bytes.
+#[tauri::command]
+pub async fn compose_background_png(
+    png: Vec<u8>,
+    style: BackgroundStyle,
+) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || compose_background_png_blocking(png, style))
+        .await
+        .map_err(|e| format!("image composition task failed: {e}"))?
 }
 
 #[cfg(test)]
@@ -53,13 +92,14 @@ mod tests {
     }
     #[test]
     fn ipc_transform_decodes_applies_and_encodes_losslessly() {
-        let bytes = transform_png(source_png(), TransformOp::FlipHorizontal).unwrap();
+        let bytes = transform_png_blocking(source_png(), TransformOp::FlipHorizontal).unwrap();
         let decoded = decode_still(&bytes, OutputFormat::Png, MAX_PIXELS).unwrap();
         assert_eq!((decoded.width, decoded.height), (2, 1));
         assert_eq!(&decoded.rgba[0..4], &[0, 0, 255, 255]);
         assert_eq!(&decoded.rgba[4..8], &[255, 0, 0, 255]);
         let cropped =
-            transform_png(source_png(), TransformOp::Crop(RectI::new(1, 0, 1, 1))).unwrap();
+            transform_png_blocking(source_png(), TransformOp::Crop(RectI::new(1, 0, 1, 1)))
+                .unwrap();
         assert_eq!(
             decode_still(&cropped, OutputFormat::Png, MAX_PIXELS)
                 .unwrap()
@@ -79,13 +119,33 @@ mod tests {
             padding: 1,
             ..Default::default()
         };
-        let bytes = compose_background_png(source_png(), style).unwrap();
+        let bytes = compose_background_png_blocking(source_png(), style).unwrap();
         let decoded = decode_still(&bytes, OutputFormat::Png, MAX_PIXELS).unwrap();
         assert_eq!((decoded.width, decoded.height), (4, 3));
         assert_eq!(&decoded.rgba[0..4], &[10, 20, 30, 255]);
         assert_eq!(&decoded.rgba[20..24], &[255, 0, 0, 255]);
-        assert!(transform_png(vec![0, 1, 2], TransformOp::FlipVertical).is_err());
-        assert!(compose_background_png(vec![], BackgroundStyle::default()).is_err());
+        assert!(transform_png_blocking(vec![0, 1, 2], TransformOp::FlipVertical).is_err());
+        assert!(compose_background_png_blocking(vec![], BackgroundStyle::default()).is_err());
+        assert!(
+            transform_png_blocking(
+                source_png(),
+                TransformOp::Resize {
+                    width: 50_000,
+                    height: 50_000,
+                    lock_aspect: false
+                }
+            )
+            .is_err()
+        );
+        let huge = BackgroundStyle {
+            padding: 512,
+            aspect: Some(owl_core::annotation_presets::AspectPreset {
+                width: 20_000,
+                height: 1,
+            }),
+            ..Default::default()
+        };
+        assert!(compose_background_png_blocking(source_png(), huge).is_err());
     }
     #[test]
     fn ipc_op_type_serializes_as_typed_json_for_renderer_calls() {

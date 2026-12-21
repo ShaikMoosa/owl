@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
+
+static MANIFEST_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Error)]
 pub enum RecordingProjectError {
@@ -123,18 +126,16 @@ pub fn finalize_manifest_atomic(
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let tmp = parent.join(format!(
-        ".{}.part",
+        ".{}.{}.{}.part",
         path.file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("recording")
+            .unwrap_or("recording"),
+        std::process::id(),
+        MANIFEST_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     let bytes = serde_json::to_vec_pretty(manifest)
         .map_err(|e| RecordingProjectError::Invalid(e.to_string()))?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&tmp)?;
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     file.write_all(&bytes)?;
     file.sync_all()?;
     drop(file);
@@ -229,6 +230,11 @@ mod tests {
         let m = build_manifest("Demo", RecordingMode::Standard, 5000, &c).unwrap();
         finalize_manifest_atomic(&p, &m).unwrap();
         assert_eq!(reopen_manifest(&p).unwrap(), m);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let mut updated = m.clone();
+        updated.duration_ms = 6000;
+        finalize_manifest_atomic(&p, &updated).unwrap();
+        assert_eq!(reopen_manifest(&p).unwrap(), updated);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         let bad = RecordingManifest {
             duration_ms: 0,

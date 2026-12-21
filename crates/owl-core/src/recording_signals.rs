@@ -8,6 +8,8 @@ pub struct MediaClock {
     anchor_media_ns: u64,
     paused_at: Option<u64>,
     pauses: Vec<(u64, u64)>,
+    #[serde(default)]
+    jumps: Vec<(u64, u64)>,
 }
 impl MediaClock {
     pub fn new(anchor_mono_ns: u64) -> Self {
@@ -16,6 +18,7 @@ impl MediaClock {
             anchor_media_ns: 0,
             paused_at: None,
             pauses: Vec::new(),
+            jumps: Vec::new(),
         }
     }
     pub fn to_media_ns(&self, mono_ns: u64) -> Option<u64> {
@@ -24,14 +27,24 @@ impl MediaClock {
         }
         let mut paused = 0u64;
         for (start, end) in &self.pauses {
-            if mono_ns > *start {
-                paused = paused.saturating_add(end.saturating_sub(*start));
+            if mono_ns <= *start {
+                break;
             }
+            if mono_ns < *end {
+                return None;
+            }
+            paused = paused.saturating_add(end.saturating_sub(*start));
         }
+        let jumped = self
+            .jumps
+            .iter()
+            .filter(|(at, _)| mono_ns >= *at)
+            .fold(0u64, |total, (_, delta)| total.saturating_add(*delta));
         Some(
             self.anchor_media_ns
                 .saturating_add(mono_ns - self.anchor_mono_ns)
-                .saturating_sub(paused),
+                .saturating_sub(paused)
+                .saturating_add(jumped),
         )
     }
     pub fn pause(&mut self, mono_ns: u64) {
@@ -44,8 +57,8 @@ impl MediaClock {
             self.pauses.push((start, mono_ns.max(start)));
         }
     }
-    pub fn advance_media(&mut self, delta_ns: u64) {
-        self.anchor_media_ns = self.anchor_media_ns.saturating_add(delta_ns);
+    pub fn advance_media(&mut self, mono_ns: u64, delta_ns: u64) {
+        self.jumps.push((mono_ns, delta_ns));
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,8 +157,8 @@ impl SignalRecorder {
         self.clock.resume(mono_ns);
         self.sync();
     }
-    pub fn time_jump(&mut self, delta_ns: u64) {
-        self.clock.advance_media(delta_ns);
+    pub fn time_jump(&mut self, mono_ns: u64, delta_ns: u64) {
+        self.clock.advance_media(mono_ns, delta_ns);
         self.sync();
     }
     pub fn pointer(&mut self, mono_ns: u64, x: i32, y: i32) -> bool {
@@ -238,8 +251,9 @@ mod tests {
         c.resume(3500);
         assert_eq!(c.to_media_ns(4000), Some(1500));
         assert_eq!(c.to_media_ns(999), None);
-        c.advance_media(500);
+        c.advance_media(4000, 500);
         assert_eq!(c.to_media_ns(4000), Some(2000));
+        assert_eq!(c.to_media_ns(3500), Some(1000));
     }
     #[test]
     fn password_and_command_only_keys_never_leak_but_clicks_and_pointer_record() {
@@ -271,6 +285,8 @@ mod tests {
         r.pause(1600);
         assert!(!r.pointer(2000, 1, 1));
         r.resume(3000);
+        assert_eq!(r.clock.to_media_ns(2500), None);
+        assert_eq!(r.clock.to_media_ns(3200), Some(800));
         r.click(3100, MouseButton::Left, false, 9, 8);
         let a = r.replay_snapshot();
         let b = r.replay_snapshot();

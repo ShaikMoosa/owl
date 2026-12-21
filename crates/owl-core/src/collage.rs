@@ -4,6 +4,8 @@ use crate::geometry::RectI;
 pub struct CollageLayout {
     pub columns: usize,
     pub rows: usize,
+    pub width: i32,
+    pub height: i32,
     pub cells: Vec<RectI>,
 }
 pub fn grid_layout(
@@ -19,43 +21,45 @@ pub fn grid_layout(
     if width <= 0 || height <= 0 || gap < 0 || padding < 0 {
         return Err("invalid canvas/gap/padding");
     }
-    let columns = (count as f64).sqrt().ceil() as usize;
-    let rows = count.div_ceil(columns);
-    let usable_w = width
-        .checked_sub(padding * 2)
-        .filter(|v| *v > 0)
-        .ok_or("padding exceeds canvas")?;
-    let usable_h = height
-        .checked_sub(padding * 2)
-        .filter(|v| *v > 0)
-        .ok_or("padding exceeds canvas")?;
-    let cell_w = (usable_w - gap * (columns as i32 - 1))
-        .checked_div(columns as i32)
-        .filter(|v| *v > 0)
-        .ok_or("canvas too small for columns")?;
-    let cell_h = (usable_h - gap * (rows as i32 - 1))
-        .checked_div(rows as i32)
-        .filter(|v| *v > 0)
-        .ok_or("canvas too small for rows")?;
-    let grid_w = cell_w * columns as i32 + gap * (columns as i32 - 1);
-    let grid_h = cell_h * rows as i32 + gap * (rows as i32 - 1);
+    let columns = (count as f64).sqrt().ceil() as i64;
+    let rows = (count as i64 + columns - 1) / columns;
+    let (width, height, gap, padding) = (
+        i64::from(width),
+        i64::from(height),
+        i64::from(gap),
+        i64::from(padding),
+    );
+    let usable_w = width - padding * 2;
+    let usable_h = height - padding * 2;
+    if usable_w <= 0 || usable_h <= 0 {
+        return Err("padding exceeds canvas");
+    }
+    let cell_w = (usable_w - gap * (columns - 1)) / columns;
+    let cell_h = (usable_h - gap * (rows - 1)) / rows;
+    if cell_w <= 0 || cell_h <= 0 {
+        return Err("canvas too small for the requested grid");
+    }
+    let grid_w = cell_w * columns + gap * (columns - 1);
+    let grid_h = cell_h * rows + gap * (rows - 1);
     let offset_x = padding + (usable_w - grid_w) / 2;
     let offset_y = padding + (usable_h - grid_h) / 2;
     let cells = (0..count)
         .map(|i| {
-            let c = (i % columns) as i32;
-            let r = (i / columns) as i32;
+            let c = i as i64 % columns;
+            let r = i as i64 / columns;
             RectI::new(
-                offset_x + c * (cell_w + gap),
-                offset_y + r * (cell_h + gap),
-                cell_w,
-                cell_h,
+                (offset_x + c * (cell_w + gap)) as i32,
+                (offset_y + r * (cell_h + gap)) as i32,
+                cell_w as i32,
+                cell_h as i32,
             )
         })
         .collect();
     Ok(CollageLayout {
-        columns,
-        rows,
+        columns: columns as usize,
+        rows: rows as usize,
+        width: width as i32,
+        height: height as i32,
         cells,
     })
 }

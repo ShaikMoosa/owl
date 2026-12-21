@@ -16,6 +16,10 @@ pub struct VectorShape {
     pub bounds: RectI,
     pub style: AnnotationStyle,
     pub rotation_degrees: i16,
+    #[serde(default)]
+    pub drag_start: Option<PointI>,
+    #[serde(default)]
+    pub drag_end: Option<PointI>,
 }
 pub fn from_drag(
     id: impl Into<String>,
@@ -28,6 +32,12 @@ pub fn from_drag(
     if matches!(&kind, VectorShapeKind::Rectangle { corner_radius } if *corner_radius > 512) {
         return Err("corner radius too large");
     }
+    if matches!(kind, VectorShapeKind::Rectangle { corner_radius } if corner_radius > 0) {
+        return Err("rounded rectangle rasterization is not implemented");
+    }
+    if matches!(kind, VectorShapeKind::Arrow { curved: true, .. }) {
+        return Err("curved arrow rasterization is not implemented");
+    }
     let x = start.x.min(end.x);
     let y = start.y.min(end.y);
     let width = (end.x - start.x).abs().max(1) + 1;
@@ -38,10 +48,22 @@ pub fn from_drag(
         bounds: RectI::new(x, y, width, height),
         style,
         rotation_degrees: 0,
+        drag_start: Some(start),
+        drag_end: Some(end),
     })
 }
 pub fn hit_test(shape: &VectorShape, point: PointI) -> bool {
-    shape.bounds.contains(point)
+    let b = shape.bounds;
+    if shape.rotation_degrees % 360 == 0 {
+        return b.contains(point);
+    }
+    let theta = f64::from(shape.rotation_degrees).to_radians();
+    let (sin, cos) = theta.sin_cos();
+    let dx = f64::from(point.x) - (f64::from(b.x) + f64::from(b.width) / 2.0);
+    let dy = f64::from(point.y) - (f64::from(b.y) + f64::from(b.height) / 2.0);
+    let local_x = dx * cos + dy * sin;
+    let local_y = -dx * sin + dy * cos;
+    local_x.abs() < f64::from(b.width) / 2.0 && local_y.abs() < f64::from(b.height) / 2.0
 }
 pub fn resize(shape: &VectorShape, width: i32, height: i32) -> Result<VectorShape, &'static str> {
     if width <= 0 || height <= 0 {
@@ -50,6 +72,8 @@ pub fn resize(shape: &VectorShape, width: i32, height: i32) -> Result<VectorShap
     let mut next = shape.clone();
     next.bounds.width = width;
     next.bounds.height = height;
+    next.drag_start = None;
+    next.drag_end = None;
     Ok(next)
 }
 pub fn rotate(shape: &VectorShape, degrees: i16) -> Result<VectorShape, &'static str> {
@@ -82,9 +106,9 @@ mod tests {
         let kinds = [
             VectorShapeKind::Arrow {
                 head_size: 12,
-                curved: true,
+                curved: false,
             },
-            VectorShapeKind::Rectangle { corner_radius: 8 },
+            VectorShapeKind::Rectangle { corner_radius: 0 },
             VectorShapeKind::Ellipse,
             VectorShapeKind::Line,
         ];
@@ -99,6 +123,8 @@ mod tests {
             .unwrap();
             assert_eq!(s.bounds, RectI::new(10, 20, 91, 101));
             assert_eq!(s.kind, k);
+            assert_eq!(s.drag_start, Some(PointI::new(100, 120)));
+            assert_eq!(s.drag_end, Some(PointI::new(10, 20)));
             assert!(hit_test(&s, PointI::new(10, 20)));
             assert!(!hit_test(&s, PointI::new(101, 21)));
         }
@@ -146,5 +172,41 @@ mod tests {
             )
             .is_err()
         );
+        assert!(
+            from_drag(
+                "curved",
+                VectorShapeKind::Arrow {
+                    head_size: 8,
+                    curved: true
+                },
+                PointI::new(0, 0),
+                PointI::new(5, 5),
+                style()
+            )
+            .is_err()
+        );
+        assert!(
+            from_drag(
+                "rounded",
+                VectorShapeKind::Rectangle { corner_radius: 8 },
+                PointI::new(0, 0),
+                PointI::new(5, 5),
+                style()
+            )
+            .is_err()
+        );
+        let bar = from_drag(
+            "bar",
+            VectorShapeKind::Rectangle { corner_radius: 0 },
+            PointI::new(0, 95),
+            PointI::new(199, 104),
+            style(),
+        )
+        .unwrap();
+        let rotated = rotate(&bar, 90).unwrap();
+        assert!(hit_test(&rotated, PointI::new(100, 5)));
+        assert!(!hit_test(&rotated, PointI::new(5, 100)));
+        assert!(hit_test(&bar, PointI::new(5, 100)));
+        assert!(!hit_test(&bar, PointI::new(100, 5)));
     }
 }

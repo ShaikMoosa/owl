@@ -3,6 +3,7 @@ use crate::annotation_presets::AspectPreset;
 use crate::color_style::RgbaColor;
 use crate::geometry::RectI;
 use serde::{Deserialize, Serialize};
+pub const MAX_COMPOSITE_PIXELS: u64 = 25_000_000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackgroundPaint {
     Solid(RgbaColor),
@@ -33,8 +34,8 @@ impl Default for BackgroundStyle {
                 a: 255,
             }),
             padding: 64,
-            shadow: true,
-            corner_radius: 16,
+            shadow: false,
+            corner_radius: 0,
             aspect: None,
         }
     }
@@ -65,30 +66,34 @@ impl BackgroundStyle {
         if source_w == 0 || source_h == 0 {
             return Err("source dimensions required");
         }
-        let required_w = source_w
-            .checked_add(self.padding * 2)
+        let required_w = u64::from(source_w)
+            .checked_add(u64::from(self.padding) * 2)
             .ok_or("canvas overflow")?;
-        let required_h = source_h
-            .checked_add(self.padding * 2)
+        let required_h = u64::from(source_h)
+            .checked_add(u64::from(self.padding) * 2)
             .ok_or("canvas overflow")?;
+        if required_w > u64::from(u32::MAX) || required_h > u64::from(u32::MAX) {
+            return Err("canvas dimensions exceed platform limits");
+        }
         let (canvas_w, canvas_h) = if let Some(aspect) = &self.aspect {
-            let mut w = required_w.max(
-                (required_h as u64 * aspect.width as u64).div_ceil(aspect.height as u64) as u32,
-            );
-            let h;
-            loop {
-                let want_h =
-                    ((w as u64 * aspect.height as u64).div_ceil(aspect.width as u64)) as u32;
-                if want_h >= required_h {
-                    h = want_h;
-                    break;
-                }
-                w = w.saturating_add(1);
+            let aw = i128::from(aspect.width);
+            let ah = i128::from(aspect.height);
+            let req_w = i128::from(required_w);
+            let req_h = i128::from(required_h);
+            let w = req_w.max((req_h * aw + ah - 1) / ah);
+            let h = (w * ah + aw - 1) / aw;
+            if w > i128::from(u32::MAX) || h > i128::from(u32::MAX) {
+                return Err("canvas dimensions exceed platform limits");
             }
-            (w, h)
+            (w as u64, h as u64)
         } else {
             (required_w, required_h)
         };
+        if canvas_w.saturating_mul(canvas_h) > MAX_COMPOSITE_PIXELS {
+            return Err("canvas exceeds the output pixel budget");
+        }
+        let canvas_w = canvas_w as u32;
+        let canvas_h = canvas_h as u32;
         let x = ((canvas_w - source_w) / 2) as i32;
         let y = ((canvas_h - source_h) / 2) as i32;
         Ok(BackgroundLayout {
@@ -177,5 +182,29 @@ mod tests {
             style
         );
         assert!(style.layout(0, 1).is_err());
+        let skinny = BackgroundStyle {
+            paint: BackgroundPaint::Solid(RgbaColor {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            }),
+            padding: 0,
+            aspect: Some(AspectPreset {
+                width: 20_000,
+                height: 1,
+            }),
+            ..Default::default()
+        };
+        assert!(skinny.layout(1, 300_000).is_err());
+        let huge = BackgroundStyle {
+            padding: 0,
+            aspect: Some(AspectPreset {
+                width: 500,
+                height: 1,
+            }),
+            ..Default::default()
+        };
+        assert!(huge.layout(1920, 1080).is_err());
     }
 }

@@ -48,10 +48,20 @@ pub fn evaluate_sample(sample: &SampleMetrics, budget: &BenchmarkBudget) -> QaRe
             sample.av_drift_ms, budget.max_av_drift_ms
         ));
     }
-    let budget_ms = if sample.width >= 3840 || sample.height >= 2160 {
+    let base_budget_ms = if sample.width >= 3840 && sample.height >= 2160 {
         budget.max_export_ms_4k30
     } else {
         budget.max_export_ms_1080p30
+    };
+    if sample.fps == 0 || sample.fps > 120 {
+        failures.push("fps must be between 1 and 120".into());
+    }
+    let budget_ms = if sample.fps > 30 {
+        base_budget_ms
+            .saturating_mul(u64::from(sample.fps))
+            .div_ceil(30)
+    } else {
+        base_budget_ms
     };
     if sample.export_ms > budget_ms {
         failures.push(format!("export {}ms > {}ms", sample.export_ms, budget_ms));
@@ -110,7 +120,7 @@ mod tests {
                 received_frames: 990,
                 av_drift_ms: 41,
                 export_ms: 10_001,
-                ..s
+                ..s.clone()
             },
             &b,
         );
@@ -118,6 +128,23 @@ mod tests {
         assert_eq!(bad.dropped_frame_ratio_ppm, 10_000);
         assert_eq!(bad.failures.len(), 3);
         assert!(bad.failures[0].contains("10000ppm"));
+        let sixty = SampleMetrics {
+            fps: 60,
+            export_ms: 15_000,
+            ..s.clone()
+        };
+        assert!(evaluate_sample(&sixty, &b).passed);
+        assert!(
+            !evaluate_sample(
+                &SampleMetrics {
+                    export_ms: 15_000,
+                    ..s
+                },
+                &b
+            )
+            .passed
+        );
+        assert!(!evaluate_sample(&SampleMetrics { fps: 0, ..sixty }, &b).passed);
     }
     #[test]
     fn four_k_uses_its_own_budget_and_suite_preserves_order() {

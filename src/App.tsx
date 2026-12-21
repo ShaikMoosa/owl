@@ -130,7 +130,8 @@ export default function App() {
         </aside>
 
         <main className="main">
-          {workspaceView === "annotate" ? <ImageWorkbench /> : <>
+          <div hidden={workspaceView !== "annotate"}><ImageWorkbench /></div>
+          {workspaceView === "capture" && <>
           <section className="hero">
             <div className="hero-copy">
               <div className="eyebrow"><span className="eyebrow-dot" /> OWL / CAPTURE · POLISH · DELIVER</div>
