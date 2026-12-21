@@ -1,0 +1,149 @@
+import { useEffect, useMemo, useState } from "react";
+import { composeBackgroundPng, transformPng } from "../lib/bridge";
+import type { BackgroundStyle, TransformOp } from "../lib/bridge";
+import { Button, Icon, SectionLabel } from "./ui";
+
+const PADDING_STYLE: BackgroundStyle = {
+  paint: { Solid: { r: 7, g: 12, b: 24, a: 255 } },
+  padding: 24,
+  shadow: false,
+  corner_radius: 0,
+  aspect: null
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Local image workbench. Pixel edits are performed by Rust; this surface only
+ * uploads PNG bytes, requests validated operations and previews the result.
+ */
+export default function ImageWorkbench() {
+  const [original, setOriginal] = useState<number[] | null>(null);
+  const [png, setPng] = useState<number[] | null>(null);
+  const [undoStack, setUndoStack] = useState<number[][]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("Choose a PNG capture, then apply a transform or padded background.");
+  const previewUrl = useMemo(() => {
+    if (!png || typeof URL.createObjectURL !== "function") return null;
+    return URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
+  }, [png]);
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
+  async function loadFile(file: File | undefined) {
+    if (!file) return;
+    if (file.type !== "image/png") {
+      setMessage("Only PNG captures are supported by this workbench. Export other images as PNG first.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+      if (bytes.length < 8) throw new Error("The selected file is not a valid PNG.");
+      setOriginal(bytes);
+      setPng(bytes);
+      setUndoStack([]);
+      setMessage(`Loaded ${file.name}. Edits are non-destructive until you download a copy.`);
+    } catch (error) {
+      setMessage(`Could not read the PNG: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function apply(op: TransformOp, description: string) {
+    if (!png) return;
+    setBusy(true);
+    try {
+      const result = await transformPng(png, op);
+      setUndoStack((previous) => [...previous, png]);
+      setPng(result);
+      setMessage(`${description} applied by the Rust image pipeline.`);
+    } catch (error) {
+      setMessage(`Transform failed: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function compose() {
+    if (!png) return;
+    setBusy(true);
+    try {
+      const result = await composeBackgroundPng(png, PADDING_STYLE);
+      setUndoStack((previous) => [...previous, png]);
+      setPng(result);
+      setMessage("Added a 24 px Midnight padded background around the current image.");
+    } catch (error) {
+      setMessage(`Background composition failed: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function undo() {
+    setUndoStack((previous) => {
+      const prior = previous[previous.length - 1];
+      if (prior === undefined) return previous;
+      setPng(prior);
+      setMessage("Restored the previous image state.");
+      return previous.slice(0, -1);
+    });
+  }
+
+  function reset() {
+    if (!original) return;
+    setPng(original);
+    setUndoStack([]);
+    setMessage("Restored the original PNG captured from disk.");
+  }
+
+  function download() {
+    if (!png || typeof URL.createObjectURL !== "function") return;
+    const url = URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "owl-edit.png";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    setMessage("Downloaded owl-edit.png. The original file was not modified.");
+  }
+
+  return (
+    <section className="image-workbench" aria-labelledby="workbench-title" aria-busy={busy}>
+      <div className="eyebrow"><span className="eyebrow-dot" /> OWL / ANNOTATE · LOCAL PNG WORKBENCH</div>
+      <h1 id="workbench-title">Polish a capture.</h1>
+      <p className="hero-lede">Open a PNG from disk. Cropping, resizing, flips, rotation and padded backgrounds run in Rust and never overwrite the source.</p>
+
+      <div className="hero-actions">
+        <label className="file-pick">
+          <span>Choose a PNG capture to annotate</span>
+          <input type="file" accept="image/png" disabled={busy} aria-label="PNG file" onChange={(event) => void loadFile(event.target.files?.[0])} />
+        </label>
+      </div>
+
+      <div role="group" aria-label="Image transform controls" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0" }}>
+        <Button disabled={!png || busy} onClick={() => void apply("FlipHorizontal", "Flip horizontal")} icon={<Icon name="crop" size={16} />}>Flip horizontal</Button>
+        <Button disabled={!png || busy} onClick={() => void apply("FlipVertical", "Flip vertical")} icon={<Icon name="crop" size={16} />}>Flip vertical</Button>
+        <Button disabled={!png || busy} onClick={() => void apply({ RotateQuarter: 1 }, "Rotate 90° clockwise")} icon={<Icon name="stopwatch" size={16} />}>Rotate 90°</Button>
+        <Button disabled={!png || busy} onClick={() => void compose()} icon={<Icon name="photo" size={16} />}>Add padded background</Button>
+        <Button disabled={!png || busy || undoStack.length === 0} onClick={undo}>Undo</Button>
+        <Button disabled={!png || busy} onClick={reset}>Reset</Button>
+        <Button disabled={!png || busy} onClick={download}>Download edited PNG</Button>
+      </div>
+      <p role="status" aria-live="polite">{busy ? "Processing image…" : message}</p>
+
+      {previewUrl ? (
+        <div className="info-card">
+          <SectionLabel>RUST-RENDERED PREVIEW</SectionLabel>
+          <img src={previewUrl} alt="Edited capture preview" style={{ display: "block", maxWidth: "100%", marginTop: 16, borderRadius: 12 }} />
+        </div>
+      ) : (
+        <div className="info-card"><SectionLabel>PREVIEW</SectionLabel><p>No capture loaded yet. The browser preview cannot run native editing commands; open the Tauri app to use them.</p></div>
+      )}
+    </section>
+  );
+}

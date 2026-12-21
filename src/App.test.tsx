@@ -45,4 +45,14 @@ describe("Owl foundation shell", () => {
     fireEvent.click(localOnly);
     expect(localOnly).toHaveAttribute("aria-checked", "false");
   });
+
+  it("routes the Annotate navigation to the local PNG workbench", async () => {
+    render(<App />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Annotate" }));
+    expect(screen.getByRole("heading", { name: "Polish a capture." })).toBeInTheDocument();
+    expect(screen.getByLabelText("PNG file")).toHaveAttribute("accept", "image/png");
+    fireEvent.click(screen.getByRole("button", { name: "Capture" }));
+    expect(screen.getByRole("heading", { name: /Capture clearly/i })).toBeInTheDocument();
+  });
 });

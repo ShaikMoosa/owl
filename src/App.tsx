@@ -4,6 +4,7 @@ import type { ActionDescriptor, ActionSnapshot } from "./contracts/actionTypes";
 import { listActions } from "./lib/bridge";
 import { Badge, Button, Icon, Kbd, OwlMark, SectionLabel, Switch } from "./components/ui";
 import type { IconName } from "./components/ui";
+import ImageWorkbench from "./components/ImageWorkbench";
 
 type DockItem = { id: string; label: string; icon: IconName };
 
@@ -33,6 +34,7 @@ export default function App() {
   const [rememberTool, setRememberTool] = useState(true);
   const [localOnly, setLocalOnly] = useState(true);
   const [runtime, setRuntime] = useState<"browser" | "tauri">("browser");
+  const [workspaceView, setWorkspaceView] = useState<"capture" | "annotate">("capture");
 
   useEffect(() => {
     let mounted = true;
@@ -94,13 +96,13 @@ export default function App() {
         <aside className="sidebar" aria-label="Workspace navigation">
           <SectionLabel>Workspace</SectionLabel>
           <nav className="nav">
-            <button className="nav-item is-active" type="button" aria-current="page">
+            <button className={`nav-item ${workspaceView === "capture" ? "is-active" : ""}`} type="button" aria-current={workspaceView === "capture" ? "page" : undefined} onClick={() => setWorkspaceView("capture")}>
               <Icon name="camera" /> Capture
             </button>
             <button className="nav-item" type="button" onClick={() => setFeedback("Capture History is planned, but this foundation slice does not record assets yet.")}>
               <Icon name="clock" /> History <span className="nav-soon">soon</span>
             </button>
-            <button className="nav-item" type="button" onClick={() => setFeedback("Annotate is planned, but this foundation slice has no image editor yet.")}>
+            <button className={`nav-item ${workspaceView === "annotate" ? "is-active" : ""}`} type="button" aria-current={workspaceView === "annotate" ? "page" : undefined} onClick={() => setWorkspaceView("annotate")}>
               <Icon name="pencil" /> Annotate
             </button>
             <button className="nav-item" type="button" onClick={() => setFeedback("Studio is planned, but this foundation slice has no video engine yet.")}>
@@ -128,6 +130,7 @@ export default function App() {
         </aside>
 
         <main className="main">
+          {workspaceView === "annotate" ? <ImageWorkbench /> : <>
           <section className="hero">
             <div className="hero-copy">
               <div className="eyebrow"><span className="eyebrow-dot" /> OWL / CAPTURE · POLISH · DELIVER</div>
@@ -188,6 +191,7 @@ export default function App() {
             </article>
           </section>
           <footer className="page-footer"><span><OwlMark small /> Original Owl preview · No CleanShot assets</span><span><Kbd>Ctrl</Kbd><Kbd>Alt</Kbd><Kbd>Space</Kbd> opens All-In-One <span className="footer-sep">·</span> {acceleratorKeys(active.defaultAccelerator).map((key) => <Kbd key={key}>{key}</Kbd>)}</span></footer>
+          </>}
         </main>
       </div>
     </div>
