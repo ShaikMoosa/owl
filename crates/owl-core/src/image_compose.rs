@@ -217,7 +217,10 @@ fn sample_uploaded(image: &RawImage, x: usize, y: usize, width: usize, height: u
         .clamp(0.0, (image_width - 1.0).max(0.0));
     let v = (((y as f32 + 0.5) / height as f32) * image_height - 0.5)
         .clamp(0.0, (image_height - 1.0).max(0.0));
-    let (x0, y0) = (u.floor() as usize, v.floor() as usize);
+    let (x0, y0) = (
+        (u.floor() as usize).min(image.width() as usize - 1),
+        (v.floor() as usize).min(image.height() as usize - 1),
+    );
     let (x1, y1) = (
         (x0 + 1).min(image.width() as usize - 1),
         (y0 + 1).min(image.height() as usize - 1),
