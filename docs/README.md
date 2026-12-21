@@ -24,6 +24,7 @@ language and assets. We do not ship CleanShot trademarks, artwork, copy or the
 - [Pinned-window controller](pinned-window-controller.md) — PIN-01/02 geometry, lock/click-through and restart state.
 - [Annotation core batch](annotation-core-batch.md) — scene graph/undo, colors/palette and transform math.
 - [In-progress batch](in-progress-batch.md) — complete pixel transforms, clipboard payload formats, window recipe descriptors.
+- [Export services batch](export-services-batch.md) — EXP-02 settings/planner and EXP-04 job queue manager.
 - [Contributing](../CONTRIBUTING.md) — setup, tests and review expectations.
 
 ## Product context

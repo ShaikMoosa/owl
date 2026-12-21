@@ -88,6 +88,7 @@ cargo check -p owl-desktop
 - [Pinned-window controller](docs/pinned-window-controller.md)
 - [Annotation core batch](docs/annotation-core-batch.md)
 - [In-progress batch](docs/in-progress-batch.md)
+- [Export services batch](docs/export-services-batch.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 
