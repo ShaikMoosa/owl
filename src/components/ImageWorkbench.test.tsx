@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import ImageWorkbench, { AUTO_APPLY_STORAGE_KEY, BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES, RECENT_BACKGROUNDS_STORAGE_KEY } from "./ImageWorkbench";
+import ImageWorkbench, { AUTO_APPLY_STORAGE_KEY, BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES, RECENT_BACKGROUNDS_STORAGE_KEY, parseCollageProject, serializeCollageProject } from "./ImageWorkbench";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
@@ -424,5 +424,65 @@ describe("ImageWorkbench", () => {
     fireEvent.change(screen.getByLabelText("Add more PNG files"), { target: { files: tooMany } });
     expect(screen.getByRole("status")).toHaveTextContent("at most 9 images");
     expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("3. c.png");
+  });
+
+  it("round-trips the editable collage project format and rejects invalid projects", () => {
+    const first = { name: "first.png", bytes: [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3] };
+    const second = { name: "second.png", bytes: [137, 80, 78, 71, 13, 10, 26, 10, 4, 5, 6] };
+    const text = serializeCollageProject([first, second]);
+    expect(JSON.parse(text)).toMatchObject({ version: 1, canvas: { width: 1200, height: 600, gap: 16, padding: 24 } });
+    expect(parseCollageProject(text)).toEqual([first, second]);
+    expect(() => parseCollageProject('{"version":2}')).toThrow("unsupported collage project version");
+    expect(() => parseCollageProject('{"version":1,"canvas":{"width":10}}')).toThrow("canvas settings are not supported");
+    const corrupt = JSON.parse(text);
+    corrupt.images[0].data = "***not-base64***";
+    expect(() => parseCollageProject(JSON.stringify(corrupt))).toThrow("invalid base64");
+    corrupt.images[0].data = "AA==";
+    expect(() => parseCollageProject(JSON.stringify(corrupt))).toThrow("not a valid PNG");
+  });
+
+  it("opens a saved collage project, keeps it editable and reports corrupt files", async () => {
+    const first = [137, 80, 78, 71, 1, 1, 1, 1];
+    const second = [137, 80, 78, 71, 2, 2, 2, 2];
+    const text = serializeCollageProject([{ name: "first.png", bytes: first }, { name: "second.png", bytes: second }]);
+    const projectFile = (contents: string) => ({ name: "demo.owl.json", type: "application/json", text: async () => contents }) as unknown as File;
+    render(<ImageWorkbench />);
+    fireEvent.change(screen.getByLabelText("Collage project file"), { target: { files: [projectFile(text)] } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Opened collage project “demo.owl.json” with 2 editable captures"));
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("1. first.png");
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("2. second.png");
+    fireEvent.click(screen.getByRole("button", { name: "Move second.png up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Compose collage" }));
+    await waitFor(() => expect(composeCollagePng).toHaveBeenCalledWith([second, first], expect.any(Object)));
+    fireEvent.change(screen.getByLabelText("Collage project file"), { target: { files: [projectFile('{"version":99}')] } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("unsupported collage project version"));
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("1. second.png");
+  });
+
+  it("downloads the current collage inputs as an editable project file", async () => {
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const createObjectURL = vi.fn(() => "blob:collage-project");
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, writable: true, configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: vi.fn(), writable: true, configurable: true });
+    const clicked: HTMLAnchorElement[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this);
+    });
+    try {
+      render(<ImageWorkbench />);
+      fireEvent.change(screen.getByLabelText("Collage PNG files"), {
+        target: { files: [fakePng("one.png"), fakePng("two.png")] }
+      });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save collage project" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Save collage project" }));
+      expect(screen.getByRole("status")).toHaveTextContent("Saved collage project owl-collage.owl.json (2 images, editable)");
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clicked[0]?.download).toBe("owl-collage.owl.json");
+    } finally {
+      click.mockRestore();
+      Object.defineProperty(URL, "createObjectURL", { value: originalCreate, writable: true, configurable: true });
+      Object.defineProperty(URL, "revokeObjectURL", { value: originalRevoke, writable: true, configurable: true });
+    }
   });
 });

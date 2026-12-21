@@ -61,6 +61,66 @@ const COLLAGE_OPTIONS = {
 };
 type CollageInput = { name: string; bytes: number[] };
 export const MAX_COLLAGE_INPUT_BYTES = 16 * 1024 * 1024;
+export type CollageProject = {
+  version: 1;
+  canvas: typeof COLLAGE_OPTIONS;
+  images: { name: string; data: string }[];
+};
+function bytesToBase64(bytes: number[]): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.slice(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+function base64ToBytes(data: string): number[] {
+  const binary = atob(data);
+  return Array.from(binary, (character) => character.charCodeAt(0));
+}
+export function serializeCollageProject(inputs: CollageInput[]): string {
+  const project: CollageProject = {
+    version: 1,
+    canvas: COLLAGE_OPTIONS,
+    images: inputs.map((input) => ({ name: input.name, data: bytesToBase64(input.bytes) }))
+  };
+  return JSON.stringify(project);
+}
+export function parseCollageProject(text: string, fileName = "project"): CollageInput[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error(`${fileName} is not valid JSON`);
+  }
+  const project = raw as { version?: unknown; canvas?: unknown; images?: unknown };
+  if (!project || typeof project !== "object" || project.version !== 1) {
+    throw new Error("unsupported collage project version");
+  }
+  const canvas = project.canvas as Partial<typeof COLLAGE_OPTIONS> | undefined;
+  if (!canvas || typeof canvas !== "object" || canvas.width !== COLLAGE_OPTIONS.width || canvas.height !== COLLAGE_OPTIONS.height || canvas.gap !== COLLAGE_OPTIONS.gap || canvas.padding !== COLLAGE_OPTIONS.padding || JSON.stringify(canvas.background) !== JSON.stringify(COLLAGE_OPTIONS.background)) {
+    throw new Error("collage canvas settings are not supported by this workbench");
+  }
+  if (!Array.isArray(project.images) || project.images.length < 2 || project.images.length > 9) {
+    throw new Error("collage project must contain between 2 and 9 images");
+  }
+  let totalBytes = 0;
+  return project.images.map((item: unknown, index: number) => {
+    const image = item as { name?: unknown; data?: unknown } | null;
+    if (!image || typeof image.name !== "string" || !image.name.trim() || image.name.length > 255 || typeof image.data !== "string") {
+      throw new Error(`collage image ${index + 1} is invalid`);
+    }
+    let bytes: number[];
+    try {
+      bytes = base64ToBytes(image.data);
+    } catch {
+      throw new Error(`collage image ${index + 1} has invalid base64 data`);
+    }
+    if (bytes.length < 8) throw new Error(`collage image ${index + 1} is not a valid PNG`);
+    totalBytes += bytes.length;
+    if (totalBytes > MAX_COLLAGE_INPUT_BYTES) throw new Error("collage inputs exceed the 16 MB aggregate byte budget");
+    return { name: image.name, bytes };
+  });
+}
 type AspectId = (typeof ASPECT_PRESETS)[number]["id"] | "custom";
 type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"];
 type AlignmentId = (typeof ALIGNMENT_PRESETS)[number]["id"];
@@ -418,6 +478,39 @@ export default function ImageWorkbench() {
     setMessage("Restored the previous collage input order.");
   }
 
+  function saveCollageProject() {
+    if (collageInputs.length < 2) return;
+    try {
+      const text = serializeCollageProject(collageInputs);
+      if (typeof URL.createObjectURL !== "function") throw new Error("download is unavailable in this runtime");
+      const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "owl-collage.owl.json";
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      setMessage(`Saved collage project owl-collage.owl.json (${collageInputs.length} images, editable).`);
+    } catch (error) {
+      setMessage(`Could not save collage project: ${errorMessage(error)}`);
+    }
+  }
+
+  async function openCollageProject(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const text = typeof file.text === "function" ? await file.text() : new TextDecoder().decode(await file.arrayBuffer());
+      const inputs = parseCollageProject(text, file.name);
+      setCollageInputs(inputs);
+      setCollageHistory([]);
+      setMessage(`Opened collage project “${file.name}” with ${inputs.length} editable captures.`);
+    } catch (error) {
+      setMessage(`Could not open collage project: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function saveBrand() {
     const next: BrandPreset = {
       version: brandHighWater + 1,
@@ -751,6 +844,21 @@ export default function ImageWorkbench() {
             </label>
           )}
           <Button disabled={collageInputs.length < 2 || busy} onClick={() => void composeCollage()} icon={<Icon name="photo" size={16} />}>Compose collage</Button>
+          <Button disabled={collageInputs.length < 2 || busy} onClick={saveCollageProject}>Save collage project</Button>
+          <label className="file-pick">
+            <span>Open an editable .owl.json collage project</span>
+            <input
+              type="file"
+              accept=".json,.owl.json,application/json"
+              disabled={busy}
+              aria-label="Collage project file"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                void openCollageProject(file);
+              }}
+            />
+          </label>
         </div>
         {collageInputs.length > 0 && (
           <ol aria-label="Collage image order" style={{ marginTop: 16 }}>
