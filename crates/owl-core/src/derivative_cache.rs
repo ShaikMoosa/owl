@@ -1,4 +1,5 @@
 //! EXP-05 derivative cache keyed by immutable input + recipe/revision/version.
+use crate::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,8 @@ pub enum CacheError {
     Io(#[from] std::io::Error),
     #[error("invalid cache hash: {0}")]
     InvalidHash(String),
+    #[error("derivative encoding failed: {0}")]
+    Codec(String),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CacheKey {
@@ -164,6 +167,23 @@ impl DerivativeCache {
         let f = self.files()?;
         Ok((f.len(), f.iter().map(|(n, _)| n).sum()))
     }
+    /// Generate a bounded aspect-preserving thumbnail from raw RGBA via the
+    /// deterministic codec and atomically publish only its derived bytes.
+    pub fn cache_thumbnail(
+        &self,
+        raw: &RawImage,
+        key: &CacheKey,
+        max_edge: u32,
+    ) -> Result<Vec<u8>, CacheError> {
+        let mut options = EncodeOptions::new(OutputFormat::Png);
+        options.max_thumbnail_edge = max_edge.clamp(1, 1024);
+        let encoded = encode_still(raw, &options).map_err(|e| CacheError::Codec(e.to_string()))?;
+        let thumbnail = encoded
+            .thumbnail
+            .ok_or_else(|| CacheError::Codec("codec returned no thumbnail".into()))?;
+        self.put(key, &thumbnail)?;
+        Ok(thumbnail)
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -234,5 +254,24 @@ mod tests {
         assert_eq!(freed, 4);
         assert!(c.usage().unwrap().1 <= 6);
         assert!(!parent.join(".orphan.tmp").exists());
+    }
+    #[test]
+    fn codec_thumbnail_is_generated_cached_reopened_and_invalidated() {
+        let d = temp();
+        let c = DerivativeCache::open(d.path(), 1_000_000).unwrap();
+        let raw = RawImage::new(100, 50, [255u8, 0, 0, 255].repeat(5000)).unwrap();
+        let k = CacheKey {
+            input_hash: hash('c'),
+            recipe: "thumbnail:20".into(),
+            revision: 1,
+            version: 1,
+        };
+        let thumbnail = c.cache_thumbnail(&raw, &k, 20).unwrap();
+        assert_eq!(c.get(&k).unwrap().as_deref(), Some(thumbnail.as_slice()));
+        let decoded = crate::codec::decode_still(&thumbnail, OutputFormat::Png, 10_000).unwrap();
+        assert_eq!((decoded.width, decoded.height), (20, 10));
+        assert_eq!(&decoded.rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(c.invalidate_input(&hash('c')).unwrap(), 1);
+        assert_eq!(c.get(&k).unwrap(), None);
     }
 }
