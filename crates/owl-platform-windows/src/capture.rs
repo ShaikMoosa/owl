@@ -2,6 +2,8 @@
 use crate::PlatformError;
 use serde::{Deserialize, Serialize};
 
+pub const MAX_CAPTURE_PIXELS: u64 = 100_000_000;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapturedImage {
     pub width: u32,
@@ -23,12 +25,34 @@ mod imp {
         HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
     };
     use windows::Win32::UI::HiDpi::{
-        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+        DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        SetThreadDpiAwarenessContext,
     };
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
+    /// Temporarily promotes this thread to physical-pixel coordinates and restores
+    /// the prior awareness context when dropped.
+    pub(super) struct DpiAwarenessGuard(Option<DPI_AWARENESS_CONTEXT>);
+    impl DpiAwarenessGuard {
+        pub(super) fn per_monitor_v2() -> Self {
+            // SAFETY: SetThreadDpiAwarenessContext only affects the current thread.
+            let previous =
+                unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+            Self((!previous.0.is_null()).then_some(previous))
+        }
+    }
+    impl Drop for DpiAwarenessGuard {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0 {
+                // SAFETY: restores the exact previous thread context returned by Windows.
+                unsafe {
+                    SetThreadDpiAwarenessContext(previous);
+                }
+            }
+        }
+    }
+
     struct GdiResources {
-        screen: HDC,
         memory: HDC,
         bitmap: HBITMAP,
         selected: Option<HGDIOBJ>,
@@ -46,22 +70,125 @@ mod imp {
     impl Drop for GdiResources {
         fn drop(&mut self) {
             self.deselect();
-            // SAFETY: handles are owned by this guard and released once in reverse order.
+            // SAFETY: handles are owned by this guard and released exactly once.
             unsafe {
                 let _ = DeleteObject(self.bitmap.into());
                 let _ = DeleteDC(self.memory);
-                ReleaseDC(None, self.screen);
             }
         }
+    }
+
+    fn validate_capture_size(width: i32, height: i32) -> Result<(u32, u32, usize), PlatformError> {
+        if width <= 0 || height <= 0 {
+            return Err(PlatformError::Windows(
+                "display capture requires positive dimensions".into(),
+            ));
+        }
+        let width_u32 = width as u32;
+        let height_u32 = height as u32;
+        let pixels = u64::from(width_u32) * u64::from(height_u32);
+        if pixels > MAX_CAPTURE_PIXELS {
+            return Err(PlatformError::CaptureTooLarge {
+                width: width_u32,
+                height: height_u32,
+            });
+        }
+        let bytes = usize::try_from(pixels * 4).map_err(|_| {
+            PlatformError::CaptureAllocation("byte count does not fit usize".into())
+        })?;
+        Ok((width_u32, height_u32, bytes))
+    }
+
+    /// Copy a rectangle from a source device context into an opaque RGBA image.
+    fn capture_rect_from_hdc(
+        source: HDC,
+        source_x: i32,
+        source_y: i32,
+        width: i32,
+        height: i32,
+    ) -> Result<CapturedImage, PlatformError> {
+        let (width_u32, height_u32, expected_bytes) = validate_capture_size(width, height)?;
+        let mut bgra = Vec::new();
+        bgra.try_reserve_exact(expected_bytes)
+            .map_err(|error| PlatformError::CaptureAllocation(error.to_string()))?;
+        bgra.resize(expected_bytes, 0);
+
+        // SAFETY: source is valid for the duration of this call; every GDI handle
+        // created below is owned by `GdiResources` and released on every exit path.
+        unsafe {
+            let memory = CreateCompatibleDC(Some(source));
+            if memory.0.is_null() {
+                return Err(PlatformError::Windows("CreateCompatibleDC failed".into()));
+            }
+            let bitmap = CreateCompatibleBitmap(source, width, height);
+            if bitmap.0.is_null() {
+                let _ = DeleteDC(memory);
+                return Err(PlatformError::Windows(
+                    "CreateCompatibleBitmap failed".into(),
+                ));
+            }
+            let mut resources = GdiResources {
+                memory,
+                bitmap,
+                selected: None,
+            };
+            let previous = SelectObject(memory, bitmap.into());
+            if previous.0.is_null() {
+                return Err(PlatformError::Windows("SelectObject failed".into()));
+            }
+            resources.selected = Some(previous);
+            BitBlt(
+                memory,
+                0,
+                0,
+                width,
+                height,
+                Some(source),
+                source_x,
+                source_y,
+                SRCCOPY | CAPTUREBLT,
+            )
+            .map_err(|error| PlatformError::Windows(format!("BitBlt failed: {error}")))?;
+            resources.deselect();
+
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let lines = GetDIBits(
+                memory,
+                bitmap,
+                0,
+                height_u32,
+                Some(bgra.as_mut_ptr().cast::<c_void>()),
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            if lines != height {
+                return Err(PlatformError::Windows(format!(
+                    "GetDIBits returned {lines} of {height} lines"
+                )));
+            }
+        }
+        Ok(CapturedImage {
+            width: width_u32,
+            height: height_u32,
+            rgba: convert_bgra_top_down(bgra)?,
+        })
     }
 
     pub(super) fn capture_display(
         display_id: Option<&str>,
     ) -> Result<CapturedImage, PlatformError> {
-        // SAFETY: sets per-thread DPI awareness; returned previous context is ignored.
-        unsafe {
-            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        }
+        let _dpi_guard = DpiAwarenessGuard::per_monitor_v2();
         let monitors = list_monitors()?;
         let monitor = if let Some(id) = display_id {
             monitors
@@ -87,110 +214,82 @@ mod imp {
         };
         let width = monitor.bounds.width;
         let height = monitor.bounds.height;
-        if width <= 0 || height <= 0 {
+        validate_capture_size(width, height)?;
+        // SAFETY: GetDC screen handle is released exactly once after capture.
+        let screen = unsafe { GetDC(None) };
+        if screen.0.is_null() {
             return Err(PlatformError::Windows(
-                "selected display has empty bounds".into(),
+                "GetDC returned a null screen DC".into(),
             ));
         }
-        let width_u32 = width as u32;
-        let height_u32 = height as u32;
+        let result =
+            capture_rect_from_hdc(screen, monitor.bounds.x, monitor.bounds.y, width, height);
+        // SAFETY: screen was returned by GetDC(None) above.
+        unsafe {
+            ReleaseDC(None, screen);
+        }
+        result
+    }
 
-        // SAFETY: this block uses GDI handles created below; RAII restores/deletes them.
-        let result = unsafe {
+    #[cfg(test)]
+    pub(super) fn capture_test_bitmap() -> Result<CapturedImage, PlatformError> {
+        use windows::Win32::Foundation::COLORREF;
+        use windows::Win32::Graphics::Gdi::SetPixel;
+
+        let _dpi_guard = DpiAwarenessGuard::per_monitor_v2();
+        // SAFETY: test-only GDI fixture; handles are restored/deleted below.
+        unsafe {
             let screen = GetDC(None);
             if screen.0.is_null() {
+                return Err(PlatformError::Windows("test GetDC failed".into()));
+            }
+            let source = CreateCompatibleDC(Some(screen));
+            if source.0.is_null() {
+                ReleaseDC(None, screen);
                 return Err(PlatformError::Windows(
-                    "GetDC returned a null screen DC".into(),
+                    "test CreateCompatibleDC failed".into(),
                 ));
             }
-            let memory = CreateCompatibleDC(Some(screen));
-            if memory.0.is_null() {
-                ReleaseDC(None, screen);
-                return Err(PlatformError::Windows("CreateCompatibleDC failed".into()));
-            }
-            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            let bitmap = CreateCompatibleBitmap(screen, 2, 2);
             if bitmap.0.is_null() {
-                let _ = DeleteDC(memory);
+                let _ = DeleteDC(source);
                 ReleaseDC(None, screen);
                 return Err(PlatformError::Windows(
-                    "CreateCompatibleBitmap failed".into(),
+                    "test CreateCompatibleBitmap failed".into(),
                 ));
             }
-            let mut resources = GdiResources {
-                screen,
-                memory,
-                bitmap,
-                selected: None,
-            };
-            let previous = SelectObject(memory, bitmap.into());
-            if previous.0.is_null() {
-                return Err(PlatformError::Windows("SelectObject failed".into()));
+            let previous = SelectObject(source, bitmap.into());
+            let colors = [
+                COLORREF(0x000000ff), // top-left red
+                COLORREF(0x0000ff00), // top-right green
+                COLORREF(0x00ff0000), // bottom-left blue
+                COLORREF(0x00ffffff), // bottom-right white
+            ];
+            for (index, color) in colors.iter().enumerate() {
+                SetPixel(source, (index % 2) as i32, (index / 2) as i32, *color);
             }
-            resources.selected = Some(previous);
-            BitBlt(
-                memory,
-                0,
-                0,
-                width,
-                height,
-                Some(screen),
-                monitor.bounds.x,
-                monitor.bounds.y,
-                SRCCOPY | CAPTUREBLT,
-            )
-            .map_err(|error| PlatformError::Windows(format!("BitBlt failed: {error}")))?;
-            resources.deselect();
-
-            let mut info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width,
-                    biHeight: -height,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bgra = vec![0u8; width_u32 as usize * height_u32 as usize * 4];
-            let lines = GetDIBits(
-                memory,
-                bitmap,
-                0,
-                height_u32,
-                Some(bgra.as_mut_ptr().cast::<c_void>()),
-                &mut info,
-                DIB_RGB_COLORS,
-            );
-            if lines != height {
-                return Err(PlatformError::Windows(format!(
-                    "GetDIBits returned {lines} of {height} lines"
-                )));
-            }
-            bgra
-        };
-        let rgba = convert_bgra_top_down(&result)?;
-        Ok(CapturedImage {
-            width: width_u32,
-            height: height_u32,
-            rgba,
-        })
+            let result = capture_rect_from_hdc(source, 0, 0, 2, 2);
+            SelectObject(source, previous);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(source);
+            ReleaseDC(None, screen);
+            result
+        }
     }
 }
 
-/// Convert top-down 32-bit BGRA rows to opaque RGBA.
-pub fn convert_bgra_top_down(bgra: &[u8]) -> Result<Vec<u8>, PlatformError> {
+/// Convert top-down 32-bit BGRA rows to opaque RGBA in place.
+pub fn convert_bgra_top_down(mut bgra: Vec<u8>) -> Result<Vec<u8>, PlatformError> {
     if bgra.len() % 4 != 0 {
         return Err(PlatformError::Windows(
             "BGRA buffer length is not a multiple of four".into(),
         ));
     }
-    let mut rgba = Vec::with_capacity(bgra.len());
-    for pixel in bgra.chunks_exact(4) {
-        rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
     }
-    Ok(rgba)
+    Ok(bgra)
 }
 
 #[cfg(windows)]
@@ -210,14 +309,42 @@ mod tests {
 
     #[test]
     fn bgra_rows_become_opaque_rgba() {
-        let rgba = convert_bgra_top_down(&[10, 20, 30, 0, 40, 50, 60, 128]).unwrap();
+        let rgba = convert_bgra_top_down(vec![10, 20, 30, 0, 40, 50, 60, 128]).unwrap();
         assert_eq!(rgba, vec![30, 20, 10, 255, 60, 50, 40, 255]);
-        assert!(convert_bgra_top_down(&[1, 2, 3]).is_err());
+        assert!(convert_bgra_top_down(vec![1, 2, 3]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dpi_guard_restores_previous_thread_context() {
+        use windows::Win32::UI::HiDpi::GetThreadDpiAwarenessContext;
+        let before = unsafe { GetThreadDpiAwarenessContext() };
+        {
+            let _guard = imp::DpiAwarenessGuard::per_monitor_v2();
+        }
+        assert_eq!(unsafe { GetThreadDpiAwarenessContext() }, before);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deterministic_gdi_bitmap_keeps_pixel_order_and_colors() {
+        let image = imp::capture_test_bitmap().unwrap();
+        assert_eq!((image.width, image.height), (2, 2));
+        assert_eq!(
+            image.rgba,
+            vec![
+                255, 0, 0, 255, // top-left red
+                0, 255, 0, 255, // top-right green
+                0, 0, 255, 255, // bottom-left blue
+                255, 255, 255, 255, // bottom-right white
+            ]
+        );
     }
 
     #[cfg(windows)]
     #[test]
     fn captures_a_real_display_with_matching_pixel_buffer() {
+        let _dpi = imp::DpiAwarenessGuard::per_monitor_v2();
         let monitors = list_monitors().unwrap();
         let capture = capture_display(None).unwrap();
         assert!(capture.width > 0 && capture.height > 0);

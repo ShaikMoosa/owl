@@ -53,4 +53,6 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo check -p owl-desktop --locked
+      - run: cargo clippy -p owl-platform-windows -p owl-desktop --all-targets --locked -- -D warnings
+      - run: cargo test -p owl-platform-windows --locked
       - run: cargo test -p owl-desktop --lib --locked

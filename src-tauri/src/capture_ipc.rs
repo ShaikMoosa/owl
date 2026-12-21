@@ -1,6 +1,7 @@
 //! Real Windows display capture exposed to the renderer as PNG bytes.
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
 use owl_platform_windows::{CapturedImage, capture_display};
+use tauri::ipc::Response;
 
 fn encode_capture(capture: CapturedImage) -> Result<Vec<u8>, String> {
     let raw = RawImage::new(capture.width, capture.height, capture.rgba)
@@ -19,10 +20,12 @@ fn capture_display_png_blocking(display_id: Option<String>) -> Result<Vec<u8>, S
 
 /// Capture the cursor display (or an explicit Owl monitor id) as lossless PNG.
 #[tauri::command]
-pub async fn capture_display_png(display_id: Option<String>) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::spawn_blocking(move || capture_display_png_blocking(display_id))
-        .await
-        .map_err(|error| format!("display capture task failed: {error}"))?
+pub async fn capture_display_png(display_id: Option<String>) -> Result<Response, String> {
+    let bytes =
+        tauri::async_runtime::spawn_blocking(move || capture_display_png_blocking(display_id))
+            .await
+            .map_err(|error| format!("display capture task failed: {error}"))??;
+    Ok(Response::new(bytes))
 }
 
 #[cfg(test)]

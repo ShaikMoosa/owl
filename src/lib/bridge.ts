@@ -81,7 +81,7 @@ export async function composeCollagePng(pngs: number[][], options: CollageOption
 }
 
 /** Capture the cursor display (or a specific monitor id) as lossless PNG bytes. */
-export async function captureDisplayPng(displayId?: string): Promise<number[]> {
+export async function captureDisplayPng(displayId?: string): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
-  return invoke<number[]>("capture_display_png", { displayId: displayId ?? null });
+  return invoke<ArrayBuffer>("capture_display_png", { displayId: displayId ?? null });
 }
