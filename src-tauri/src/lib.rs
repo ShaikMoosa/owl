@@ -18,6 +18,7 @@ use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
+mod capture_ipc;
 mod media_ipc;
 
 #[derive(Default)]
@@ -316,6 +317,7 @@ pub fn run() {
             describe_action,
             list_monitors,
             list_windows,
+            capture_ipc::capture_display_png,
             shortcut_defaults,
             active_shortcuts,
             apply_shortcuts,
