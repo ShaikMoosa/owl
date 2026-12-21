@@ -331,17 +331,20 @@ export default function ImageWorkbench() {
     }
   }
 
-  async function loadCollage(selected: File[]) {
-    setCollageInputs([]);
-    setCollageHistory([]);
-    if (selected.length < 2 || selected.length > 9) {
+  async function loadCollage(selected: File[], append = false) {
+    const minimum = append ? 1 : 2;
+    if (selected.length < minimum || selected.length > 9) {
       setMessage("Choose between 2 and 9 PNG captures to make a collage.");
+      return;
+    }
+    if (append && collageInputs.length + selected.length > 9) {
+      setMessage("Collage supports at most 9 images. Remove or undo some inputs before adding more.");
       return;
     }
     setBusy(true);
     try {
       const loaded: CollageInput[] = [];
-      let totalBytes = 0;
+      let totalBytes = append ? collageInputs.reduce((sum, input) => sum + input.bytes.length, 0) : 0;
       for (const file of selected) {
         if (file.type !== "image/png") throw new Error(`${file.name} is not a PNG capture`);
         if (typeof file.size === "number" && file.size > MAX_COLLAGE_INPUT_BYTES) {
@@ -355,9 +358,15 @@ export default function ImageWorkbench() {
         }
         loaded.push({ name: file.name, bytes });
       }
-      setCollageInputs(loaded);
-      setCollageHistory([]);
-      setMessage(`Selected ${loaded.length} captures for a ${loaded.length === 2 ? "2-up" : loaded.length === 3 ? "3-up" : "grid"} collage.`);
+      if (append) {
+        setCollageHistory((previous) => [...previous, collageInputs]);
+        setCollageInputs((previous) => [...previous, ...loaded]);
+        setMessage(`Added ${loaded.length} ${loaded.length === 1 ? "capture" : "captures"} to the collage (total ${collageInputs.length + loaded.length}).`);
+      } else {
+        setCollageInputs(loaded);
+        setCollageHistory([]);
+        setMessage(`Selected ${loaded.length} captures for a ${loaded.length === 2 ? "2-up" : loaded.length === 3 ? "3-up" : "grid"} collage.`);
+      }
     } catch (error) {
       setMessage(`Could not prepare the collage: ${errorMessage(error)}`);
     } finally {
@@ -695,7 +704,18 @@ export default function ImageWorkbench() {
         <Button disabled={!png || busy} onClick={reset}>Reset</Button>
         <Button disabled={!png || busy} onClick={download}>Download edited PNG</Button>
       </div>
-      <div className="info-card" style={{ marginBottom: 20 }}>
+      <div
+        className="info-card"
+        role="region"
+        aria-label="Collage drop zone"
+        style={{ marginBottom: 20 }}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          const dropped = Array.from(event.dataTransfer.files ?? []);
+          if (dropped.length > 0) void loadCollage(dropped, collageInputs.length > 0);
+        }}
+      >
         <SectionLabel>MULTI-CAPTURE COLLAGE</SectionLabel>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
           <label className="file-pick">
@@ -713,6 +733,23 @@ export default function ImageWorkbench() {
               }}
             />
           </label>
+          {collageInputs.length > 0 && (
+            <label className="file-pick">
+              <span>Add more PNG captures to the current collage</span>
+              <input
+                type="file"
+                accept="image/png"
+                multiple
+                disabled={busy}
+                aria-label="Add more PNG files"
+                onChange={(event) => {
+                  const selected = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  void loadCollage(selected, true);
+                }}
+              />
+            </label>
+          )}
           <Button disabled={collageInputs.length < 2 || busy} onClick={() => void composeCollage()} icon={<Icon name="photo" size={16} />}>Compose collage</Button>
         </div>
         {collageInputs.length > 0 && (

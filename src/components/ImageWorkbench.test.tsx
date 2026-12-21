@@ -402,4 +402,27 @@ describe("ImageWorkbench", () => {
     expect(localStorage.getItem(BRAND_LIBRARY_STORAGE_KEY)).toBeNull();
     setItem.mockRestore();
   });
+
+  it("appends dropped or chosen PNGs undoably and enforces the nine-image limit", async () => {
+    render(<ImageWorkbench />);
+    fireEvent.change(screen.getByLabelText("Collage PNG files"), {
+      target: { files: [fakePng("a.png"), fakePng("b.png")] }
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Move b.png up" })).toBeEnabled());
+    expect(screen.getByLabelText("Add more PNG files")).toBeInTheDocument();
+    const dropZone = screen.getByRole("region", { name: "Collage drop zone" });
+    fireEvent.dragOver(dropZone);
+    fireEvent.drop(dropZone, { dataTransfer: { files: [fakePng("c.png")] } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Added 1 capture to the collage (total 3)"));
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("3. c.png");
+    fireEvent.click(screen.getByRole("button", { name: "Undo collage edit" }));
+    expect(screen.getByRole("status")).toHaveTextContent("previous collage input order");
+    expect(screen.getByRole("list", { name: "Collage image order" })).not.toHaveTextContent("3. c.png");
+    fireEvent.change(screen.getByLabelText("Add more PNG files"), { target: { files: [fakePng("c.png")] } });
+    await waitFor(() => expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("3. c.png"));
+    const tooMany = Array.from({ length: 7 }, (_, index) => fakePng(`extra-${index}.png`));
+    fireEvent.change(screen.getByLabelText("Add more PNG files"), { target: { files: tooMany } });
+    expect(screen.getByRole("status")).toHaveTextContent("at most 9 images");
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("3. c.png");
+  });
 });
