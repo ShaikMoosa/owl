@@ -17,6 +17,7 @@ language and assets. We do not ship CleanShot trademarks, artwork, copy or the
 - [Still-image codec and capture state](capture-codec-state.md) — deterministic PNG/JPEG/WebP output, thumbnails and lifecycle timing.
 - [Previous-area recapture](previous-area-recapture.md) — per-display physical memory and stale-layout fallback.
 - [Quick Access controller](quick-access-controller.md) — deduped ready/upload/copy/error state machine.
+- [After-capture automation](after-capture-automation.md) — per-trigger ordered action pipeline and idempotent resume.
 - [Contributing](../CONTRIBUTING.md) — setup, tests and review expectations.
 
 ## Product context
