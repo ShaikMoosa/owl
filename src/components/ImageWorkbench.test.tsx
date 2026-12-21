@@ -352,4 +352,24 @@ describe("ImageWorkbench", () => {
     render(<ImageWorkbench />);
     expect(screen.getByRole("button", { name: "Recent Ocean gradient" })).toBeInTheDocument();
   });
+
+  it("sends the selected alignment preset to Rust and persists it in brand presets", async () => {
+    const first = render(<ImageWorkbench />);
+    const bottomRight = screen.getByRole("button", { name: "Bottom right" });
+    expect(bottomRight).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(bottomRight);
+    expect(bottomRight).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(pixels, expect.objectContaining({ alignment: "bottom_right" }))
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Bottom right alignment");
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "{}")).toMatchObject({ alignment: "bottom_right" });
+    first.unmount();
+    render(<ImageWorkbench />);
+    expect(screen.getByRole("button", { name: "Bottom right" })).toHaveAttribute("aria-pressed", "true");
+  });
 });

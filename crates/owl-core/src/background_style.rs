@@ -16,6 +16,20 @@ pub enum BackgroundPaint {
         preset: String,
     },
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundAlignment {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    #[default]
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundStyle {
     pub paint: BackgroundPaint,
@@ -23,6 +37,8 @@ pub struct BackgroundStyle {
     pub shadow: bool,
     pub corner_radius: u32,
     pub aspect: Option<AspectPreset>,
+    #[serde(default)]
+    pub alignment: BackgroundAlignment,
 }
 impl Default for BackgroundStyle {
     fn default() -> Self {
@@ -37,6 +53,7 @@ impl Default for BackgroundStyle {
             shadow: false,
             corner_radius: 0,
             aspect: None,
+            alignment: BackgroundAlignment::Center,
         }
     }
 }
@@ -94,8 +111,29 @@ impl BackgroundStyle {
         }
         let canvas_w = canvas_w as u32;
         let canvas_h = canvas_h as u32;
-        let x = ((canvas_w - source_w) / 2) as i32;
-        let y = ((canvas_h - source_h) / 2) as i32;
+        let extra_w = i64::from(canvas_w - source_w);
+        let extra_h = i64::from(canvas_h - source_h);
+        let padding = i64::from(self.padding);
+        let horizontal = match self.alignment {
+            BackgroundAlignment::TopLeft
+            | BackgroundAlignment::Left
+            | BackgroundAlignment::BottomLeft => padding,
+            BackgroundAlignment::TopRight
+            | BackgroundAlignment::Right
+            | BackgroundAlignment::BottomRight => extra_w - padding,
+            _ => extra_w / 2,
+        };
+        let vertical = match self.alignment {
+            BackgroundAlignment::TopLeft
+            | BackgroundAlignment::Top
+            | BackgroundAlignment::TopRight => padding,
+            BackgroundAlignment::BottomLeft
+            | BackgroundAlignment::Bottom
+            | BackgroundAlignment::BottomRight => extra_h - padding,
+            _ => extra_h / 2,
+        };
+        let x = horizontal.clamp(0, extra_w) as i32;
+        let y = vertical.clamp(0, extra_h) as i32;
         Ok(BackgroundLayout {
             canvas_width: canvas_w,
             canvas_height: canvas_h,
@@ -206,5 +244,25 @@ mod tests {
             ..Default::default()
         };
         assert!(huge.layout(1920, 1080).is_err());
+    }
+    #[test]
+    fn alignment_presets_anchor_source_inside_padded_canvas() {
+        let mut style = BackgroundStyle {
+            aspect: Some(AspectPreset {
+                width: 4,
+                height: 1,
+            }),
+            padding: 64,
+            ..Default::default()
+        };
+        let centered = style.layout(800, 600).unwrap();
+        assert_eq!(centered.canvas_width, 2912);
+        assert_eq!(centered.source_rect.x, 1056);
+        style.alignment = BackgroundAlignment::TopLeft;
+        assert_eq!(style.layout(800, 600).unwrap().source_rect.x, 64);
+        style.alignment = BackgroundAlignment::BottomRight;
+        assert_eq!(style.layout(800, 600).unwrap().source_rect.x, 2048);
+        style.alignment = BackgroundAlignment::Bottom;
+        assert_eq!(style.layout(800, 600).unwrap().source_rect.x, 1056);
     }
 }

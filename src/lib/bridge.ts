@@ -39,12 +39,17 @@ export type BackgroundPaint =
   | { Solid: RgbaColor }
   | { Gradient: { start: RgbaColor; end: RgbaColor; angle_degrees: number } }
   | { Wallpaper: { preset: string } };
+export type BackgroundAlignment =
+  | "top_left" | "top" | "top_right"
+  | "left" | "center" | "right"
+  | "bottom_left" | "bottom" | "bottom_right";
 export type BackgroundStyle = {
   paint: BackgroundPaint;
   padding: number;
   shadow: boolean;
   corner_radius: number;
   aspect: { width: number; height: number } | null;
+  alignment?: BackgroundAlignment;
 };
 
 /** Ask the Rust host to apply a validated pixel transform to PNG bytes. */

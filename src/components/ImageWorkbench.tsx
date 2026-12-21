@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
-import type { BackgroundPaint, BackgroundStyle, TransformOp } from "../lib/bridge";
+import type { BackgroundAlignment, BackgroundPaint, BackgroundStyle, TransformOp } from "../lib/bridge";
 import { Button, Icon, SectionLabel } from "./ui";
 
 const PADDING_STYLE: BackgroundStyle = {
@@ -8,7 +8,8 @@ const PADDING_STYLE: BackgroundStyle = {
   padding: 0,
   shadow: false,
   corner_radius: 0,
-  aspect: null
+  aspect: null,
+  alignment: "center"
 };
 export const ASPECT_PRESETS = [
   { id: "original", label: "Original", aspect: null },
@@ -40,6 +41,17 @@ export const BACKGROUND_PAINTS = [
     paint: { Solid: { r: 244, g: 240, b: 228, a: 255 } }
   }
 ] as const satisfies readonly { id: string; label: string; paint: BackgroundPaint }[];
+export const ALIGNMENT_PRESETS = [
+  { id: "top_left", label: "Top left" },
+  { id: "top", label: "Top" },
+  { id: "top_right", label: "Top right" },
+  { id: "left", label: "Left" },
+  { id: "center", label: "Center" },
+  { id: "right", label: "Right" },
+  { id: "bottom_left", label: "Bottom left" },
+  { id: "bottom", label: "Bottom" },
+  { id: "bottom_right", label: "Bottom right" }
+] as const satisfies readonly { id: BackgroundAlignment; label: string }[];
 const COLLAGE_OPTIONS = {
   width: 1200,
   height: 600,
@@ -51,18 +63,20 @@ type CollageInput = { name: string; bytes: number[] };
 export const MAX_COLLAGE_INPUT_BYTES = 16 * 1024 * 1024;
 type AspectId = (typeof ASPECT_PRESETS)[number]["id"] | "custom";
 type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"];
+type AlignmentId = (typeof ALIGNMENT_PRESETS)[number]["id"];
 export type BrandPreset = {
   version: number;
   aspectId: AspectId;
   backgroundId: BackgroundId;
   padding: number;
   customAspect?: { width: number; height: number };
+  alignment: AlignmentId;
 };
 export const BRAND_STORAGE_KEY = "owl.image-workbench.brand-preset.v1";
 export const BRAND_LIBRARY_STORAGE_KEY = "owl.image-workbench.brand-library.v1";
 export const AUTO_APPLY_STORAGE_KEY = "owl.image-workbench.auto-apply.v1";
 export const RECENT_BACKGROUNDS_STORAGE_KEY = "owl.image-workbench.recent-backgrounds.v1";
-const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24 };
+const DEFAULT_BRAND: BrandPreset = { version: 0, aspectId: "original", backgroundId: "midnight", padding: 24, alignment: "center" };
 export type NamedBrandPreset = BrandPreset & { name: string };
 
 function parseBrandPreset(value: unknown): BrandPreset | null {
@@ -75,7 +89,9 @@ function parseBrandPreset(value: unknown): BrandPreset | null {
     }
     if (!BACKGROUND_PAINTS.some((preset) => preset.id === raw.backgroundId)) return null;
     if (!Number.isInteger(raw.padding) || (raw.padding ?? -1) < 0 || (raw.padding ?? 257) > 256) return null;
-    return raw as BrandPreset;
+    const alignment = raw.alignment ?? "center";
+    if (!ALIGNMENT_PRESETS.some((preset) => preset.id === alignment)) return null;
+    return { ...raw, alignment } as BrandPreset;
 }
 export function readBrandPreset(): BrandPreset | null {
   try {
@@ -223,6 +239,8 @@ export default function ImageWorkbench() {
     : ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
   const [backgroundId, setBackgroundId] = useState<BackgroundId>(initialBrand?.backgroundId ?? "midnight");
   const selectedBackground = BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
+  const [alignment, setAlignment] = useState<AlignmentId>(initialBrand?.alignment ?? "center");
+  const selectedAlignment = ALIGNMENT_PRESETS.find((preset) => preset.id === alignment) ?? ALIGNMENT_PRESETS[4];
   const [padding, setPadding] = useState(initialBrand?.padding ?? 24);
   const [collageInputs, setCollageInputs] = useState<CollageInput[]>([]);
   const [collageHistory, setCollageHistory] = useState<CollageInput[][]>([]);
@@ -255,10 +273,11 @@ export default function ImageWorkbench() {
             ...PADDING_STYLE,
             padding,
             paint: selectedBackground.paint,
-            aspect: selectedAspect.aspect
+            aspect: selectedAspect.aspect,
+            alignment
           });
           history.push(bytes);
-          loadedMessage = `Loaded ${file.name} and auto-applied ${selectedBackground.label} / ${selectedAspect.label} / ${padding} px.`;
+          loadedMessage = `Loaded ${file.name} and auto-applied ${selectedBackground.label} / ${selectedAspect.label} / ${padding} px / ${selectedAlignment.label}.`;
         } catch (error) {
           loadedMessage = `Loaded ${file.name}, but auto-apply failed: ${errorMessage(error)}`;
         }
@@ -297,13 +316,14 @@ export default function ImageWorkbench() {
         ...PADDING_STYLE,
         padding,
         paint: selectedBackground.paint,
-        aspect: selectedAspect.aspect
+        aspect: selectedAspect.aspect,
+        alignment
       });
       setUndoStack((previous) => [...previous, png]);
       setPng(result);
       const nextRecent = [backgroundId, ...recentBackgrounds.filter((id) => id !== backgroundId)].slice(0, 8);
       if (persistRecentBackgrounds(nextRecent)) setRecentBackgrounds(nextRecent);
-      setMessage(`Added a ${padding} px ${selectedBackground.label} padded background (${selectedAspect.label} aspect) around the current image.`);
+      setMessage(`Added a ${padding} px ${selectedBackground.label} padded background (${selectedAspect.label} aspect, ${selectedAlignment.label} alignment) around the current image.`);
     } catch (error) {
       setMessage(`Background composition failed: ${errorMessage(error)}`);
     } finally {
@@ -395,6 +415,7 @@ export default function ImageWorkbench() {
       aspectId,
       backgroundId,
       padding,
+      alignment,
       customAspect: aspectId === "custom" && customAspect ? customAspect : undefined
     };
     if (!persistBrand(next)) {
@@ -419,6 +440,7 @@ export default function ImageWorkbench() {
       aspectId,
       backgroundId,
       padding,
+      alignment,
       customAspect: aspectId === "custom" && customAspect ? customAspect : undefined
     };
     if (!persistBrand(next)) {
@@ -477,6 +499,7 @@ export default function ImageWorkbench() {
     setAspectId(preset.aspectId);
     setBackgroundId(preset.backgroundId);
     setPadding(preset.padding);
+    setAlignment(preset.alignment);
     if (preset.aspectId === "custom" && preset.customAspect) {
       setCustomAspect(preset.customAspect);
       setCustomWidth(String(preset.customAspect.width));
@@ -573,6 +596,13 @@ export default function ImageWorkbench() {
       <div role="group" aria-label="Background paint presets" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0 0" }}>
         {BACKGROUND_PAINTS.map((preset) => (
           <button key={preset.id} type="button" className={`dock-tool ${preset.id === backgroundId ? "is-active" : ""}`.trim()} aria-pressed={preset.id === backgroundId} onClick={() => setBackgroundId(preset.id)}>
+            {preset.label}
+          </button>
+        ))}
+      </div>
+      <div role="group" aria-label="Alignment presets" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0 0" }}>
+        {ALIGNMENT_PRESETS.map((preset) => (
+          <button key={preset.id} type="button" className={`dock-tool ${preset.id === alignment ? "is-active" : ""}`.trim()} aria-pressed={preset.id === alignment} onClick={() => setAlignment(preset.id)}>
             {preset.label}
           </button>
         ))}
