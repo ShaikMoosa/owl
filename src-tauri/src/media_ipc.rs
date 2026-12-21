@@ -1,18 +1,19 @@
 //! Native IPC boundary for validated still-image transforms and composition.
-use owl_core::background_style::{BackgroundStyle, MAX_COMPOSITE_PIXELS};
+use owl_core::background_style::{BackgroundPaint, BackgroundStyle, MAX_COMPOSITE_PIXELS};
 use owl_core::codec::{
     DecodedStill, EncodeOptions, OutputFormat, RawImage, decode_still, encode_still,
     peek_dimensions,
 };
 use owl_core::collage::grid_layout;
 use owl_core::color_style::RgbaColor;
-use owl_core::image_compose::{render_background, render_collage};
+use owl_core::image_compose::{render_background, render_background_with_uploaded, render_collage};
 use owl_core::image_transform::{
     MAX_TRANSFORM_PIXELS, TransformError, TransformOp, apply_transform, resize_size,
 };
 
 const MAX_PIXELS: u64 = MAX_TRANSFORM_PIXELS;
 const MAX_COLLAGE_INPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_UPLOADED_BACKGROUND_BYTES: usize = 16 * 1024 * 1024;
 
 fn decode_png(bytes: &[u8]) -> Result<RawImage, String> {
     let DecodedStill {
@@ -55,9 +56,17 @@ pub async fn transform_png(png: Vec<u8>, op: TransformOp) -> Result<Vec<u8>, Str
         .await
         .map_err(|e| format!("image transform task failed: {e}"))?
 }
+#[cfg(test)]
 fn compose_background_png_blocking(
     png: Vec<u8>,
     style: BackgroundStyle,
+) -> Result<Vec<u8>, String> {
+    compose_background_png_with_uploaded_blocking(png, style, None)
+}
+fn compose_background_png_with_uploaded_blocking(
+    png: Vec<u8>,
+    style: BackgroundStyle,
+    background_png: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
     let raw = decode_png(&png)?;
     let layout = style
@@ -66,7 +75,20 @@ fn compose_background_png_blocking(
     if u64::from(layout.canvas_width) * u64::from(layout.canvas_height) > MAX_COMPOSITE_PIXELS {
         return Err("composition exceeds the output pixel budget".into());
     }
-    let rendered = render_background(&raw, &style).map_err(str::to_string)?;
+    let uploaded = match background_png {
+        Some(bytes) => {
+            if bytes.len() > MAX_UPLOADED_BACKGROUND_BYTES {
+                return Err("uploaded background exceeds the 16 MB byte budget".into());
+            }
+            Some(decode_png(&bytes)?)
+        }
+        None => None,
+    };
+    let rendered = if matches!(&style.paint, BackgroundPaint::UploadedBackground) {
+        render_background_with_uploaded(&raw, &style, uploaded.as_ref()).map_err(str::to_string)?
+    } else {
+        render_background(&raw, &style).map_err(str::to_string)?
+    };
     encode_png(&rendered)
 }
 /// Render a source PNG onto a solid/gradient background and return PNG bytes.
@@ -74,10 +96,13 @@ fn compose_background_png_blocking(
 pub async fn compose_background_png(
     png: Vec<u8>,
     style: BackgroundStyle,
+    background_png: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::spawn_blocking(move || compose_background_png_blocking(png, style))
-        .await
-        .map_err(|e| format!("image composition task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        compose_background_png_with_uploaded_blocking(png, style, background_png)
+    })
+    .await
+    .map_err(|e| format!("image composition task failed: {e}"))?
 }
 fn compose_collage_png_blocking(
     pngs: Vec<Vec<u8>>,
@@ -222,6 +247,33 @@ mod tests {
     #[test]
     fn ipc_smoke_error_type_is_displayable_for_bad_input() {
         let _ = CodecError::PixelLimit { limit: 1 }.to_string();
+    }
+    #[test]
+    fn ipc_uploaded_background_requires_png_and_composes_under_source() {
+        let style = BackgroundStyle {
+            paint: owl_core::background_style::BackgroundPaint::UploadedBackground,
+            padding: 1,
+            ..Default::default()
+        };
+        assert!(compose_background_png_blocking(source_png(), style.clone()).is_err());
+        let background = RawImage::new(1, 1, vec![0, 0, 255, 255]).unwrap();
+        let background_png = encode_still(&background, &EncodeOptions::new(OutputFormat::Png))
+            .unwrap()
+            .bytes;
+        let bytes = compose_background_png_with_uploaded_blocking(
+            source_png(),
+            style.clone(),
+            Some(background_png),
+        )
+        .unwrap();
+        let decoded = decode_still(&bytes, OutputFormat::Png, MAX_PIXELS).unwrap();
+        assert_eq!((decoded.width, decoded.height), (4, 3));
+        assert_eq!(&decoded.rgba[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&decoded.rgba[20..24], &[255, 0, 0, 255]);
+        assert!(
+            compose_background_png_with_uploaded_blocking(source_png(), style, Some(vec![0, 1, 2]))
+                .is_err()
+        );
     }
     #[test]
     fn ipc_collage_renders_two_pngs_and_validates_count_and_canvas() {
