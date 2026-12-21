@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 import type { BackgroundAlignment, BackgroundPaint, BackgroundStyle, TransformOp } from "../lib/bridge";
 import { Button, Icon, SectionLabel } from "./ui";
@@ -61,6 +61,7 @@ const COLLAGE_OPTIONS = {
 };
 type CollageInput = { name: string; bytes: number[] };
 export const MAX_COLLAGE_INPUT_BYTES = 16 * 1024 * 1024;
+export const MAX_COLLAGE_PROJECT_BYTES = 24 * 1024 * 1024;
 export type CollageProject = {
   version: 1;
   canvas: typeof COLLAGE_OPTIONS;
@@ -76,6 +77,10 @@ function bytesToBase64(bytes: number[]): string {
 function base64ToBytes(data: string): number[] {
   const binary = atob(data);
   return Array.from(binary, (character) => character.charCodeAt(0));
+}
+function hasPngSignature(bytes: number[]): boolean {
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  return bytes.length >= signature.length && signature.every((value, index) => bytes[index] === value);
 }
 export function serializeCollageProject(inputs: CollageInput[]): string {
   const project: CollageProject = {
@@ -97,7 +102,8 @@ export function parseCollageProject(text: string, fileName = "project"): Collage
     throw new Error("unsupported collage project version");
   }
   const canvas = project.canvas as Partial<typeof COLLAGE_OPTIONS> | undefined;
-  if (!canvas || typeof canvas !== "object" || canvas.width !== COLLAGE_OPTIONS.width || canvas.height !== COLLAGE_OPTIONS.height || canvas.gap !== COLLAGE_OPTIONS.gap || canvas.padding !== COLLAGE_OPTIONS.padding || JSON.stringify(canvas.background) !== JSON.stringify(COLLAGE_OPTIONS.background)) {
+  const background = canvas?.background as Partial<typeof COLLAGE_OPTIONS.background> | undefined;
+  if (!canvas || typeof canvas !== "object" || canvas.width !== COLLAGE_OPTIONS.width || canvas.height !== COLLAGE_OPTIONS.height || canvas.gap !== COLLAGE_OPTIONS.gap || canvas.padding !== COLLAGE_OPTIONS.padding || !background || background.r !== COLLAGE_OPTIONS.background.r || background.g !== COLLAGE_OPTIONS.background.g || background.b !== COLLAGE_OPTIONS.background.b || background.a !== COLLAGE_OPTIONS.background.a) {
     throw new Error("collage canvas settings are not supported by this workbench");
   }
   if (!Array.isArray(project.images) || project.images.length < 2 || project.images.length > 9) {
@@ -109,13 +115,17 @@ export function parseCollageProject(text: string, fileName = "project"): Collage
     if (!image || typeof image.name !== "string" || !image.name.trim() || image.name.length > 255 || typeof image.data !== "string") {
       throw new Error(`collage image ${index + 1} is invalid`);
     }
+    const remainingBytes = MAX_COLLAGE_INPUT_BYTES - totalBytes;
+    if (image.data.length > Math.ceil(remainingBytes / 3) * 4) {
+      throw new Error("collage inputs exceed the 16 MB aggregate byte budget");
+    }
     let bytes: number[];
     try {
       bytes = base64ToBytes(image.data);
     } catch {
       throw new Error(`collage image ${index + 1} has invalid base64 data`);
     }
-    if (bytes.length < 8) throw new Error(`collage image ${index + 1} is not a valid PNG`);
+    if (!hasPngSignature(bytes)) throw new Error(`collage image ${index + 1} is not a valid PNG`);
     totalBytes += bytes.length;
     if (totalBytes > MAX_COLLAGE_INPUT_BYTES) throw new Error("collage inputs exceed the 16 MB aggregate byte budget");
     return { name: image.name, bytes };
@@ -238,8 +248,7 @@ function persistRecentBackgrounds(ids: BackgroundId[]): boolean {
 }
 export function readPngDimensions(bytes: number[] | null): { width: number; height: number } | null {
   if (!bytes || bytes.length < 24) return null;
-  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
-  if (!signature.every((value, index) => bytes[index] === value)) return null;
+  if (!hasPngSignature(bytes)) return null;
   const view = new DataView(Uint8Array.from(bytes.slice(0, 24)).buffer);
   const width = view.getUint32(16, false);
   const height = view.getUint32(20, false);
@@ -304,6 +313,7 @@ export default function ImageWorkbench() {
   const [padding, setPadding] = useState(initialBrand?.padding ?? 24);
   const [collageInputs, setCollageInputs] = useState<CollageInput[]>([]);
   const [collageHistory, setCollageHistory] = useState<CollageInput[][]>([]);
+  const collageLoadInFlight = useRef(false);
   const previewUrl = useMemo(() => {
     if (!png || typeof URL.createObjectURL !== "function") return null;
     return URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
@@ -392,6 +402,10 @@ export default function ImageWorkbench() {
   }
 
   async function loadCollage(selected: File[], append = false) {
+    if (collageLoadInFlight.current) {
+      setMessage("A collage file selection is already being processed. Wait for it to finish.");
+      return;
+    }
     const minimum = append ? 1 : 2;
     if (selected.length < minimum || selected.length > 9) {
       setMessage("Choose between 2 and 9 PNG captures to make a collage.");
@@ -401,6 +415,7 @@ export default function ImageWorkbench() {
       setMessage("Collage supports at most 9 images. Remove or undo some inputs before adding more.");
       return;
     }
+    collageLoadInFlight.current = true;
     setBusy(true);
     try {
       const loaded: CollageInput[] = [];
@@ -411,7 +426,7 @@ export default function ImageWorkbench() {
           throw new Error("collage inputs exceed the 16 MB aggregate byte budget");
         }
         const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-        if (bytes.length < 8) throw new Error(`${file.name} is not a valid PNG`);
+        if (!hasPngSignature(bytes)) throw new Error(`${file.name} is not a valid PNG`);
         totalBytes += bytes.length;
         if (totalBytes > MAX_COLLAGE_INPUT_BYTES) {
           throw new Error("collage inputs exceed the 16 MB aggregate byte budget");
@@ -430,6 +445,7 @@ export default function ImageWorkbench() {
     } catch (error) {
       setMessage(`Could not prepare the collage: ${errorMessage(error)}`);
     } finally {
+      collageLoadInFlight.current = false;
       setBusy(false);
     }
   }
@@ -497,9 +513,16 @@ export default function ImageWorkbench() {
 
   async function openCollageProject(file: File | undefined) {
     if (!file) return;
+    if (typeof file.size === "number" && file.size > MAX_COLLAGE_PROJECT_BYTES) {
+      setMessage("Could not open collage project: project file exceeds the 24 MB project budget.");
+      return;
+    }
     setBusy(true);
     try {
       const text = typeof file.text === "function" ? await file.text() : new TextDecoder().decode(await file.arrayBuffer());
+      if (text.length > MAX_COLLAGE_PROJECT_BYTES) {
+        throw new Error("project file exceeds the 24 MB project budget");
+      }
       const inputs = parseCollageProject(text, file.name);
       setCollageInputs(inputs);
       setCollageHistory([]);
@@ -834,7 +857,7 @@ export default function ImageWorkbench() {
                 accept="image/png"
                 multiple
                 disabled={busy}
-                aria-label="Add more PNG files"
+                aria-label="Add more PNG captures to the current collage"
                 onChange={(event) => {
                   const selected = Array.from(event.currentTarget.files ?? []);
                   event.currentTarget.value = "";
@@ -851,7 +874,7 @@ export default function ImageWorkbench() {
               type="file"
               accept=".json,.owl.json,application/json"
               disabled={busy}
-              aria-label="Collage project file"
+              aria-label="Open an editable .owl.json collage project"
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = "";
@@ -865,9 +888,9 @@ export default function ImageWorkbench() {
             {collageInputs.map((input, index) => (
               <li key={`${input.name}-${index}`} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
                 <span>{index + 1}. {input.name}</span>
-                <Button size="sm" disabled={index === 0 || busy} aria-label={`Move ${input.name} up`} onClick={() => moveCollage(index, -1)}>Up</Button>
-                <Button size="sm" disabled={index === collageInputs.length - 1 || busy} aria-label={`Move ${input.name} down`} onClick={() => moveCollage(index, 1)}>Down</Button>
-                <Button size="sm" disabled={busy} aria-label={`Remove ${input.name}`} onClick={() => removeCollage(index)}>Remove</Button>
+                <Button size="sm" disabled={index === 0 || busy} aria-label={`Move ${input.name} up${collageInputs.filter((item) => item.name === input.name).length > 1 ? ` at position ${index + 1}` : ""}`} onClick={() => moveCollage(index, -1)}>Up</Button>
+                <Button size="sm" disabled={index === collageInputs.length - 1 || busy} aria-label={`Move ${input.name} down${collageInputs.filter((item) => item.name === input.name).length > 1 ? ` at position ${index + 1}` : ""}`} onClick={() => moveCollage(index, 1)}>Down</Button>
+                <Button size="sm" disabled={busy} aria-label={`Remove ${input.name}${collageInputs.filter((item) => item.name === input.name).length > 1 ? ` at position ${index + 1}` : ""}`} onClick={() => removeCollage(index)}>Remove</Button>
               </li>
             ))}
           </ol>

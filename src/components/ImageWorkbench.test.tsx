@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import ImageWorkbench, { AUTO_APPLY_STORAGE_KEY, BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES, RECENT_BACKGROUNDS_STORAGE_KEY, parseCollageProject, serializeCollageProject } from "./ImageWorkbench";
+import ImageWorkbench, { AUTO_APPLY_STORAGE_KEY, BRAND_LIBRARY_STORAGE_KEY, BRAND_STORAGE_KEY, MAX_COLLAGE_INPUT_BYTES, MAX_COLLAGE_PROJECT_BYTES, RECENT_BACKGROUNDS_STORAGE_KEY, parseCollageProject, serializeCollageProject } from "./ImageWorkbench";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
@@ -99,6 +99,7 @@ describe("ImageWorkbench", () => {
     Object.defineProperty(input, "value", { value: "C:\\fakepath\\one.png", writable: true, configurable: true });
     fireEvent.change(input, { target: { files: [fakePng("one.png"), fakePng("two.png")] } });
     expect(input).toHaveValue("");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Selected 2 captures"));
 
     fireEvent.change(input, { target: { files: [fakePng("a.png"), fakePng("b.png"), fakePng("c.png")] } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Compose collage" })).toBeEnabled());
@@ -117,9 +118,9 @@ describe("ImageWorkbench", () => {
   });
 
   it("reorders and removes named collage inputs before sending them to Rust", async () => {
-    const a = [137, 80, 78, 71, 1, 1, 1, 1];
-    const b = [137, 80, 78, 71, 2, 2, 2, 2];
-    const c = [137, 80, 78, 71, 3, 3, 3, 3];
+    const a = [137, 80, 78, 71, 13, 10, 26, 10, 1];
+    const b = [137, 80, 78, 71, 13, 10, 26, 10, 2];
+    const c = [137, 80, 78, 71, 13, 10, 26, 10, 3];
     render(<ImageWorkbench />);
     fireEvent.change(screen.getByLabelText("Collage PNG files"), {
       target: { files: [fakePng("a.png", "image/png", a), fakePng("b.png", "image/png", b), fakePng("c.png", "image/png", c)] }
@@ -409,7 +410,7 @@ describe("ImageWorkbench", () => {
       target: { files: [fakePng("a.png"), fakePng("b.png")] }
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "Move b.png up" })).toBeEnabled());
-    expect(screen.getByLabelText("Add more PNG files")).toBeInTheDocument();
+    expect(screen.getByLabelText("Add more PNG captures to the current collage")).toBeInTheDocument();
     const dropZone = screen.getByRole("region", { name: "Collage drop zone" });
     fireEvent.dragOver(dropZone);
     fireEvent.drop(dropZone, { dataTransfer: { files: [fakePng("c.png")] } });
@@ -418,10 +419,10 @@ describe("ImageWorkbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo collage edit" }));
     expect(screen.getByRole("status")).toHaveTextContent("previous collage input order");
     expect(screen.getByRole("list", { name: "Collage image order" })).not.toHaveTextContent("3. c.png");
-    fireEvent.change(screen.getByLabelText("Add more PNG files"), { target: { files: [fakePng("c.png")] } });
+    fireEvent.change(screen.getByLabelText("Add more PNG captures to the current collage"), { target: { files: [fakePng("c.png")] } });
     await waitFor(() => expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("3. c.png"));
     const tooMany = Array.from({ length: 7 }, (_, index) => fakePng(`extra-${index}.png`));
-    fireEvent.change(screen.getByLabelText("Add more PNG files"), { target: { files: tooMany } });
+    fireEvent.change(screen.getByLabelText("Add more PNG captures to the current collage"), { target: { files: tooMany } });
     expect(screen.getByRole("status")).toHaveTextContent("at most 9 images");
     expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("3. c.png");
   });
@@ -439,23 +440,29 @@ describe("ImageWorkbench", () => {
     expect(() => parseCollageProject(JSON.stringify(corrupt))).toThrow("invalid base64");
     corrupt.images[0].data = "AA==";
     expect(() => parseCollageProject(JSON.stringify(corrupt))).toThrow("not a valid PNG");
+    corrupt.images[0].data = btoa("12345678");
+    expect(() => parseCollageProject(JSON.stringify(corrupt))).toThrow("not a valid PNG");
   });
 
   it("opens a saved collage project, keeps it editable and reports corrupt files", async () => {
-    const first = [137, 80, 78, 71, 1, 1, 1, 1];
-    const second = [137, 80, 78, 71, 2, 2, 2, 2];
+    const first = [137, 80, 78, 71, 13, 10, 26, 10, 1];
+    const second = [137, 80, 78, 71, 13, 10, 26, 10, 2];
     const text = serializeCollageProject([{ name: "first.png", bytes: first }, { name: "second.png", bytes: second }]);
     const projectFile = (contents: string) => ({ name: "demo.owl.json", type: "application/json", text: async () => contents }) as unknown as File;
     render(<ImageWorkbench />);
-    fireEvent.change(screen.getByLabelText("Collage project file"), { target: { files: [projectFile(text)] } });
+    fireEvent.change(screen.getByLabelText("Open an editable .owl.json collage project"), { target: { files: [projectFile(text)] } });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Opened collage project “demo.owl.json” with 2 editable captures"));
     expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("1. first.png");
     expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("2. second.png");
     fireEvent.click(screen.getByRole("button", { name: "Move second.png up" }));
     fireEvent.click(screen.getByRole("button", { name: "Compose collage" }));
     await waitFor(() => expect(composeCollagePng).toHaveBeenCalledWith([second, first], expect.any(Object)));
-    fireEvent.change(screen.getByLabelText("Collage project file"), { target: { files: [projectFile('{"version":99}')] } });
+    fireEvent.change(screen.getByLabelText("Open an editable .owl.json collage project"), { target: { files: [projectFile('{"version":99}')] } });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("unsupported collage project version"));
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("1. second.png");
+    const oversized = { name: "huge.owl.json", type: "application/json", size: MAX_COLLAGE_PROJECT_BYTES + 1, text: async () => { throw new Error("must not read oversized project"); } } as unknown as File;
+    fireEvent.change(screen.getByLabelText("Open an editable .owl.json collage project"), { target: { files: [oversized] } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("24 MB project budget"));
     expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("1. second.png");
   });
 
@@ -484,5 +491,33 @@ describe("ImageWorkbench", () => {
       Object.defineProperty(URL, "createObjectURL", { value: originalCreate, writable: true, configurable: true });
       Object.defineProperty(URL, "revokeObjectURL", { value: originalRevoke, writable: true, configurable: true });
     }
+  });
+
+  it("rejects overlapping collage loads so limits and undo history stay consistent", async () => {
+    render(<ImageWorkbench />);
+    fireEvent.change(screen.getByLabelText("Collage PNG files"), {
+      target: { files: [fakePng("a.png"), fakePng("b.png")] }
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Move b.png up" })).toBeEnabled());
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slow = (name: string) => ({
+      name,
+      type: "image/png",
+      arrayBuffer: async () => {
+        await gate;
+        return new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]).buffer;
+      }
+    }) as unknown as File;
+    const dropZone = screen.getByRole("region", { name: "Collage drop zone" });
+    fireEvent.drop(dropZone, { dataTransfer: { files: [slow("s1.png"), slow("s2.png"), slow("s3.png"), slow("s4.png")] } });
+    fireEvent.drop(dropZone, { dataTransfer: { files: [fakePng("x1.png"), fakePng("x2.png"), fakePng("x3.png"), fakePng("x4.png")] } });
+    release();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Added 4 captures to the collage (total 6)"));
+    const list = screen.getByRole("list", { name: "Collage image order" });
+    expect(list.querySelectorAll("li")).toHaveLength(6);
+    expect(list).not.toHaveTextContent("x1.png");
+    fireEvent.click(screen.getByRole("button", { name: "Undo collage edit" }));
+    expect(screen.getByRole("list", { name: "Collage image order" }).querySelectorAll("li")).toHaveLength(2);
   });
 });
