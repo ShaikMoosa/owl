@@ -59,4 +59,22 @@ describe("ImageWorkbench", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Transform failed: native transform unavailable"));
     expect(screen.getByRole("button", { name: "Flip horizontal" })).toBeEnabled();
   });
+
+  it("sends the selected aspect preset to the native background composer", async () => {
+    render(<ImageWorkbench />);
+    const square = screen.getByRole("button", { name: "1:1" });
+    expect(square).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(square);
+    expect(square).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng()] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(
+        pixels,
+        expect.objectContaining({ padding: 24, aspect: { width: 1, height: 1 } })
+      )
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("1:1 aspect");
+  });
 });

@@ -10,6 +10,13 @@ const PADDING_STYLE: BackgroundStyle = {
   corner_radius: 0,
   aspect: null
 };
+export const ASPECT_PRESETS = [
+  { id: "original", label: "Original", aspect: null },
+  { id: "square", label: "1:1", aspect: { width: 1, height: 1 } },
+  { id: "wide", label: "16:9", aspect: { width: 16, height: 9 } },
+  { id: "classic", label: "4:3", aspect: { width: 4, height: 3 } },
+  { id: "portrait", label: "9:16", aspect: { width: 9, height: 16 } }
+] as const;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -25,6 +32,8 @@ export default function ImageWorkbench() {
   const [undoStack, setUndoStack] = useState<number[][]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Choose a PNG capture, then apply a transform or padded background.");
+  const [aspectId, setAspectId] = useState<(typeof ASPECT_PRESETS)[number]["id"]>("original");
+  const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
   const previewUrl = useMemo(() => {
     if (!png || typeof URL.createObjectURL !== "function") return null;
     return URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
@@ -73,10 +82,13 @@ export default function ImageWorkbench() {
     if (!png) return;
     setBusy(true);
     try {
-      const result = await composeBackgroundPng(png, PADDING_STYLE);
+      const result = await composeBackgroundPng(png, {
+        ...PADDING_STYLE,
+        aspect: selectedAspect.aspect
+      });
       setUndoStack((previous) => [...previous, png]);
       setPng(result);
-      setMessage("Added a 24 px Midnight padded background around the current image.");
+      setMessage(`Added a 24 px Midnight padded background (${selectedAspect.label} aspect) around the current image.`);
     } catch (error) {
       setMessage(`Background composition failed: ${errorMessage(error)}`);
     } finally {
@@ -121,6 +133,14 @@ export default function ImageWorkbench() {
           <span>Choose a PNG capture to annotate</span>
           <input type="file" accept="image/png" disabled={busy} aria-label="PNG file" onChange={(event) => void loadFile(event.target.files?.[0])} />
         </label>
+      </div>
+
+      <div role="group" aria-label="Aspect ratio presets" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0 0" }}>
+        {ASPECT_PRESETS.map((preset) => (
+          <button key={preset.id} type="button" className={`dock-tool ${preset.id === aspectId ? "is-active" : ""}`.trim()} aria-pressed={preset.id === aspectId} onClick={() => setAspectId(preset.id)}>
+            {preset.label}
+          </button>
+        ))}
       </div>
 
       <div role="group" aria-label="Image transform controls" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0" }}>
