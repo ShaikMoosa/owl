@@ -4,6 +4,7 @@
 //! tray menu, shortcuts, IPC and automation surfaces.
 
 pub mod actions;
+pub mod after_capture;
 pub mod blob_store;
 pub mod capture_state;
 pub mod codec;
