@@ -87,6 +87,7 @@ cargo check -p owl-desktop
 - [Persistence batch: retention and journal recovery](docs/persistence-batch.md)
 - [Pinned-window controller](docs/pinned-window-controller.md)
 - [Annotation core batch](docs/annotation-core-batch.md)
+- [In-progress batch](docs/in-progress-batch.md)
 - [ADR decisions](docs/adr/README.md)
 - [Contributing](CONTRIBUTING.md)
 
