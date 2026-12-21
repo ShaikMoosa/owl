@@ -14,6 +14,7 @@ pub mod export_save;
 pub mod geometry;
 pub mod history_retention;
 pub mod overlay_behavior;
+pub mod pinned;
 pub mod previous_area;
 pub mod project_journal;
 pub mod quick_access;
