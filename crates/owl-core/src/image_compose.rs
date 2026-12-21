@@ -210,13 +210,70 @@ fn sample_blurred(
         (alpha * 255.0).round() as u8,
     ]
 }
+fn sample_uploaded(image: &RawImage, x: usize, y: usize, width: usize, height: usize) -> [u8; 4] {
+    let image_width = image.width() as f32;
+    let image_height = image.height() as f32;
+    let u = (((x as f32 + 0.5) / width as f32) * image_width - 0.5)
+        .clamp(0.0, (image_width - 1.0).max(0.0));
+    let v = (((y as f32 + 0.5) / height as f32) * image_height - 0.5)
+        .clamp(0.0, (image_height - 1.0).max(0.0));
+    let (x0, y0) = (
+        (u.floor() as usize).min(image.width() as usize - 1),
+        (v.floor() as usize).min(image.height() as usize - 1),
+    );
+    let (x1, y1) = (
+        (x0 + 1).min(image.width() as usize - 1),
+        (y0 + 1).min(image.height() as usize - 1),
+    );
+    let (fx, fy) = (u - x0 as f32, v - y0 as f32);
+    let pixel = |px: usize, py: usize| -> [f32; 4] {
+        let index = (py * image.width() as usize + px) * 4;
+        let alpha = f32::from(image.rgba()[index + 3]) / 255.0;
+        [
+            f32::from(image.rgba()[index]) * alpha,
+            f32::from(image.rgba()[index + 1]) * alpha,
+            f32::from(image.rgba()[index + 2]) * alpha,
+            alpha,
+        ]
+    };
+    let top_left = pixel(x0, y0);
+    let top_right = pixel(x1, y0);
+    let bottom_left = pixel(x0, y1);
+    let bottom_right = pixel(x1, y1);
+    let mut sample = [0f32; 4];
+    for channel in 0..4 {
+        let top = top_left[channel] * (1.0 - fx) + top_right[channel] * fx;
+        let bottom = bottom_left[channel] * (1.0 - fx) + bottom_right[channel] * fx;
+        sample[channel] = top * (1.0 - fy) + bottom * fy;
+    }
+    let alpha = sample[3].clamp(0.0, 1.0);
+    if alpha <= f32::EPSILON {
+        return [0, 0, 0, 0];
+    }
+    [
+        (sample[0] / alpha).round().clamp(0.0, 255.0) as u8,
+        (sample[1] / alpha).round().clamp(0.0, 255.0) as u8,
+        (sample[2] / alpha).round().clamp(0.0, 255.0) as u8,
+        (alpha * 255.0).round() as u8,
+    ]
+}
 
 pub fn render_background(
     source: &RawImage,
     style: &BackgroundStyle,
 ) -> Result<RawImage, &'static str> {
+    render_background_with_uploaded(source, style, None)
+}
+pub fn render_background_with_uploaded(
+    source: &RawImage,
+    style: &BackgroundStyle,
+    uploaded: Option<&RawImage>,
+) -> Result<RawImage, &'static str> {
     if matches!(&style.paint, BackgroundPaint::Wallpaper { .. }) {
         return Err("wallpaper preset rasterization is not implemented");
+    }
+    if matches!(&style.paint, BackgroundPaint::UploadedBackground) && uploaded.is_none() {
+        return Err("an uploaded background image is required for this paint");
     }
     let layout = style.layout(source.width(), source.height())?;
     let (cw, ch) = (layout.canvas_width as usize, layout.canvas_height as usize);
@@ -255,6 +312,9 @@ pub fn render_background(
                     cw,
                     ch,
                 ),
+                BackgroundPaint::UploadedBackground => {
+                    sample_uploaded(uploaded.expect("uploaded background checked"), x, y, cw, ch)
+                }
             };
             canvas[(y * cw + x) * 4..(y * cw + x) * 4 + 4].copy_from_slice(&color);
         }
@@ -842,6 +902,22 @@ mod tests {
         );
         assert!(out.rgba()[right_padding + 2] > 0);
         assert!(out.rgba()[right_padding + 3] > 0);
+    }
+    #[test]
+    fn uploaded_background_fills_canvas_and_source_stays_on_top() {
+        let source = raw(2, 2, [255, 0, 0, 255]);
+        let uploaded = raw(2, 2, [0, 0, 255, 255]);
+        let style = BackgroundStyle {
+            paint: BackgroundPaint::UploadedBackground,
+            padding: 1,
+            ..Default::default()
+        };
+        assert!(render_background(&source, &style).is_err());
+        let out = render_background_with_uploaded(&source, &style, Some(&uploaded)).unwrap();
+        assert_eq!((out.width(), out.height()), (4, 4));
+        assert_eq!(&out.rgba()[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&out.rgba()[(5 * 4)..(5 * 4 + 4)], &[255, 0, 0, 255]);
+        assert_eq!(uploaded.rgba(), raw(2, 2, [0, 0, 255, 255]).rgba());
     }
     #[test]
     fn arrow_preserves_drag_direction_ellipse_strokes_and_opacity_is_honored() {

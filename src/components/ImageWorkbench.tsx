@@ -89,6 +89,7 @@ const COLLAGE_OPTIONS = {
 type CollageInput = { name: string; bytes: number[] };
 export const MAX_COLLAGE_INPUT_BYTES = 16 * 1024 * 1024;
 export const MAX_COLLAGE_PROJECT_BYTES = 24 * 1024 * 1024;
+export const MAX_UPLOADED_BACKGROUND_BYTES = 16 * 1024 * 1024;
 export type CollageProject = {
   version: 1;
   canvas: typeof COLLAGE_OPTIONS;
@@ -159,7 +160,7 @@ export function parseCollageProject(text: string, fileName = "project"): Collage
   });
 }
 type AspectId = (typeof ASPECT_PRESETS)[number]["id"] | "custom";
-type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"] | "custom";
+type BackgroundId = (typeof BACKGROUND_PAINTS)[number]["id"] | "custom" | "uploaded";
 type AlignmentId = (typeof ALIGNMENT_PRESETS)[number]["id"];
 export type BrandPreset = {
   version: number;
@@ -304,8 +305,8 @@ function plannedOutputSize(size: { width: number; height: number }, padding: num
   return { width, height };
 }
 function paintPreviewStyle(paint: BackgroundPaint): { background: string } {
-  if ("Solid" in paint) return { background: `rgb(${paint.Solid.r}, ${paint.Solid.g}, ${paint.Solid.b})` };
-  if ("Gradient" in paint) {
+  if (typeof paint === "object" && "Solid" in paint) return { background: `rgb(${paint.Solid.r}, ${paint.Solid.g}, ${paint.Solid.b})` };
+  if (typeof paint === "object" && "Gradient" in paint) {
     return {
       background: `linear-gradient(${paint.Gradient.angle_degrees + 90}deg, rgb(${paint.Gradient.start.r}, ${paint.Gradient.start.g}, ${paint.Gradient.start.b}), rgb(${paint.Gradient.end.r}, ${paint.Gradient.end.g}, ${paint.Gradient.end.b}))`
     };
@@ -349,8 +350,12 @@ export default function ImageWorkbench() {
   const [backgroundId, setBackgroundId] = useState<BackgroundId>(initialBrand?.backgroundId ?? "midnight");
   const [customColor, setCustomColor] = useState(initialBrand?.customBackground ? rgbaToHex(initialBrand.customBackground) : "#123456");
   const [customBackground, setCustomBackground] = useState<RgbaColor | null>(initialBrand?.backgroundId === "custom" ? initialBrand.customBackground ?? null : null);
+  const [uploadedBackground, setUploadedBackground] = useState<number[] | null>(null);
+  const [uploadedBackgroundName, setUploadedBackgroundName] = useState("");
   const selectedBackground = backgroundId === "custom" && customBackground
     ? { id: "custom" as const, label: `Custom ${customColor}`, paint: { Solid: customBackground } as BackgroundPaint }
+    : backgroundId === "uploaded" && uploadedBackground
+      ? { id: "uploaded" as const, label: `Uploaded ${uploadedBackgroundName}`, paint: "UploadedBackground" as BackgroundPaint }
     : BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
   const [alignment, setAlignment] = useState<AlignmentId>(initialBrand?.alignment ?? "center");
   const selectedAlignment = ALIGNMENT_PRESETS.find((preset) => preset.id === alignment) ?? ALIGNMENT_PRESETS[4];
@@ -370,6 +375,21 @@ export default function ImageWorkbench() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
+  async function composeWithActiveStyle(input: number[]): Promise<number[]> {
+    const style: BackgroundStyle = {
+      ...PADDING_STYLE,
+      padding,
+      paint: selectedBackground.paint,
+      aspect: selectedAspect.aspect,
+      alignment,
+      shadow,
+      corner_radius: cornerRadius
+    };
+    return backgroundId === "uploaded" && uploadedBackground
+      ? composeBackgroundPng(input, style, uploadedBackground)
+      : composeBackgroundPng(input, style);
+  }
+
   async function loadFile(file: File | undefined) {
     if (!file) return;
     if (file.type !== "image/png") {
@@ -385,15 +405,7 @@ export default function ImageWorkbench() {
       let loadedMessage = `Loaded ${file.name}. Edits are non-destructive until you download a copy.`;
       if (autoApply) {
         try {
-          displayed = await composeBackgroundPng(bytes, {
-            ...PADDING_STYLE,
-            padding,
-            paint: selectedBackground.paint,
-            aspect: selectedAspect.aspect,
-            alignment,
-            shadow,
-            corner_radius: cornerRadius
-          });
+          displayed = await composeWithActiveStyle(bytes);
           history.push(bytes);
           loadedMessage = `Loaded ${file.name} and auto-applied ${selectedBackground.label} / ${selectedAspect.label} / ${padding} px / ${selectedAlignment.label}.`;
         } catch (error) {
@@ -430,18 +442,10 @@ export default function ImageWorkbench() {
     if (!png) return;
     setBusy(true);
     try {
-      const result = await composeBackgroundPng(png, {
-        ...PADDING_STYLE,
-        padding,
-        paint: selectedBackground.paint,
-        aspect: selectedAspect.aspect,
-        alignment,
-        shadow,
-        corner_radius: cornerRadius
-      });
+      const result = await composeWithActiveStyle(png);
       setUndoStack((previous) => [...previous, png]);
       setPng(result);
-      if (backgroundId !== "custom") {
+      if (backgroundId !== "custom" && backgroundId !== "uploaded") {
         const nextRecent = [backgroundId, ...recentBackgrounds.filter((id) => id !== backgroundId)].slice(0, 8);
         if (persistRecentBackgrounds(nextRecent)) setRecentBackgrounds(nextRecent);
       }
@@ -587,6 +591,10 @@ export default function ImageWorkbench() {
   }
 
   function saveBrand() {
+    if (backgroundId === "uploaded") {
+      setMessage("Uploaded backgrounds are not stored in brand presets. Choose a built-in or custom solid color to save one.");
+      return;
+    }
     const next: BrandPreset = {
       version: brandHighWater + 1,
       aspectId,
@@ -609,6 +617,10 @@ export default function ImageWorkbench() {
   }
 
   function saveNamedPreset() {
+    if (backgroundId === "uploaded") {
+      setMessage("Uploaded backgrounds are not stored in named presets. Choose a built-in or custom solid color to save one.");
+      return;
+    }
     const name = presetName.trim();
     if (!name || name.length > 40) {
       setMessage("Enter a preset name between 1 and 40 characters.");
@@ -704,6 +716,32 @@ export default function ImageWorkbench() {
     });
     setBackgroundId("custom");
     setMessage(`Custom background ${raw} selected.`);
+  }
+
+  async function loadUploadedBackground(file: File | undefined) {
+    if (!file) return;
+    if (file.type !== "image/png") {
+      setMessage("Uploaded backgrounds must be PNG captures.");
+      return;
+    }
+    if (typeof file.size === "number" && file.size > MAX_UPLOADED_BACKGROUND_BYTES) {
+      setMessage("Uploaded background exceeds the 16 MB byte budget.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+      if (!hasPngSignature(bytes)) throw new Error("not a valid PNG capture");
+      if (bytes.length > MAX_UPLOADED_BACKGROUND_BYTES) throw new Error("exceeds the 16 MB byte budget");
+      setUploadedBackground(bytes);
+      setUploadedBackgroundName(file.name);
+      setBackgroundId("uploaded");
+      setMessage(`Uploaded background “${file.name}” selected.`);
+    } catch (error) {
+      setMessage(`Could not load uploaded background: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   function restoreBrand(preset: BrandPreset): boolean {
@@ -816,6 +854,7 @@ export default function ImageWorkbench() {
             {preset.label}
           </button>
         ))}
+        <button type="button" className={`dock-tool ${backgroundId === "uploaded" ? "is-active" : ""}`.trim()} aria-pressed={backgroundId === "uploaded"} disabled={!uploadedBackground} onClick={() => uploadedBackground && setBackgroundId("uploaded")}>Uploaded background</button>
       </div>
       <div role="group" aria-label="Custom background controls" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
         <span aria-label="Custom background swatch" aria-hidden="true" style={{ ...paintPreviewStyle({ Solid: customBackground ?? { r: 18, g: 52, b: 86, a: 255 } }), display: "inline-block", width: 24, height: 24, borderRadius: 6, border: "1px solid rgba(255,255,255,.25)" }} />
@@ -824,6 +863,21 @@ export default function ImageWorkbench() {
           <input aria-label="Custom background color" type="text" maxLength={7} value={customColor} onChange={(event) => setCustomColor(event.target.value)} />
         </label>
         <Button size="sm" onClick={applyCustomColor}>Apply custom color</Button>
+        <label className="file-pick">
+          <span>Upload background PNG</span>
+          <input
+            type="file"
+            accept="image/png"
+            disabled={busy}
+            aria-label="Upload background PNG"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              void loadUploadedBackground(file);
+            }}
+          />
+        </label>
+        {uploadedBackground && <span>Uploaded file: {uploadedBackgroundName}</span>}
       </div>
       <div role="group" aria-label="Alignment presets" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0 0" }}>
         {ALIGNMENT_PRESETS.map((preset) => (

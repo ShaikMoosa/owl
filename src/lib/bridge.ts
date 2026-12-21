@@ -39,7 +39,8 @@ export type BackgroundPaint =
   | { Solid: RgbaColor }
   | { Gradient: { start: RgbaColor; end: RgbaColor; angle_degrees: number } }
   | { Wallpaper: { preset: string } }
-  | { BlurredSource: { radius: number } };
+  | { BlurredSource: { radius: number } }
+  | "UploadedBackground";
 export type BackgroundAlignment =
   | "top_left" | "top" | "top_right"
   | "left" | "center" | "right"
@@ -60,9 +61,9 @@ export async function transformPng(png: number[], op: TransformOp): Promise<numb
 }
 
 /** Ask the Rust host to compose PNG bytes over a validated background. */
-export async function composeBackgroundPng(png: number[], style: BackgroundStyle): Promise<number[]> {
+export async function composeBackgroundPng(png: number[], style: BackgroundStyle, backgroundPng?: number[]): Promise<number[]> {
   if (!isTauriRuntime()) throw new Error("image composition requires the Owl desktop runtime");
-  return invoke<number[]>("compose_background_png", { png, style });
+  return invoke<number[]>("compose_background_png", backgroundPng ? { png, style, backgroundPng } : { png, style });
 }
 
 export type CollageOptions = {

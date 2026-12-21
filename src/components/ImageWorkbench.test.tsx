@@ -592,4 +592,25 @@ describe("ImageWorkbench", () => {
     expect(screen.getByLabelText("Custom background color")).toHaveValue("#123abc");
     expect(screen.getByLabelText("Custom background swatch")).toHaveStyle({ background: "rgb(18, 58, 188)" });
   });
+
+  it("uploads a background PNG, sends it through native composition and refuses preset persistence", async () => {
+    render(<ImageWorkbench />);
+    const upload = screen.getByLabelText("Upload background PNG");
+    fireEvent.change(upload, { target: { files: [fakePng("bad.gif", "image/gif")] } });
+    expect(screen.getByRole("status")).toHaveTextContent("Uploaded backgrounds must be PNG captures");
+    fireEvent.change(upload, { target: { files: [fakePng("wall.png")] } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Uploaded background “wall.png” selected"));
+    expect(screen.getByRole("button", { name: "Uploaded background" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByLabelText("PNG file"), { target: { files: [fakePng("shot.png")] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add padded background" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add padded background" }));
+    await waitFor(() =>
+      expect(composeBackgroundPng).toHaveBeenCalledWith(pixels, expect.objectContaining({ paint: "UploadedBackground" }), pixels)
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("24 px Uploaded wall.png padded background");
+    expect(screen.queryByRole("group", { name: "Recent backgrounds" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Uploaded backgrounds are not stored in brand presets");
+    expect(localStorage.getItem(BRAND_STORAGE_KEY)).toBeNull();
+  });
 });
