@@ -327,7 +327,8 @@ pub fn run() {
             reset_settings,
             resolve_deep_link,
             media_ipc::transform_png,
-            media_ipc::compose_background_png
+            media_ipc::compose_background_png,
+            media_ipc::compose_collage_png
         ])
         .setup(|app| {
             let handle = app.handle();

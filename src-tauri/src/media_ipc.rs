@@ -3,7 +3,9 @@ use owl_core::background_style::{BackgroundStyle, MAX_COMPOSITE_PIXELS};
 use owl_core::codec::{
     DecodedStill, EncodeOptions, OutputFormat, RawImage, decode_still, encode_still,
 };
-use owl_core::image_compose::render_background;
+use owl_core::collage::grid_layout;
+use owl_core::color_style::RgbaColor;
+use owl_core::image_compose::{render_background, render_collage};
 use owl_core::image_transform::{
     MAX_TRANSFORM_PIXELS, TransformError, TransformOp, apply_transform, resize_size,
 };
@@ -74,6 +76,43 @@ pub async fn compose_background_png(
     tauri::async_runtime::spawn_blocking(move || compose_background_png_blocking(png, style))
         .await
         .map_err(|e| format!("image composition task failed: {e}"))?
+}
+fn compose_collage_png_blocking(
+    pngs: Vec<Vec<u8>>,
+    width: u32,
+    height: u32,
+    gap: i32,
+    padding: i32,
+    background: RgbaColor,
+) -> Result<Vec<u8>, String> {
+    if pngs.len() < 2 || pngs.len() > 9 {
+        return Err("collage requires between 2 and 9 PNG images".into());
+    }
+    let width = i32::try_from(width).map_err(|_| "collage width is too large".to_string())?;
+    let height = i32::try_from(height).map_err(|_| "collage height is too large".to_string())?;
+    let layout = grid_layout(pngs.len(), width, height, gap, padding).map_err(str::to_string)?;
+    let mut images = Vec::with_capacity(pngs.len());
+    for png in pngs {
+        images.push(decode_png(&png)?);
+    }
+    let rendered = render_collage(&images, &layout, background, 0).map_err(str::to_string)?;
+    encode_png(&rendered)
+}
+/// Compose 2–9 PNG captures into a responsive grid with checked pixel budgets.
+#[tauri::command]
+pub async fn compose_collage_png(
+    pngs: Vec<Vec<u8>>,
+    width: u32,
+    height: u32,
+    gap: i32,
+    padding: i32,
+    background: RgbaColor,
+) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        compose_collage_png_blocking(pngs, width, height, gap, padding, background)
+    })
+    .await
+    .map_err(|e| format!("collage task failed: {e}"))?
 }
 
 #[cfg(test)]
@@ -160,5 +199,35 @@ mod tests {
     #[test]
     fn ipc_smoke_error_type_is_displayable_for_bad_input() {
         let _ = CodecError::PixelLimit { limit: 1 }.to_string();
+    }
+    #[test]
+    fn ipc_collage_renders_two_pngs_and_validates_count_and_canvas() {
+        let first = source_png();
+        let second_raw = RawImage::new(1, 1, vec![0, 255, 0, 255]).unwrap();
+        let second = encode_still(&second_raw, &EncodeOptions::new(OutputFormat::Png))
+            .unwrap()
+            .bytes;
+        let color = RgbaColor {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        };
+        let bytes =
+            compose_collage_png_blocking(vec![first.clone(), second], 100, 50, 4, 4, color.clone())
+                .unwrap();
+        let decoded = decode_still(&bytes, OutputFormat::Png, MAX_PIXELS).unwrap();
+        assert_eq!((decoded.width, decoded.height), (100, 50));
+        assert!(
+            decoded
+                .rgba
+                .chunks_exact(4)
+                .any(|p| p[0] > 100 && p[1] < 100)
+        );
+        assert!(
+            compose_collage_png_blocking(vec![first.clone()], 100, 50, 4, 4, color.clone())
+                .is_err()
+        );
+        assert!(compose_collage_png_blocking(vec![first; 10], 100, 50, 4, 4, color).is_err());
     }
 }

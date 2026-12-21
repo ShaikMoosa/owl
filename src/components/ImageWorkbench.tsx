@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { composeBackgroundPng, transformPng } from "../lib/bridge";
+import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 import type { BackgroundStyle, TransformOp } from "../lib/bridge";
 import { Button, Icon, SectionLabel } from "./ui";
 
@@ -17,6 +17,13 @@ export const ASPECT_PRESETS = [
   { id: "classic", label: "4:3", aspect: { width: 4, height: 3 } },
   { id: "portrait", label: "9:16", aspect: { width: 9, height: 16 } }
 ] as const;
+const COLLAGE_OPTIONS = {
+  width: 1200,
+  height: 600,
+  gap: 16,
+  padding: 24,
+  background: { r: 7, g: 12, b: 24, a: 255 }
+};
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -34,6 +41,7 @@ export default function ImageWorkbench() {
   const [message, setMessage] = useState("Choose a PNG capture, then apply a transform or padded background.");
   const [aspectId, setAspectId] = useState<(typeof ASPECT_PRESETS)[number]["id"]>("original");
   const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
+  const [collageInputs, setCollageInputs] = useState<number[][]>([]);
   const previewUrl = useMemo(() => {
     if (!png || typeof URL.createObjectURL !== "function") return null;
     return URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
@@ -96,6 +104,49 @@ export default function ImageWorkbench() {
     }
   }
 
+  async function loadCollage(files: FileList | null) {
+    const selected = Array.from(files ?? []);
+    setCollageInputs([]);
+    if (selected.length < 2 || selected.length > 9) {
+      setMessage("Choose between 2 and 9 PNG captures to make a collage.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const loaded: number[][] = [];
+      for (const file of selected) {
+        if (file.type !== "image/png") throw new Error(`${file.name} is not a PNG capture`);
+        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+        if (bytes.length < 8) throw new Error(`${file.name} is not a valid PNG`);
+        loaded.push(bytes);
+      }
+      setCollageInputs(loaded);
+      setMessage(`Selected ${loaded.length} captures for a ${loaded.length === 2 ? "2-up" : loaded.length === 3 ? "3-up" : "grid"} collage.`);
+    } catch (error) {
+      setMessage(`Could not prepare the collage: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function composeCollage() {
+    if (collageInputs.length < 2) return;
+    setBusy(true);
+    try {
+      const result = await composeCollagePng(collageInputs, COLLAGE_OPTIONS);
+      if (png) setUndoStack((previous) => [...previous, png]);
+      setPng(result);
+      if (!original) setOriginal(result);
+      const columns = Math.ceil(Math.sqrt(collageInputs.length));
+      const rows = Math.ceil(collageInputs.length / columns);
+      setMessage(`Rendered a ${collageInputs.length}-image collage (${columns}×${rows}) on a 1200×600 canvas.`);
+    } catch (error) {
+      setMessage(`Collage composition failed: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function undo() {
     const prior = undoStack[undoStack.length - 1];
     if (prior === undefined) return;
@@ -151,6 +202,16 @@ export default function ImageWorkbench() {
         <Button disabled={!png || busy || undoStack.length === 0} onClick={undo}>Undo</Button>
         <Button disabled={!png || busy} onClick={reset}>Reset</Button>
         <Button disabled={!png || busy} onClick={download}>Download edited PNG</Button>
+      </div>
+      <div className="info-card" style={{ marginBottom: 20 }}>
+        <SectionLabel>MULTI-CAPTURE COLLAGE</SectionLabel>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
+          <label className="file-pick">
+            <span>Choose 2–9 PNG captures for a 2-up / 3-up grid</span>
+            <input type="file" accept="image/png" multiple disabled={busy} aria-label="Collage PNG files" onChange={(event) => void loadCollage(event.target.files)} />
+          </label>
+          <Button disabled={collageInputs.length < 2 || busy} onClick={() => void composeCollage()} icon={<Icon name="photo" size={16} />}>Compose collage</Button>
+        </div>
       </div>
       <p role="status" aria-live="polite">{busy ? "Processing image…" : message}</p>
 

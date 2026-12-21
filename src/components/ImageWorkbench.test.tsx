@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ImageWorkbench from "./ImageWorkbench";
-import { composeBackgroundPng, transformPng } from "../lib/bridge";
+import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
   transformPng: vi.fn(),
-  composeBackgroundPng: vi.fn()
+  composeBackgroundPng: vi.fn(),
+  composeCollagePng: vi.fn()
 }));
 
 const pixels = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -21,6 +22,7 @@ describe("ImageWorkbench", () => {
   beforeEach(() => {
     vi.mocked(transformPng).mockReset().mockResolvedValue([1, 2, 3, 4]);
     vi.mocked(composeBackgroundPng).mockReset().mockResolvedValue([5, 6, 7, 8]);
+    vi.mocked(composeCollagePng).mockReset().mockResolvedValue([9, 8, 7, 6]);
   });
 
   it("starts with no capture and disables pixel operations", () => {
@@ -76,5 +78,27 @@ describe("ImageWorkbench", () => {
       )
     );
     expect(screen.getByRole("status")).toHaveTextContent("1:1 aspect");
+  });
+
+  it("validates, prepares and sends 2–9 PNGs to the native collage command", async () => {
+    render(<ImageWorkbench />);
+    expect(screen.getByRole("button", { name: "Compose collage" })).toBeDisabled();
+    const input = screen.getByLabelText("Collage PNG files");
+    expect(input).toHaveAttribute("multiple");
+    fireEvent.change(input, { target: { files: [fakePng("one.png")] } });
+    expect(screen.getByRole("status")).toHaveTextContent("between 2 and 9");
+
+    fireEvent.change(input, { target: { files: [fakePng("a.png"), fakePng("b.png"), fakePng("c.png")] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Compose collage" })).toBeEnabled());
+    expect(screen.getByRole("status")).toHaveTextContent("Selected 3 captures");
+    fireEvent.click(screen.getByRole("button", { name: "Compose collage" }));
+    await waitFor(() =>
+      expect(composeCollagePng).toHaveBeenCalledWith(
+        [pixels, pixels, pixels],
+        expect.objectContaining({ width: 1200, height: 600, gap: 16, padding: 24 })
+      )
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("3-image collage (2×2)");
+    expect(screen.getByRole("button", { name: "Download edited PNG" })).toBeEnabled();
   });
 });

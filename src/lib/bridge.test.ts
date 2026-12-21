@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composeBackgroundPng, describeAction, isTauriRuntime, listActions, transformPng } from "./bridge";
+import { composeBackgroundPng, composeCollagePng, describeAction, isTauriRuntime, listActions, transformPng } from "./bridge";
 
 describe("renderer bridge fallback", () => {
   it("is a browser outside Tauri", () => expect(isTauriRuntime()).toBe(false));
@@ -32,5 +32,11 @@ describe("renderer bridge fallback", () => {
         aspect: null
       })
     ).rejects.toThrow(/requires? the Owl desktop runtime/);
+    await expect(
+      composeCollagePng(
+        [[137, 80, 78, 71], [137, 80, 78, 71]],
+        { width: 1200, height: 600, gap: 16, padding: 24, background: { r: 7, g: 12, b: 24, a: 255 } }
+      )
+    ).rejects.toThrow("collage composition requires the Owl desktop runtime");
   });
 });

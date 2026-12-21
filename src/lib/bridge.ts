@@ -56,3 +56,17 @@ export async function composeBackgroundPng(png: number[], style: BackgroundStyle
   if (!isTauriRuntime()) throw new Error("image composition requires the Owl desktop runtime");
   return invoke<number[]>("compose_background_png", { png, style });
 }
+
+export type CollageOptions = {
+  width: number;
+  height: number;
+  gap: number;
+  padding: number;
+  background: { r: number; g: number; b: number; a: number };
+};
+
+/** Ask the Rust host to arrange 2–9 PNGs into a bounded grid. */
+export async function composeCollagePng(pngs: number[][], options: CollageOptions): Promise<number[]> {
+  if (!isTauriRuntime()) throw new Error("collage composition requires the Owl desktop runtime");
+  return invoke<number[]>("compose_collage_png", { pngs, ...options });
+}
