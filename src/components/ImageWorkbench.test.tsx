@@ -10,11 +10,11 @@ vi.mock("../lib/bridge", () => ({
 }));
 
 const pixels = [137, 80, 78, 71, 13, 10, 26, 10];
-function fakePng(name = "shot.png", type = "image/png"): File {
+function fakePng(name = "shot.png", type = "image/png", bytes = pixels): File {
   return {
     name,
     type,
-    arrayBuffer: async () => new Uint8Array(pixels).buffer
+    arrayBuffer: async () => new Uint8Array(bytes).buffer
   } as unknown as File;
 }
 
@@ -100,5 +100,26 @@ describe("ImageWorkbench", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent("3-image collage (2×2)");
     expect(screen.getByRole("button", { name: "Download edited PNG" })).toBeEnabled();
+  });
+
+  it("reorders and removes named collage inputs before sending them to Rust", async () => {
+    const a = [137, 80, 78, 71, 1, 1, 1, 1];
+    const b = [137, 80, 78, 71, 2, 2, 2, 2];
+    const c = [137, 80, 78, 71, 3, 3, 3, 3];
+    render(<ImageWorkbench />);
+    fireEvent.change(screen.getByLabelText("Collage PNG files"), {
+      target: { files: [fakePng("a.png", "image/png", a), fakePng("b.png", "image/png", b), fakePng("c.png", "image/png", c)] }
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Move c.png up" })).toBeEnabled());
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("1. a.png");
+    fireEvent.click(screen.getByRole("button", { name: "Move c.png up" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Moved c.png to position 2");
+    fireEvent.click(screen.getByRole("button", { name: "Remove b.png" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Removed b.png");
+    fireEvent.click(screen.getByRole("button", { name: "Compose collage" }));
+    await waitFor(() => expect(composeCollagePng).toHaveBeenCalledWith([a, c], expect.any(Object)));
+    fireEvent.click(screen.getByRole("button", { name: "Remove a.png" }));
+    expect(screen.getByRole("button", { name: "Compose collage" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Removed a.png");
   });
 });

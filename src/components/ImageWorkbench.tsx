@@ -24,6 +24,7 @@ const COLLAGE_OPTIONS = {
   padding: 24,
   background: { r: 7, g: 12, b: 24, a: 255 }
 };
+type CollageInput = { name: string; bytes: number[] };
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -41,7 +42,7 @@ export default function ImageWorkbench() {
   const [message, setMessage] = useState("Choose a PNG capture, then apply a transform or padded background.");
   const [aspectId, setAspectId] = useState<(typeof ASPECT_PRESETS)[number]["id"]>("original");
   const selectedAspect = ASPECT_PRESETS.find((preset) => preset.id === aspectId) ?? ASPECT_PRESETS[0];
-  const [collageInputs, setCollageInputs] = useState<number[][]>([]);
+  const [collageInputs, setCollageInputs] = useState<CollageInput[]>([]);
   const previewUrl = useMemo(() => {
     if (!png || typeof URL.createObjectURL !== "function") return null;
     return URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
@@ -113,12 +114,12 @@ export default function ImageWorkbench() {
     }
     setBusy(true);
     try {
-      const loaded: number[][] = [];
+      const loaded: CollageInput[] = [];
       for (const file of selected) {
         if (file.type !== "image/png") throw new Error(`${file.name} is not a PNG capture`);
         const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
         if (bytes.length < 8) throw new Error(`${file.name} is not a valid PNG`);
-        loaded.push(bytes);
+        loaded.push({ name: file.name, bytes });
       }
       setCollageInputs(loaded);
       setMessage(`Selected ${loaded.length} captures for a ${loaded.length === 2 ? "2-up" : loaded.length === 3 ? "3-up" : "grid"} collage.`);
@@ -133,7 +134,7 @@ export default function ImageWorkbench() {
     if (collageInputs.length < 2) return;
     setBusy(true);
     try {
-      const result = await composeCollagePng(collageInputs, COLLAGE_OPTIONS);
+      const result = await composeCollagePng(collageInputs.map((input) => input.bytes), COLLAGE_OPTIONS);
       if (png) setUndoStack((previous) => [...previous, png]);
       setPng(result);
       if (!original) setOriginal(result);
@@ -145,6 +146,22 @@ export default function ImageWorkbench() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function moveCollage(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= collageInputs.length) return;
+    const next = [...collageInputs];
+    [next[index], next[target]] = [next[target], next[index]];
+    setCollageInputs(next);
+    setMessage(`Moved ${next[target].name} to position ${target + 1}.`);
+  }
+
+  function removeCollage(index: number) {
+    const removed = collageInputs[index];
+    if (!removed) return;
+    setCollageInputs((previous) => previous.filter((_, current) => current !== index));
+    setMessage(`Removed ${removed.name} from the collage.`);
   }
 
   function undo() {
@@ -212,6 +229,18 @@ export default function ImageWorkbench() {
           </label>
           <Button disabled={collageInputs.length < 2 || busy} onClick={() => void composeCollage()} icon={<Icon name="photo" size={16} />}>Compose collage</Button>
         </div>
+        {collageInputs.length > 0 && (
+          <ol aria-label="Collage image order" style={{ marginTop: 16 }}>
+            {collageInputs.map((input, index) => (
+              <li key={`${input.name}-${index}`} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
+                <span>{index + 1}. {input.name}</span>
+                <Button size="sm" disabled={index === 0 || busy} aria-label={`Move ${input.name} up`} onClick={() => moveCollage(index, -1)}>Up</Button>
+                <Button size="sm" disabled={index === collageInputs.length - 1 || busy} aria-label={`Move ${input.name} down`} onClick={() => moveCollage(index, 1)}>Down</Button>
+                <Button size="sm" disabled={busy} aria-label={`Remove ${input.name}`} onClick={() => removeCollage(index)}>Remove</Button>
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
       <p role="status" aria-live="polite">{busy ? "Processing image…" : message}</p>
 
