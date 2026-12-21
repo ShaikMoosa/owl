@@ -223,4 +223,21 @@ describe("ImageWorkbench", () => {
     expect(localStorage.getItem(BRAND_STORAGE_KEY)).toBeNull();
     setItem.mockRestore();
   });
+
+  it("undoes collage reorder and removal edits step by step", async () => {
+    render(<ImageWorkbench />);
+    fireEvent.change(screen.getByLabelText("Collage PNG files"), {
+      target: { files: [fakePng("a.png"), fakePng("b.png"), fakePng("c.png")] }
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Move c.png up" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Move c.png up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove b.png" }));
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("2. c.png");
+    fireEvent.click(screen.getByRole("button", { name: "Undo collage edit" }));
+    expect(screen.getByRole("status")).toHaveTextContent("previous collage input order");
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("3. b.png");
+    fireEvent.click(screen.getByRole("button", { name: "Undo collage edit" }));
+    expect(screen.getByRole("list", { name: "Collage image order" })).toHaveTextContent("2. b.png");
+    expect(screen.queryByRole("button", { name: "Undo collage edit" })).not.toBeInTheDocument();
+  });
 });

@@ -101,6 +101,7 @@ export default function ImageWorkbench() {
   const selectedBackground = BACKGROUND_PAINTS.find((preset) => preset.id === backgroundId) ?? BACKGROUND_PAINTS[0];
   const [padding, setPadding] = useState(initialBrand?.padding ?? 24);
   const [collageInputs, setCollageInputs] = useState<CollageInput[]>([]);
+  const [collageHistory, setCollageHistory] = useState<CollageInput[][]>([]);
   const previewUrl = useMemo(() => {
     if (!png || typeof URL.createObjectURL !== "function") return null;
     return URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
@@ -167,6 +168,7 @@ export default function ImageWorkbench() {
 
   async function loadCollage(selected: File[]) {
     setCollageInputs([]);
+    setCollageHistory([]);
     if (selected.length < 2 || selected.length > 9) {
       setMessage("Choose between 2 and 9 PNG captures to make a collage.");
       return;
@@ -189,6 +191,7 @@ export default function ImageWorkbench() {
         loaded.push({ name: file.name, bytes });
       }
       setCollageInputs(loaded);
+      setCollageHistory([]);
       setMessage(`Selected ${loaded.length} captures for a ${loaded.length === 2 ? "2-up" : loaded.length === 3 ? "3-up" : "grid"} collage.`);
     } catch (error) {
       setMessage(`Could not prepare the collage: ${errorMessage(error)}`);
@@ -220,6 +223,7 @@ export default function ImageWorkbench() {
     if (target < 0 || target >= collageInputs.length) return;
     const next = [...collageInputs];
     [next[index], next[target]] = [next[target], next[index]];
+    setCollageHistory((previous) => [...previous, collageInputs]);
     setCollageInputs(next);
     setMessage(`Moved ${next[target].name} to position ${target + 1}.`);
   }
@@ -227,8 +231,17 @@ export default function ImageWorkbench() {
   function removeCollage(index: number) {
     const removed = collageInputs[index];
     if (!removed) return;
+    setCollageHistory((previous) => [...previous, collageInputs]);
     setCollageInputs((previous) => previous.filter((_, current) => current !== index));
     setMessage(`Removed ${removed.name} from the collage.`);
+  }
+
+  function undoCollageEdit() {
+    const previous = collageHistory[collageHistory.length - 1];
+    if (!previous) return;
+    setCollageInputs(previous);
+    setCollageHistory((history) => history.slice(0, -1));
+    setMessage("Restored the previous collage input order.");
   }
 
   function saveBrand() {
@@ -391,6 +404,9 @@ export default function ImageWorkbench() {
               </li>
             ))}
           </ol>
+        )}
+        {collageHistory.length > 0 && (
+          <Button size="sm" disabled={busy} onClick={undoCollageEdit}>Undo collage edit</Button>
         )}
       </div>
       <p role="status" aria-live="polite">{busy ? "Processing image…" : message}</p>
