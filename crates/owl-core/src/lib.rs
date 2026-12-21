@@ -10,6 +10,7 @@ pub mod capture_state;
 pub mod codec;
 pub mod deep_link;
 pub mod diagnostics;
+pub mod export_save;
 pub mod geometry;
 pub mod overlay_behavior;
 pub mod previous_area;
