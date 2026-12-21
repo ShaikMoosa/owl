@@ -201,7 +201,7 @@ function paintPreviewStyle(paint: BackgroundPaint): { background: string } {
   if ("Solid" in paint) return { background: `rgb(${paint.Solid.r}, ${paint.Solid.g}, ${paint.Solid.b})` };
   if ("Gradient" in paint) {
     return {
-      background: `linear-gradient(${paint.Gradient.angle_degrees}deg, rgb(${paint.Gradient.start.r}, ${paint.Gradient.start.g}, ${paint.Gradient.start.b}), rgb(${paint.Gradient.end.r}, ${paint.Gradient.end.g}, ${paint.Gradient.end.b}))`
+      background: `linear-gradient(${paint.Gradient.angle_degrees + 90}deg, rgb(${paint.Gradient.start.r}, ${paint.Gradient.start.g}, ${paint.Gradient.start.b}), rgb(${paint.Gradient.end.r}, ${paint.Gradient.end.g}, ${paint.Gradient.end.b}))`
     };
   }
   return { background: "rgb(7, 12, 24)" };
@@ -452,8 +452,17 @@ export default function ImageWorkbench() {
       ? brandLibrary.map((preset, index) => index === existing ? next : preset)
       : [...brandLibrary, next].slice(-20);
     if (!persistBrandLibrary(updated)) {
-      persistBrand(savedBrand);
-      setMessage("Could not save named preset: preset library storage is unavailable.");
+      if (persistBrand(savedBrand)) {
+        setMessage("Could not save named preset: preset library storage is unavailable.");
+        return;
+      }
+      // Both the library write and rollback failed. The active style was
+      // already persisted as `next`; accept that fact in memory so reload and
+      // versioning cannot diverge from storage.
+      setBrandHistory((previous) => [...previous, savedBrand ?? DEFAULT_BRAND]);
+      setBrandHighWater(next.version);
+      setSavedBrand(next);
+      setMessage(`Saved “${name}” as the active style v${next.version}, but could not write the preset library.`);
       return;
     }
     setBrandLibrary(updated);
@@ -464,7 +473,9 @@ export default function ImageWorkbench() {
   }
 
   function applyNamedPreset(preset: NamedBrandPreset) {
+    const previous = savedBrand ?? DEFAULT_BRAND;
     const persisted = restoreBrand(preset);
+    setBrandHistory((history) => [...history, previous]);
     if (!persisted) {
       setMessage("Applied the named preset in memory, but could not update persistent storage.");
       return;

@@ -296,12 +296,20 @@ describe("ImageWorkbench", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save named preset" }));
     expect(screen.getByRole("status")).toHaveTextContent("Saved named preset “Social” v2");
     expect(JSON.parse(localStorage.getItem(BRAND_LIBRARY_STORAGE_KEY) ?? "[]")).toHaveLength(2);
+    expect(screen.getByLabelText("Preview Social").getAttribute("style")).toContain("225deg");
 
     fireEvent.click(screen.getByRole("button", { name: "Apply Report" }));
     expect(screen.getByRole("status")).toHaveTextContent("Applied named preset “Report” v1");
     expect(screen.getByRole("button", { name: "Paper" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("Background padding")).toHaveValue("64");
     expect(screen.getByRole("list", { name: "Named brand presets" })).toHaveTextContent("Report · v1 (active)");
+    fireEvent.click(screen.getByRole("button", { name: "Undo style" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Restored brand preset v2");
+    expect(screen.getByRole("button", { name: "Ocean gradient" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Background padding")).toHaveValue("32");
+    expect(screen.getByRole("list", { name: "Named brand presets" })).toHaveTextContent("Social · v2 (active)");
+    fireEvent.click(screen.getByRole("button", { name: "Apply Report" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Applied named preset “Report” v1");
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Social" }));
     expect(screen.getByRole("status")).toHaveTextContent("Deleted named preset “Social”");
@@ -371,5 +379,27 @@ describe("ImageWorkbench", () => {
     first.unmount();
     render(<ImageWorkbench />);
     expect(screen.getByRole("button", { name: "Bottom right" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps UI and storage consistent when preset-library write and rollback both fail", () => {
+    render(<ImageWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "Paper" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save brand preset" }));
+    expect(screen.getByText("Preset v1")).toBeInTheDocument();
+    const originalSetItem = Storage.prototype.setItem;
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    setItem.mockImplementationOnce((key, value) => originalSetItem.call(localStorage, key, value));
+    setItem.mockImplementation(() => {
+      throw new Error("quota exceeded");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Ocean gradient" }));
+    fireEvent.change(screen.getByLabelText("Preset name"), { target: { value: "Partial" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save named preset" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Saved “Partial” as the active style v2, but could not write the preset library.");
+    expect(screen.getByText("Preset v2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply Partial" })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(BRAND_STORAGE_KEY) ?? "{}")).toMatchObject({ version: 2, backgroundId: "ocean" });
+    expect(localStorage.getItem(BRAND_LIBRARY_STORAGE_KEY)).toBeNull();
+    setItem.mockRestore();
   });
 });
