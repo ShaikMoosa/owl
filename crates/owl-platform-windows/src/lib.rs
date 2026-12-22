@@ -3,9 +3,11 @@
 //! Coordinate math lives in `owl-core::geometry`; this crate only queries the
 //! OS and returns plain serializable values.
 
+pub mod capture;
 mod monitors;
 mod windows;
 
+pub use capture::{CapturedImage, MAX_CAPTURE_PIXELS, capture_display, convert_bgra_top_down};
 pub use monitors::list_monitors;
 use thiserror::Error;
 pub use windows::{
@@ -20,6 +22,12 @@ pub enum PlatformError {
     NoMonitors,
     #[error("Windows platform error: {0}")]
     Windows(String),
+    #[error("display was not found: {0}")]
+    DisplayNotFound(String),
+    #[error("display capture {width}x{height} exceeds the pixel budget")]
+    CaptureTooLarge { width: u32, height: u32 },
+    #[error("could not allocate display capture buffer: {0}")]
+    CaptureAllocation(String),
 }
 
 #[cfg(test)]
