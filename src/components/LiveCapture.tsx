@@ -23,6 +23,7 @@ export default function LiveCapture({
   verifyImage = verifyCompositedImage
 }: { clock?: () => number; verifyImage?: (url: string) => Promise<void> } = {}) {
   const [includeCursor, setIncludeCursor] = useState(false);
+  const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
   const [busy, setBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -38,7 +39,7 @@ export default function LiveCapture({
     const started = clock();
     let pendingUrl: string | null = null;
     try {
-      const bytes = await captureDisplayPng(undefined, includeCursor);
+      const bytes = await captureDisplayPng(undefined, includeCursor, hideDesktopIcons);
       if (typeof URL.createObjectURL !== "function") throw new Error("preview URLs are unavailable");
       pendingUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
       await verifyImage(pendingUrl);
@@ -75,6 +76,10 @@ export default function LiveCapture({
         <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
           <input type="checkbox" checked={includeCursor} disabled={busy} aria-label="Include mouse cursor" onChange={(event) => setIncludeCursor(event.target.checked)} />
           <span>Include mouse cursor</span>
+        </label>
+        <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={hideDesktopIcons} disabled={busy} aria-label="Hide desktop icons" onChange={(event) => setHideDesktopIcons(event.target.checked)} />
+          <span>Hide desktop icons</span>
         </label>
         <Button variant="primary" disabled={busy} onClick={() => void capture()} icon={<Icon name="camera" size={16} />}>Capture fullscreen</Button>
         {latencyMs !== null && <span>Measured locally: {latencyMs.toFixed(0)} ms</span>}

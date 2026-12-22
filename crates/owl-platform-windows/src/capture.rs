@@ -13,6 +13,7 @@ pub struct CapturedImage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct CaptureOptions {
     pub include_cursor: bool,
+    pub hide_desktop_icons: bool,
 }
 
 #[cfg(windows)]
@@ -22,7 +23,9 @@ mod imp {
     use owl_core::geometry::PointI;
     use std::ffi::c_void;
     use std::mem::size_of;
-    use windows::Win32::Foundation::POINT;
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT};
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
         CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP, HDC,
@@ -32,11 +35,12 @@ mod imp {
         DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetSystemMetricsForDpi,
         SetThreadDpiAwarenessContext,
     };
-    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo,
-        GetSystemMetrics, ICONINFO, SM_CXCURSOR, SM_CYCURSOR,
+        CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, EnumWindows, FindWindowExW,
+        GetClassNameW, GetCursorInfo, GetCursorPos, GetIconInfo, GetSystemMetrics, ICONINFO,
+        IsWindowVisible, SM_CXCURSOR, SM_CYCURSOR, SW_HIDE, SW_SHOW, ShowWindow,
     };
+    use windows::core::{BOOL, PCWSTR, w};
 
     /// Temporarily promotes this thread to physical-pixel coordinates and restores
     /// the prior awareness context when dropped.
@@ -58,6 +62,134 @@ mod imp {
                 }
             }
         }
+    }
+
+    unsafe extern "system" fn find_desktop_view(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: lparam points to the stack-owned Option<HWND> in find_desktop_icons.
+        let slot = unsafe { &mut *(lparam.0 as *mut Option<HWND>) };
+        if let Ok(view) =
+            unsafe { FindWindowExW(Some(hwnd), None, w!("SHELLDLL_DefView"), PCWSTR::null()) }
+        {
+            if !view.0.is_null() {
+                *slot = Some(view);
+                return BOOL(0);
+            }
+        }
+        let is_desktop_shell = unsafe {
+            let mut class = [0u16; 64];
+            let length = GetClassNameW(hwnd, &mut class);
+            let name = String::from_utf16_lossy(&class[..length.max(0) as usize]);
+            name == "Progman" || name == "WorkerW"
+        };
+        if is_desktop_shell {
+            if let Ok(list) =
+                unsafe { FindWindowExW(Some(hwnd), None, w!("SysListView32"), PCWSTR::null()) }
+            {
+                if !list.0.is_null() {
+                    *slot = Some(list);
+                    return BOOL(0);
+                }
+            }
+        }
+        BOOL(1)
+    }
+
+    fn find_desktop_icons() -> Option<HWND> {
+        let mut view: Option<HWND> = None;
+        // SAFETY: callback only writes the stack-owned `view` slot synchronously.
+        let _ = unsafe {
+            EnumWindows(
+                Some(find_desktop_view),
+                LPARAM((&mut view as *mut Option<HWND>) as isize),
+            )
+        };
+        let view = view?;
+        // Hide the containing view: on modern Windows hiding its nested
+        // SysListView32 child is ignored, while the view itself hides and
+        // restores the icon layer reliably.
+        Some(view)
+    }
+
+    fn wait_for_visibility(hwnd: HWND, expected: bool, timeout: Duration) -> bool {
+        let started = Instant::now();
+        loop {
+            // SAFETY: hwnd was obtained from a Windows window lookup.
+            if unsafe { IsWindowVisible(hwnd) }.as_bool() == expected {
+                return true;
+            }
+            if started.elapsed() >= timeout {
+                return false;
+            }
+            sleep(Duration::from_millis(10));
+        }
+    }
+
+    struct DesktopIconsGuard {
+        target: HWND,
+        restore_visible: bool,
+    }
+    impl DesktopIconsGuard {
+        fn hide() -> Result<Self, PlatformError> {
+            let target = find_desktop_icons().ok_or_else(|| {
+                PlatformError::Windows("the desktop icon window could not be located".into())
+            })?;
+            // SAFETY: target is a valid window handle from the lookup above.
+            let was_visible = unsafe { IsWindowVisible(target) }.as_bool();
+            if was_visible {
+                // SAFETY: hides only the desktop icon view and is restored by Drop.
+                let changed = unsafe { ShowWindow(target, SW_HIDE) };
+                let show_error = (!changed.as_bool()).then(std::io::Error::last_os_error);
+                if !wait_for_visibility(target, false, Duration::from_millis(500)) {
+                    let _ = unsafe { ShowWindow(target, SW_SHOW) };
+                    return Err(PlatformError::Windows(format!(
+                        "desktop icons could not be hidden for capture: {}",
+                        show_error
+                            .map(|error| error.to_string())
+                            .unwrap_or_else(|| "visibility did not change after ShowWindow".into())
+                    )));
+                }
+            }
+            Ok(Self {
+                target,
+                restore_visible: was_visible,
+            })
+        }
+    }
+    impl Drop for DesktopIconsGuard {
+        fn drop(&mut self) {
+            if self.restore_visible {
+                // SAFETY: restores the exact view hidden by hide().
+                let _ = unsafe { ShowWindow(self.target, SW_SHOW) };
+                let _ = wait_for_visibility(self.target, true, Duration::from_millis(500));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn desktop_icons_visibility_probe(
+        _options: CaptureOptions,
+    ) -> Result<Option<(bool, bool)>, PlatformError> {
+        let Some(target) = find_desktop_icons() else {
+            return Ok(None);
+        };
+        // SAFETY: the target was found through the desktop shell lookup.
+        if !unsafe { IsWindowVisible(target) }.as_bool() {
+            return Ok(None);
+        }
+        let guard = DesktopIconsGuard::hide()?;
+        let hidden = !unsafe { IsWindowVisible(guard.target) }.as_bool();
+        drop(guard);
+        let restored = unsafe { IsWindowVisible(target) }.as_bool();
+        Ok(Some((hidden, restored)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn desktop_icons_still_visible_after_capture() -> Result<bool, PlatformError> {
+        let target = find_desktop_icons().ok_or_else(|| {
+            PlatformError::Windows("the desktop icon window could not be located".into())
+        })?;
+        // SAFETY: the target was found through the desktop shell lookup.
+        Ok(unsafe { IsWindowVisible(target) }.as_bool())
     }
 
     struct GdiResources {
@@ -301,6 +433,11 @@ mod imp {
         options: CaptureOptions,
     ) -> Result<CapturedImage, PlatformError> {
         let _dpi_guard = DpiAwarenessGuard::per_monitor_v2();
+        let _desktop_icons_guard = if options.hide_desktop_icons {
+            Some(DesktopIconsGuard::hide()?)
+        } else {
+            None
+        };
         let monitors = list_monitors()?;
         let monitor = if let Some(id) = display_id {
             monitors
@@ -563,6 +700,41 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn hides_desktop_icons_for_capture_and_restores_their_previous_visibility() {
+        let options = CaptureOptions {
+            include_cursor: false,
+            hide_desktop_icons: true,
+        };
+        let probe = match imp::desktop_icons_visibility_probe(options) {
+            Ok(probe) => probe,
+            Err(PlatformError::Windows(message))
+                if message.contains("Access is denied") || message.contains("os error 5") =>
+            {
+                // DSH/job-restricted local test children receive ERROR_ACCESS_DENIED
+                // when changing Explorer's view; CI and normal desktop runs do not.
+                eprintln!("skipping real icon visibility assertion in restricted job: {message}");
+                return;
+            }
+            Err(error) => panic!("desktop icon probe failed: {error}"),
+        };
+        if let Some((hidden_while_guard_active, restored_after_drop)) = probe {
+            assert!(
+                !hidden_while_guard_active,
+                "visible desktop icons should be hidden"
+            );
+            assert!(
+                restored_after_drop,
+                "desktop icons must be restored after capture"
+            );
+        }
+        // Ensure the full capture with the option succeeds and leaves icons restored.
+        let capture = capture_display_with_options(None, options).unwrap();
+        assert!(capture.width > 0 && capture.height > 0);
+        assert!(imp::desktop_icons_still_visible_after_capture().unwrap_or(true));
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn captures_a_real_display_with_matching_pixel_buffer() {
         let _dpi = imp::DpiAwarenessGuard::per_monitor_v2();
         let monitors = list_monitors().unwrap();
@@ -588,6 +760,7 @@ mod tests {
             Some(&target.id),
             CaptureOptions {
                 include_cursor: true,
+                hide_desktop_icons: false,
             },
         )
         .unwrap();

@@ -16,10 +16,16 @@ fn encode_capture(capture: CapturedImage) -> Result<Vec<u8>, String> {
 fn capture_display_png_blocking(
     display_id: Option<String>,
     include_cursor: bool,
+    hide_desktop_icons: bool,
 ) -> Result<Vec<u8>, String> {
-    let capture =
-        capture_display_with_options(display_id.as_deref(), CaptureOptions { include_cursor })
-            .map_err(|error| error.to_string())?;
+    let capture = capture_display_with_options(
+        display_id.as_deref(),
+        CaptureOptions {
+            include_cursor,
+            hide_desktop_icons,
+        },
+    )
+    .map_err(|error| error.to_string())?;
     encode_capture(capture)
 }
 
@@ -28,10 +34,12 @@ fn capture_display_png_blocking(
 pub async fn capture_display_png(
     display_id: Option<String>,
     include_cursor: Option<bool>,
+    hide_desktop_icons: Option<bool>,
 ) -> Result<Response, String> {
     let include_cursor = include_cursor.unwrap_or(false);
+    let hide_desktop_icons = hide_desktop_icons.unwrap_or(false);
     let bytes = tauri::async_runtime::spawn_blocking(move || {
-        capture_display_png_blocking(display_id, include_cursor)
+        capture_display_png_blocking(display_id, include_cursor, hide_desktop_icons)
     })
     .await
     .map_err(|error| format!("display capture task failed: {error}"))??;
@@ -59,7 +67,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn real_display_capture_returns_a_decodable_png() {
-        let bytes = capture_display_png_blocking(None, false).unwrap();
+        let bytes = capture_display_png_blocking(None, false, false).unwrap();
         assert!(bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
         let decoded = decode_still(&bytes, OutputFormat::Png, 100_000_000).unwrap();
         assert!(decoded.width > 0 && decoded.height > 0);

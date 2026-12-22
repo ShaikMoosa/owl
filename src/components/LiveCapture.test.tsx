@@ -19,13 +19,13 @@ describe("LiveCapture", () => {
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
     expect(screen.getByRole("checkbox", { name: "Include mouse cursor" })).toBeDisabled();
     await waitFor(() => expect(screen.getByText("Captured in 80 ms.")).toBeInTheDocument());
-    expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, false);
+    expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, false, false);
     expect(screen.getByText("Measured locally: 80 ms")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Latest desktop capture" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Include mouse cursor" })).toBeEnabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "Include mouse cursor" }));
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
-    await waitFor(() => expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, true));
+    await waitFor(() => expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, true, false));
     expect(captureDisplayPng).toHaveBeenCalledTimes(2);
   });
 
@@ -53,5 +53,14 @@ describe("LiveCapture", () => {
     expect(screen.queryByRole("img", { name: "Latest desktop capture" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Measured locally/)).not.toBeInTheDocument();
     expect(screen.getByText("No real capture loaded yet.")).toBeInTheDocument();
+  });
+
+  it("forwards the hide desktop icons choice to the real capture command", async () => {
+    render(<LiveCapture verifyImage={vi.fn().mockResolvedValue(undefined)} />);
+    const hideIcons = screen.getByRole("checkbox", { name: "Hide desktop icons" });
+    expect(hideIcons).not.toBeChecked();
+    fireEvent.click(hideIcons);
+    fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    await waitFor(() => expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, false, true));
   });
 });
