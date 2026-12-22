@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { captureDisplayPng } from "../lib/bridge";
 import { Button, Icon, SectionLabel } from "./ui";
 
@@ -7,29 +7,44 @@ export const CAPTURE_LATENCY_TARGET_MS = 1500;
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+async function verifyCompositedImage(url: string): Promise<void> {
+  const image = new Image();
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () => reject(new Error("captured image could not be decoded"));
+    image.src = url;
+  });
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
 
 /** Real Windows desktop capture with preview, cursor toggle and local timing. */
-export default function LiveCapture({ clock = () => performance.now() }: { clock?: () => number } = {}) {
+export default function LiveCapture({
+  clock = () => performance.now(),
+  verifyImage = verifyCompositedImage
+}: { clock?: () => number; verifyImage?: (url: string) => Promise<void> } = {}) {
   const [includeCursor, setIncludeCursor] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [png, setPng] = useState<ArrayBuffer | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [message, setMessage] = useState("Ready to capture the display under the cursor.");
-  const previewUrl = useMemo(() => {
-    if (!png || typeof URL.createObjectURL !== "function") return null;
-    return URL.createObjectURL(new Blob([png], { type: "image/png" }));
-  }, [png]);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
   async function capture() {
     setBusy(true);
+    setPreviewUrl(null);
+    setLatencyMs(null);
     const started = clock();
+    let pendingUrl: string | null = null;
     try {
       const bytes = await captureDisplayPng(undefined, includeCursor);
+      if (typeof URL.createObjectURL !== "function") throw new Error("preview URLs are unavailable");
+      pendingUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+      await verifyImage(pendingUrl);
       const elapsed = clock() - started;
-      setPng(bytes);
+      setPreviewUrl(pendingUrl);
+      pendingUrl = null;
       setLatencyMs(elapsed);
       setMessage(
         elapsed > CAPTURE_LATENCY_TARGET_MS
@@ -37,6 +52,9 @@ export default function LiveCapture({ clock = () => performance.now() }: { clock
           : `Captured in ${elapsed.toFixed(0)} ms.`
       );
     } catch (error) {
+      if (pendingUrl) URL.revokeObjectURL(pendingUrl);
+      setPreviewUrl(null);
+      setLatencyMs(null);
       setMessage(`Capture failed: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
@@ -55,7 +73,7 @@ export default function LiveCapture({ clock = () => performance.now() }: { clock
       <p>Captures the physical pixels of the display under your cursor through the native Rust command.</p>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", margin: "14px 0" }}>
         <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={includeCursor} aria-label="Include mouse cursor" onChange={(event) => setIncludeCursor(event.target.checked)} />
+          <input type="checkbox" checked={includeCursor} disabled={busy} aria-label="Include mouse cursor" onChange={(event) => setIncludeCursor(event.target.checked)} />
           <span>Include mouse cursor</span>
         </label>
         <Button variant="primary" disabled={busy} onClick={() => void capture()} icon={<Icon name="camera" size={16} />}>Capture fullscreen</Button>

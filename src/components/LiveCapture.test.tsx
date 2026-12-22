@@ -13,12 +13,16 @@ describe("LiveCapture", () => {
   it("captures the real display, forwards cursor choice and records latency locally", async () => {
     const clock = vi.fn().mockReturnValueOnce(100).mockReturnValueOnce(180)
       .mockReturnValueOnce(200).mockReturnValueOnce(220);
-    render(<LiveCapture clock={clock} />);
+    const verifyImage = vi.fn().mockResolvedValue(undefined);
+    render(<LiveCapture clock={clock} verifyImage={verifyImage} />);
     expect(screen.getByRole("checkbox", { name: "Include mouse cursor" })).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    expect(screen.getByRole("checkbox", { name: "Include mouse cursor" })).toBeDisabled();
     await waitFor(() => expect(screen.getByText("Captured in 80 ms.")).toBeInTheDocument());
     expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, false);
     expect(screen.getByText("Measured locally: 80 ms")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Latest desktop capture" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Include mouse cursor" })).toBeEnabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "Include mouse cursor" }));
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
     await waitFor(() => expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, true));
@@ -36,8 +40,18 @@ describe("LiveCapture", () => {
 
   it("warns when capture exceeds the latency target", async () => {
     const clock = vi.fn().mockReturnValueOnce(1000).mockReturnValueOnce(2600);
-    render(<LiveCapture clock={clock} />);
+    render(<LiveCapture clock={clock} verifyImage={vi.fn().mockResolvedValue(undefined)} />);
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
     await waitFor(() => expect(screen.getByText(/above the 1500 ms target/)).toBeInTheDocument());
+  });
+
+  it("does not report success when the captured PNG cannot be decoded and shown", async () => {
+    const verifyImage = vi.fn().mockRejectedValue(new Error("captured image could not be decoded"));
+    render(<LiveCapture verifyImage={verifyImage} />);
+    fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    await waitFor(() => expect(screen.getByText("Capture failed: captured image could not be decoded")).toBeInTheDocument());
+    expect(screen.queryByRole("img", { name: "Latest desktop capture" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Measured locally/)).not.toBeInTheDocument();
+    expect(screen.getByText("No real capture loaded yet.")).toBeInTheDocument();
   });
 });
