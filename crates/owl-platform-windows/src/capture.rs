@@ -10,6 +10,10 @@ pub struct CapturedImage {
     pub height: u32,
     pub rgba: Vec<u8>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CaptureOptions {
+    pub include_cursor: bool,
+}
 
 #[cfg(windows)]
 mod imp {
@@ -29,6 +33,9 @@ mod imp {
         SetThreadDpiAwarenessContext,
     };
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo, ICONINFO,
+    };
 
     /// Temporarily promotes this thread to physical-pixel coordinates and restores
     /// the prior awareness context when dropped.
@@ -99,6 +106,50 @@ mod imp {
         Ok((width_u32, height_u32, bytes))
     }
 
+    /// Composite the visible system cursor when it falls inside the captured rect.
+    unsafe fn draw_cursor(memory: HDC, source_x: i32, source_y: i32, width: i32, height: i32) {
+        let mut cursor = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetCursorInfo(&mut cursor) }.is_err()
+            || cursor.flags.0 & CURSOR_SHOWING.0 == 0
+            || cursor.hCursor.is_invalid()
+        {
+            return;
+        }
+        let cursor_x = cursor.ptScreenPos.x - source_x;
+        let cursor_y = cursor.ptScreenPos.y - source_y;
+        if cursor_x < 0 || cursor_y < 0 || cursor_x >= width || cursor_y >= height {
+            return;
+        }
+        let mut info = ICONINFO::default();
+        if unsafe { GetIconInfo(cursor.hCursor.into(), &mut info) }.is_err() {
+            return;
+        }
+        let _ = unsafe {
+            DrawIconEx(
+                memory,
+                cursor_x - info.xHotspot as i32,
+                cursor_y - info.yHotspot as i32,
+                cursor.hCursor.into(),
+                0,
+                0,
+                0,
+                None,
+                DI_NORMAL,
+            )
+        };
+        unsafe {
+            if !info.hbmMask.0.is_null() {
+                let _ = DeleteObject(info.hbmMask.into());
+            }
+            if !info.hbmColor.0.is_null() {
+                let _ = DeleteObject(info.hbmColor.into());
+            }
+        }
+    }
+
     /// Copy a rectangle from a source device context into an opaque RGBA image.
     fn capture_rect_from_hdc(
         source: HDC,
@@ -106,6 +157,7 @@ mod imp {
         source_y: i32,
         width: i32,
         height: i32,
+        include_cursor: bool,
     ) -> Result<CapturedImage, PlatformError> {
         let (width_u32, height_u32, expected_bytes) = validate_capture_size(width, height)?;
         let mut bgra = Vec::new();
@@ -149,6 +201,9 @@ mod imp {
                 SRCCOPY | CAPTUREBLT,
             )
             .map_err(|error| PlatformError::Windows(format!("BitBlt failed: {error}")))?;
+            if include_cursor {
+                draw_cursor(memory, source_x, source_y, width, height);
+            }
             resources.deselect();
 
             let mut info = BITMAPINFO {
@@ -185,8 +240,9 @@ mod imp {
         })
     }
 
-    pub(super) fn capture_display(
+    pub(super) fn capture_display_with_options(
         display_id: Option<&str>,
+        options: CaptureOptions,
     ) -> Result<CapturedImage, PlatformError> {
         let _dpi_guard = DpiAwarenessGuard::per_monitor_v2();
         let monitors = list_monitors()?;
@@ -222,8 +278,14 @@ mod imp {
                 "GetDC returned a null screen DC".into(),
             ));
         }
-        let result =
-            capture_rect_from_hdc(screen, monitor.bounds.x, monitor.bounds.y, width, height);
+        let result = capture_rect_from_hdc(
+            screen,
+            monitor.bounds.x,
+            monitor.bounds.y,
+            width,
+            height,
+            options.include_cursor,
+        );
         // SAFETY: screen was returned by GetDC(None) above.
         unsafe {
             ReleaseDC(None, screen);
@@ -268,7 +330,7 @@ mod imp {
             for (index, color) in colors.iter().enumerate() {
                 SetPixel(source, (index % 2) as i32, (index / 2) as i32, *color);
             }
-            let result = capture_rect_from_hdc(source, 0, 0, 2, 2);
+            let result = capture_rect_from_hdc(source, 0, 0, 2, 2, false);
             SelectObject(source, previous);
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(source);
@@ -294,11 +356,27 @@ pub fn convert_bgra_top_down(mut bgra: Vec<u8>) -> Result<Vec<u8>, PlatformError
 
 #[cfg(windows)]
 pub fn capture_display(display_id: Option<&str>) -> Result<CapturedImage, PlatformError> {
-    imp::capture_display(display_id)
+    capture_display_with_options(display_id, CaptureOptions::default())
+}
+
+#[cfg(windows)]
+pub fn capture_display_with_options(
+    display_id: Option<&str>,
+    options: CaptureOptions,
+) -> Result<CapturedImage, PlatformError> {
+    imp::capture_display_with_options(display_id, options)
 }
 
 #[cfg(not(windows))]
 pub fn capture_display(_display_id: Option<&str>) -> Result<CapturedImage, PlatformError> {
+    Err(PlatformError::Unsupported("display capture"))
+}
+
+#[cfg(not(windows))]
+pub fn capture_display_with_options(
+    _display_id: Option<&str>,
+    _options: CaptureOptions,
+) -> Result<CapturedImage, PlatformError> {
     Err(PlatformError::Unsupported("display capture"))
 }
 
@@ -364,6 +442,23 @@ mod tests {
         let selected = capture_display(Some(&target.id)).unwrap();
         assert_eq!(selected.width as i32, target.bounds.width);
         assert_eq!(selected.height as i32, target.bounds.height);
+        let with_cursor = capture_display_with_options(
+            Some(&target.id),
+            CaptureOptions {
+                include_cursor: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (with_cursor.width, with_cursor.height),
+            (selected.width, selected.height)
+        );
+        assert!(
+            with_cursor
+                .rgba
+                .chunks_exact(4)
+                .all(|pixel| pixel[3] == 255)
+        );
         assert!(matches!(
             capture_display(Some("win:missing-display")),
             Err(PlatformError::DisplayNotFound(_))

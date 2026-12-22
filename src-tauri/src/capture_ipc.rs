@@ -1,6 +1,6 @@
 //! Real Windows display capture exposed to the renderer as PNG bytes.
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
-use owl_platform_windows::{CapturedImage, capture_display};
+use owl_platform_windows::{CaptureOptions, CapturedImage, capture_display_with_options};
 use tauri::ipc::Response;
 
 fn encode_capture(capture: CapturedImage) -> Result<Vec<u8>, String> {
@@ -13,18 +13,28 @@ fn encode_capture(capture: CapturedImage) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-fn capture_display_png_blocking(display_id: Option<String>) -> Result<Vec<u8>, String> {
-    let capture = capture_display(display_id.as_deref()).map_err(|error| error.to_string())?;
+fn capture_display_png_blocking(
+    display_id: Option<String>,
+    include_cursor: bool,
+) -> Result<Vec<u8>, String> {
+    let capture =
+        capture_display_with_options(display_id.as_deref(), CaptureOptions { include_cursor })
+            .map_err(|error| error.to_string())?;
     encode_capture(capture)
 }
 
 /// Capture the cursor display (or an explicit Owl monitor id) as lossless PNG.
 #[tauri::command]
-pub async fn capture_display_png(display_id: Option<String>) -> Result<Response, String> {
-    let bytes =
-        tauri::async_runtime::spawn_blocking(move || capture_display_png_blocking(display_id))
-            .await
-            .map_err(|error| format!("display capture task failed: {error}"))??;
+pub async fn capture_display_png(
+    display_id: Option<String>,
+    include_cursor: Option<bool>,
+) -> Result<Response, String> {
+    let include_cursor = include_cursor.unwrap_or(false);
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        capture_display_png_blocking(display_id, include_cursor)
+    })
+    .await
+    .map_err(|error| format!("display capture task failed: {error}"))??;
     Ok(Response::new(bytes))
 }
 
@@ -49,7 +59,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn real_display_capture_returns_a_decodable_png() {
-        let bytes = capture_display_png_blocking(None).unwrap();
+        let bytes = capture_display_png_blocking(None, false).unwrap();
         assert!(bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
         let decoded = decode_still(&bytes, OutputFormat::Png, 100_000_000).unwrap();
         assert!(decoded.width > 0 && decoded.height > 0);
