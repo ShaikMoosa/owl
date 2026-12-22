@@ -7,7 +7,10 @@ pub mod capture;
 mod monitors;
 mod windows;
 
-pub use capture::{CapturedImage, MAX_CAPTURE_PIXELS, capture_display, convert_bgra_top_down};
+pub use capture::{
+    CaptureOptions, CapturedImage, MAX_CAPTURE_PIXELS, capture_display,
+    capture_display_with_options, convert_bgra_top_down,
+};
 pub use monitors::list_monitors;
 use thiserror::Error;
 pub use windows::{

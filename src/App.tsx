@@ -5,6 +5,7 @@ import { listActions } from "./lib/bridge";
 import { Badge, Button, Icon, Kbd, OwlMark, SectionLabel, Switch } from "./components/ui";
 import type { IconName } from "./components/ui";
 import ImageWorkbench from "./components/ImageWorkbench";
+import LiveCapture from "./components/LiveCapture";
 
 type DockItem = { id: string; label: string; icon: IconName };
 
@@ -132,6 +133,7 @@ export default function App() {
         <main className="main">
           <div hidden={workspaceView !== "annotate"}><ImageWorkbench /></div>
           {workspaceView === "capture" && <>
+          <LiveCapture />
           <section className="hero">
             <div className="hero-copy">
               <div className="eyebrow"><span className="eyebrow-dot" /> OWL / CAPTURE · POLISH · DELIVER</div>
