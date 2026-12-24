@@ -68,7 +68,8 @@ export default function App() {
 
       <main className="min-h-0 overflow-auto p-6">
         <div hidden={view !== "annotate"}><ImageWorkbench /></div>
-        {view === "capture" && (
+        {/* Stays mounted so the shortcut works from any view. */}
+        <div hidden={view !== "capture"}>
           <div className="mx-auto flex max-w-5xl flex-col gap-4">
             <h1 className="text-xl font-semibold tracking-tight">Capture</h1>
             <div role="group" aria-label="Capture modes" className="flex flex-wrap gap-1 rounded-xl border bg-card p-1.5">
@@ -86,9 +87,9 @@ export default function App() {
                 </Button>
               ))}
             </div>
-            <LiveCapture />
+            <LiveCapture onRequested={() => setView("capture")} />
           </div>
-        )}
+        </div>
       </main>
     </div>
   );

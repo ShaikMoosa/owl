@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import snapshot from "../../contracts/actions.golden.json";
 import type { ActionDescriptor, ActionSnapshot } from "../contracts/actionTypes";
@@ -100,4 +101,10 @@ export async function captureAsset(displayId?: string, includeCursor = false, hi
 export async function readCapturePng(outputHash: string): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
   return invoke<ArrayBuffer>("read_capture_png", { outputHash });
+}
+
+/** Actions requested from outside the window: global shortcuts and the tray. */
+export async function onAction(handler: (actionId: string) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("owl://action", (event) => handler(event.payload));
 }

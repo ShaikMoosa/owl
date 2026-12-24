@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
 import { captureAsset, readCapturePng } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn() }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), onAction: async () => () => {} }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -68,5 +68,19 @@ describe("LiveCapture", () => {
     fireEvent.click(hideIcons);
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
     await waitFor(() => expect(captureAsset).toHaveBeenLastCalledWith(undefined, false, true));
+  });
+
+  it("captures when the shortcut or tray asks for a fullscreen capture", async () => {
+    let fire: (id: string) => void = () => {};
+    const subscribe = vi.fn(async (handler: (id: string) => void) => {
+      fire = handler;
+      return () => {};
+    });
+    render(<LiveCapture subscribe={subscribe} verifyImage={vi.fn().mockResolvedValue(undefined)} />);
+    await act(async () => {});
+    await act(async () => fire("settings.open"));
+    expect(captureAsset).not.toHaveBeenCalled();
+    await act(async () => fire("capture.fullscreen"));
+    expect(captureAsset).toHaveBeenCalledTimes(1);
   });
 });

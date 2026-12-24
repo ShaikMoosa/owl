@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { captureAsset, readCapturePng } from "../lib/bridge";
+import { useEffect, useRef, useState } from "react";
+import { captureAsset, onAction, readCapturePng } from "../lib/bridge";
 import { Camera } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,19 +24,29 @@ async function verifyCompositedImage(url: string): Promise<void> {
 /** Real Windows desktop capture with preview, cursor toggle and local timing. */
 export default function LiveCapture({
   clock = () => performance.now(),
-  verifyImage = verifyCompositedImage
-}: { clock?: () => number; verifyImage?: (url: string) => Promise<void> } = {}) {
+  verifyImage = verifyCompositedImage,
+  subscribe = onAction,
+  onRequested
+}: {
+  clock?: () => number;
+  verifyImage?: (url: string) => Promise<void>;
+  subscribe?: typeof onAction;
+  onRequested?: () => void;
+} = {}) {
   const [includeCursor, setIncludeCursor] = useState(false);
   const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
   const [busy, setBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [savedSize, setSavedSize] = useState<string | null>(null);
   const [message, setMessage] = useState("Ready to capture the display under the cursor.");
+  const inFlight = useRef(false);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
   async function capture() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setPreviewUrl(null);
     setSavedSize(null);
@@ -66,9 +76,33 @@ export default function LiveCapture({
         const outcome = saved ? "Capture saved, but the preview failed" : "Capture failed";
       setMessage(`${outcome}: ${errorMessage(error)}`);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
+
+  // The subscription is made once, so it reaches the latest options through a ref.
+  const requested = useRef(() => {});
+  useEffect(() => {
+    requested.current = () => {
+      onRequested?.();
+      void capture();
+    };
+  });
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void subscribe((actionId) => {
+      if (actionId === "capture.fullscreen") requested.current();
+    }).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [subscribe]);
 
   const options = [
     { label: "Include mouse cursor", checked: includeCursor, set: setIncludeCursor },
