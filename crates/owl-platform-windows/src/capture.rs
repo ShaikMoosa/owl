@@ -78,16 +78,15 @@ mod imp {
         if !is_desktop_shell {
             return BOOL(1);
         }
-        if let Ok(view) =
+        // The icons are the list view, usually nested in SHELLDLL_DefView. Only
+        // the list may be hidden: the view around it also paints the wallpaper.
+        let view =
             unsafe { FindWindowExW(Some(hwnd), None, w!("SHELLDLL_DefView"), PCWSTR::null()) }
-        {
-            if !view.0.is_null() {
-                *slot = Some(view);
-                return BOOL(0);
-            }
-        }
+                .ok()
+                .filter(|view| !view.0.is_null());
+        let parent = view.unwrap_or(hwnd);
         if let Ok(list) =
-            unsafe { FindWindowExW(Some(hwnd), None, w!("SysListView32"), PCWSTR::null()) }
+            unsafe { FindWindowExW(Some(parent), None, w!("SysListView32"), PCWSTR::null()) }
         {
             if !list.0.is_null() {
                 *slot = Some(list);
@@ -98,19 +97,15 @@ mod imp {
     }
 
     fn find_desktop_icons() -> Option<HWND> {
-        let mut view: Option<HWND> = None;
-        // SAFETY: callback only writes the stack-owned `view` slot synchronously.
+        let mut icons: Option<HWND> = None;
+        // SAFETY: callback only writes the stack-owned `icons` slot synchronously.
         let _ = unsafe {
             EnumWindows(
                 Some(find_desktop_view),
-                LPARAM((&mut view as *mut Option<HWND>) as isize),
+                LPARAM((&mut icons as *mut Option<HWND>) as isize),
             )
         };
-        let view = view?;
-        // Hide the containing view: on modern Windows hiding its nested
-        // SysListView32 child is ignored, while the view itself hides and
-        // restores the icon layer reliably.
-        Some(view)
+        icons
     }
 
     fn wait_for_visibility(hwnd: HWND, expected: bool, timeout: Duration) -> bool {
@@ -163,7 +158,7 @@ mod imp {
             command: SHOW_WINDOW_CMD,
             expected: bool,
         ) -> Result<(), VisibilityError> {
-            // SAFETY: target is the shell icon view; ShowWindowAsync only posts a
+            // SAFETY: target is the desktop icon list; ShowWindowAsync only posts a
             // show-state request and cannot block on an unresponsive Explorer.
             unsafe { ShowWindowAsync(target, command) }
                 .ok()
@@ -248,6 +243,15 @@ mod imp {
         guard.restore()?;
         let restored = unsafe { IsWindowVisible(target) }.as_bool();
         Ok(Some((hidden, restored)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn desktop_icons_target_class() -> Option<String> {
+        let target = find_desktop_icons()?;
+        let mut class = [0u16; 64];
+        // SAFETY: the buffer outlives the call and its length is passed with it.
+        let length = unsafe { GetClassNameW(target, &mut class) };
+        Some(String::from_utf16_lossy(&class[..length.max(0) as usize]))
     }
 
     #[cfg(test)]
@@ -765,6 +769,16 @@ mod tests {
         assert!(
             changed.iter().all(|(x, y)| *x >= 32 && *y >= 32),
             "nothing should be drawn above/left of hotspot 0,0"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "live Explorer shell integration; run explicitly on an unrestricted interactive desktop"]
+    fn hides_only_the_icon_list_so_the_wallpaper_stays() {
+        assert_eq!(
+            imp::desktop_icons_target_class().as_deref(),
+            Some("SysListView32")
         );
     }
 
