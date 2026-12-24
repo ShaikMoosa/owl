@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
+import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, onHistoryFailed, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
+import { fileStamp } from "../lib/fileStamp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -31,21 +32,13 @@ async function verifyCompositedImage(url: string): Promise<void> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-/** Local date and time, safe to use in a file name. */
-function fileStamp(now: Date): [string, string] {
-  const two = (value: number) => String(value).padStart(2, "0");
-  return [
-    `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
-    `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`
-  ];
-}
-
 /** Real Windows desktop capture with preview, cursor toggle and local timing. */
 export default function LiveCapture({
   clock = () => performance.now(),
   verifyImage = verifyCompositedImage,
   subscribe = onAction,
   subscribeArea = onAreaResult,
+  subscribeHistory = onHistoryFailed,
   reveal = showWindow,
   mode = "fullscreen",
   onRequested
@@ -54,6 +47,7 @@ export default function LiveCapture({
   verifyImage?: (url: string) => Promise<void>;
   subscribe?: typeof onAction;
   subscribeArea?: typeof onAreaResult;
+  subscribeHistory?: typeof onHistoryFailed;
   reveal?: typeof showWindow;
   mode?: CaptureMode;
   onRequested?: () => void;
@@ -67,6 +61,8 @@ export default function LiveCapture({
   const inFlight = useRef(false);
   // An area result that arrived while another capture was still processing.
   const waiting = useRef<(() => Promise<CaptureAsset>) | null>(null);
+  // Set by an event, apart from `message`, which the capture's result replaces.
+  const [historyWarning, setHistoryWarning] = useState<string | null>(null);
   const [retry, setRetry] = useState<RawCapture | null>(null);
   const [outputHash, setOutputHash] = useState<string | null>(null);
   useEffect(() => () => {
@@ -74,10 +70,12 @@ export default function LiveCapture({
   }, [previewUrl]);
 
   function capture(fromOutside = false) {
+    setHistoryWarning(null);
     return run(() => captureAsset(undefined, includeCursor, hideDesktopIcons), { fromOutside });
   }
 
   async function selectArea() {
+    setHistoryWarning(null);
     try {
       // The result arrives as an event once the overlay has closed.
       await beginAreaCapture(includeCursor, hideDesktopIcons);
@@ -193,6 +191,19 @@ export default function LiveCapture({
     };
   }, [subscribe]);
 
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void subscribeHistory(setHistoryWarning).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [subscribeHistory]);
+
   const options = [
     { label: "Include mouse cursor", checked: includeCursor, set: setIncludeCursor },
     { label: "Hide desktop icons", checked: hideDesktopIcons, set: setHideDesktopIcons }
@@ -243,9 +254,15 @@ export default function LiveCapture({
         )}
         <p aria-live="polite">{busy ? "Capturing desktop…" : message}</p>
         {retry !== null && (
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => retryCapture(retry))}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => {
+            setHistoryWarning(null);
+            void run(() => retryCapture(retry));
+          }}>
             Retry processing
           </Button>
+        )}
+        {historyWarning !== null && (
+          <p role="alert" className="text-destructive">Not added to History: {historyWarning}</p>
         )}
         {savedSize !== null && <Badge variant="secondary" className="ml-auto">Saved locally · {savedSize}</Badge>}
       </div>

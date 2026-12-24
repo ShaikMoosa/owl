@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { OwlMark } from "./components/owl-ui";
 import ImageWorkbench from "./components/ImageWorkbench";
+import HistoryView from "./components/HistoryView";
 import LiveCapture from "./components/LiveCapture";
 import type { CaptureMode } from "./components/LiveCapture";
 
@@ -23,11 +24,11 @@ export const MODES: Mode[] = [
   { id: "record.video", label: "Record", icon: Video, ready: false }
 ];
 
-type View = "capture" | "annotate";
+type View = "capture" | "history" | "annotate";
 
 const DESTINATIONS: { view: View | null; label: string; icon: LucideIcon }[] = [
   { view: "capture", label: "Capture", icon: Camera },
-  { view: null, label: "History", icon: Clock },
+  { view: "history", label: "History", icon: Clock },
   { view: "annotate", label: "Annotate", icon: Pencil },
   { view: null, label: "Studio", icon: Video }
 ];
@@ -35,6 +36,8 @@ const DESTINATIONS: { view: View | null; label: string; icon: LucideIcon }[] = [
 export default function App() {
   const [view, setView] = useState<View>("capture");
   const [mode, setMode] = useState<CaptureMode>("fullscreen");
+  // Kept here so the filter lasts for the session.
+  const [pinnedOnly, setPinnedOnly] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.add("dark");
@@ -70,6 +73,8 @@ export default function App() {
 
       <main className="min-h-0 overflow-auto p-6">
         <div hidden={view !== "annotate"}><ImageWorkbench /></div>
+        {/* Mounted on demand, so it lists the captures made since it was last open. */}
+        {view === "history" && <HistoryView pinnedOnly={pinnedOnly} onPinnedOnly={setPinnedOnly} />}
         {/* Stays mounted so the shortcut works from any view. */}
         <div hidden={view !== "capture"}>
           <div className="mx-auto flex max-w-5xl flex-col gap-4">

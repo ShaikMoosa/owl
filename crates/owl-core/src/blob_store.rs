@@ -243,6 +243,20 @@ impl BlobStore {
         }
     }
 
+    /// Delete one blob and its lineage. The caller must know nothing refers to
+    /// it. Removing a blob that is already gone succeeds.
+    pub fn remove(&self, hash: &str) -> Result<(), BlobError> {
+        let blob = self.blob_path(hash)?;
+        let lineage = self.root.join("lineage").join(format!("{hash}.json"));
+        for path in [blob, lineage] {
+            match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Delete unreferenced blobs older than `grace`. Callers pass all hashes
     /// held by history, projects and pins; referenced blobs are never touched.
     pub fn garbage_collect(

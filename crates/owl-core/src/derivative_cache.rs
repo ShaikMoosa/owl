@@ -118,6 +118,9 @@ impl DerivativeCache {
     }
     fn files(&self) -> Result<Vec<(u64, PathBuf)>, CacheError> {
         let mut result = Vec::new();
+        // This process's temp files are writes in progress (a failed write
+        // removes its own); only another process's can be left over.
+        let ours = format!(".{}.", std::process::id());
         for bucket in fs::read_dir(&self.root)? {
             let bucket = bucket?;
             if !bucket.file_type()?.is_dir() {
@@ -135,7 +138,9 @@ impl DerivativeCache {
                     }
                     let name = file.file_name().to_string_lossy().to_string();
                     if name.starts_with('.') && name.ends_with(".tmp") {
-                        let _ = fs::remove_file(file.path());
+                        if !name.contains(&ours) {
+                            let _ = fs::remove_file(file.path());
+                        }
                         continue;
                     }
                     if name.ends_with(".bin") {
@@ -157,7 +162,11 @@ impl DerivativeCache {
             if total <= self.max_bytes {
                 break;
             }
-            fs::remove_file(path)?;
+            match fs::remove_file(path) {
+                // Another caller enforcing the quota may have removed it.
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
             total = total.saturating_sub(size);
             removed += size;
         }

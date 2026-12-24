@@ -25,6 +25,7 @@ mod area;
 mod capture_ipc;
 mod capture_service;
 mod delivery;
+mod history_commands;
 mod media_ipc;
 
 struct TauriHotkeys(AppHandle);
@@ -349,6 +350,11 @@ pub fn run() {
             area::area_backdrop,
             area::finish_area_capture,
             show_window,
+            history_commands::history_list,
+            history_commands::history_pin,
+            history_commands::history_delete,
+            history_commands::history_thumbnail,
+            history_commands::history_reset,
             shortcut_defaults,
             active_shortcuts,
             shortcut_conflicts,

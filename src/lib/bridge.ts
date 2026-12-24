@@ -161,6 +161,38 @@ export async function onAreaResult(
   return () => stops.forEach((stop) => stop());
 }
 
+/** A capture was saved but could not be added to History. */
+export async function onHistoryFailed(handler: (message: string) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("owl://history-failed", (event) => handler(event.payload));
+}
+
+/** One capture in history. */
+export type HistoryEntry = CaptureAsset & { createdAtMs: number; pinned: boolean };
+
+export async function listHistory(): Promise<HistoryEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<HistoryEntry[]>("history_list");
+}
+
+export async function historyThumbnail(assetId: string): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("history_thumbnail", { assetId });
+}
+
+export async function pinHistory(assetId: string, pinned: boolean): Promise<void> {
+  return invoke<void>("history_pin", { assetId, pinned });
+}
+
+/** Permanently delete a capture from history and disk. */
+export async function deleteHistory(assetId: string): Promise<void> {
+  return invoke<void>("history_delete", { assetId });
+}
+
+/** Set a damaged history database aside; resolves to the kept copy's path. */
+export async function resetHistory(): Promise<string> {
+  return invoke<string>("history_reset");
+}
+
 /** Actions requested from outside the window: global shortcuts and the tray. */
 export async function onAction(handler: (actionId: string) => void): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
