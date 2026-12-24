@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captureDisplayPng, composeBackgroundPng, composeCollagePng, describeAction, isTauriRuntime, listActions, transformPng } from "./bridge";
+import { captureAsset, composeBackgroundPng, composeCollagePng, describeAction, isTauriRuntime, listActions, transformPng } from "./bridge";
 
 describe("renderer bridge fallback", () => {
   it("is a browser outside Tauri", () => expect(isTauriRuntime()).toBe(false));
@@ -38,6 +38,6 @@ describe("renderer bridge fallback", () => {
         { width: 1200, height: 600, gap: 16, padding: 24, background: { r: 7, g: 12, b: 24, a: 255 } }
       )
     ).rejects.toThrow("collage composition requires the Owl desktop runtime");
-    await expect(captureDisplayPng()).rejects.toThrow("display capture requires the Owl desktop runtime");
+    await expect(captureAsset()).rejects.toThrow("display capture requires the Owl desktop runtime");
   });
 });

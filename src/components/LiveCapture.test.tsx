@@ -1,13 +1,16 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
-import { captureDisplayPng } from "../lib/bridge";
+import { captureAsset, readCapturePng } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureDisplayPng: vi.fn() }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn() }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
-    vi.mocked(captureDisplayPng).mockReset().mockResolvedValue(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer);
+    vi.mocked(captureAsset).mockReset().mockResolvedValue({
+      assetId: "cap-1", rawHash: "raw", outputHash: "out", width: 1920, height: 1080, format: "image/png"
+    });
+    vi.mocked(readCapturePng).mockReset().mockResolvedValue(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer);
   });
 
   it("captures the real display, forwards cursor choice and records latency locally", async () => {
@@ -19,18 +22,20 @@ describe("LiveCapture", () => {
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
     expect(screen.getByRole("checkbox", { name: "Include mouse cursor" })).toBeDisabled();
     await waitFor(() => expect(screen.getByText("Captured in 80 ms.")).toBeInTheDocument());
-    expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, false, false);
+    expect(captureAsset).toHaveBeenLastCalledWith(undefined, false, false);
     expect(screen.getByText("Measured locally: 80 ms")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Latest desktop capture" })).toBeInTheDocument();
+    expect(readCapturePng).toHaveBeenLastCalledWith("out");
+    expect(screen.getByText("Saved locally · 1920 × 1080")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Include mouse cursor" })).toBeEnabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "Include mouse cursor" }));
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
-    await waitFor(() => expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, true, false));
-    expect(captureDisplayPng).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(captureAsset).toHaveBeenLastCalledWith(undefined, true, false));
+    expect(captureAsset).toHaveBeenCalledTimes(2);
   });
 
   it("reports capture failures without claiming success", async () => {
-    vi.mocked(captureDisplayPng).mockRejectedValueOnce(new Error("device unavailable"));
+    vi.mocked(captureAsset).mockRejectedValueOnce(new Error("device unavailable"));
     render(<LiveCapture />);
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
     await waitFor(() => expect(screen.getByText("Capture failed: device unavailable")).toBeInTheDocument());
@@ -49,7 +54,9 @@ describe("LiveCapture", () => {
     const verifyImage = vi.fn().mockRejectedValue(new Error("captured image could not be decoded"));
     render(<LiveCapture verifyImage={verifyImage} />);
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
-    await waitFor(() => expect(screen.getByText("Capture failed: captured image could not be decoded")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Capture saved, but the preview failed: captured image could not be decoded")).toBeInTheDocument());
+    expect(screen.queryByText(/Capture failed/)).not.toBeInTheDocument();
+    expect(screen.getByText("Saved locally · 1920 × 1080")).toBeInTheDocument();
     expect(screen.queryByRole("img", { name: "Latest desktop capture" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Measured locally/)).not.toBeInTheDocument();
     expect(screen.getByText("No real capture loaded yet.")).toBeInTheDocument();
@@ -61,6 +68,6 @@ describe("LiveCapture", () => {
     expect(hideIcons).not.toBeChecked();
     fireEvent.click(hideIcons);
     fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
-    await waitFor(() => expect(captureDisplayPng).toHaveBeenLastCalledWith(undefined, false, true));
+    await waitFor(() => expect(captureAsset).toHaveBeenLastCalledWith(undefined, false, true));
   });
 });

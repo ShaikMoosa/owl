@@ -80,8 +80,24 @@ export async function composeCollagePng(pngs: number[][], options: CollageOption
   return invoke<number[]>("compose_collage_png", { pngs, ...options });
 }
 
-/** Capture the cursor display (or a specific monitor id) as lossless PNG bytes. */
-export async function captureDisplayPng(displayId?: string, includeCursor = false, hideDesktopIcons = false): Promise<ArrayBuffer> {
+/** Immutable description of a capture already written to the local store. */
+export type CaptureAsset = {
+  assetId: string;
+  rawHash: string;
+  outputHash: string;
+  width: number;
+  height: number;
+  format: string;
+};
+
+/** Capture the cursor display (or a specific monitor id) into the local store. */
+export async function captureAsset(displayId?: string, includeCursor = false, hideDesktopIcons = false): Promise<CaptureAsset> {
   if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
-  return invoke<ArrayBuffer>("capture_display_png", { displayId: displayId ?? null, includeCursor, hideDesktopIcons });
+  return invoke<CaptureAsset>("capture_asset", { displayId: displayId ?? null, includeCursor, hideDesktopIcons });
+}
+
+/** Read the lossless PNG derivative of a stored capture. */
+export async function readCapturePng(outputHash: string): Promise<ArrayBuffer> {
+  if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
+  return invoke<ArrayBuffer>("read_capture_png", { outputHash });
 }

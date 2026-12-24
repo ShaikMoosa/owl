@@ -1,79 +1,136 @@
-//! Real Windows display capture exposed to the renderer as PNG bytes.
-use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
-use owl_platform_windows::{CaptureOptions, CapturedImage, capture_display_with_options};
+//! Real Windows display capture, published to the local blob store.
+use crate::capture_service::{MAX_CAPTURE_BLOB_BYTES, publish_capture};
+use owl_core::blob_store::BlobStore;
+use owl_core::capture_state::{CaptureAsset, CaptureMachine};
+use owl_platform_windows::{CaptureOptions, capture_display_with_options};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::ipc::Response;
+use tauri::{AppHandle, Manager};
 
-fn encode_capture(capture: CapturedImage) -> Result<Vec<u8>, String> {
-    let raw = RawImage::new(capture.width, capture.height, capture.rgba)
-        .map_err(|error| error.to_string())?;
-    let mut options = EncodeOptions::new(OutputFormat::Png);
-    options.max_thumbnail_edge = 0;
-    encode_still(&raw, &options)
-        .map(|encoded| encoded.bytes)
-        .map_err(|error| error.to_string())
+const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+static ASSET_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+fn new_asset_id() -> String {
+    let unix_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or_default();
+    let sequence = ASSET_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("cap-{unix_ms}-{sequence}")
 }
 
-fn capture_display_png_blocking(
+fn open_store(root: PathBuf) -> Result<BlobStore, String> {
+    BlobStore::open(root, MAX_CAPTURE_BLOB_BYTES).map_err(|error| error.to_string())
+}
+
+fn blob_root(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|directory| directory.join("assets"))
+        .map_err(|error| format!("could not locate the capture store: {error}"))
+}
+
+fn capture_asset_blocking(
+    root: PathBuf,
     display_id: Option<String>,
-    include_cursor: bool,
-    hide_desktop_icons: bool,
-) -> Result<Vec<u8>, String> {
-    let capture = capture_display_with_options(
-        display_id.as_deref(),
-        CaptureOptions {
-            include_cursor,
-            hide_desktop_icons,
-        },
-    )
-    .map_err(|error| error.to_string())?;
-    encode_capture(capture)
+    options: CaptureOptions,
+) -> Result<CaptureAsset, String> {
+    let store = open_store(root)?;
+    let started = Instant::now();
+    let now_ms = move || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut machine = CaptureMachine::new(0);
+    // Fullscreen capture has no interactive selection step.
+    machine
+        .begin_selection(now_ms())
+        .and_then(|()| machine.confirm_selection(now_ms()))
+        .map_err(|error| error.to_string())?;
+    let capture = capture_display_with_options(display_id.as_deref(), options)
+        .map_err(|error| error.to_string())?;
+    let asset = publish_capture(&store, &mut machine, capture, new_asset_id(), &now_ms)?;
+    let timing = machine.timing_snapshot(now_ms());
+    eprintln!(
+        "OWL_CAPTURE_TIMING total_ms={} stages={:?}",
+        timing.total_ms, timing.stages
+    );
+    Ok(asset)
 }
 
-/// Capture the cursor display (or an explicit Owl monitor id) as lossless PNG.
+fn read_png_blocking(root: PathBuf, output_hash: String) -> Result<Vec<u8>, String> {
+    let bytes = open_store(root)?
+        .read_verified(&output_hash)
+        .map_err(|error| error.to_string())?;
+    if !bytes.starts_with(&PNG_SIGNATURE) {
+        return Err("the requested capture is not a PNG".into());
+    }
+    Ok(bytes)
+}
+
+/// Capture the cursor display (or an explicit Owl monitor id) into the store.
 #[tauri::command]
-pub async fn capture_display_png(
+pub async fn capture_asset(
+    app: AppHandle,
     display_id: Option<String>,
     include_cursor: Option<bool>,
     hide_desktop_icons: Option<bool>,
-) -> Result<Response, String> {
-    let include_cursor = include_cursor.unwrap_or(false);
-    let hide_desktop_icons = hide_desktop_icons.unwrap_or(false);
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
-        capture_display_png_blocking(display_id, include_cursor, hide_desktop_icons)
-    })
-    .await
-    .map_err(|error| format!("display capture task failed: {error}"))??;
+) -> Result<CaptureAsset, String> {
+    let root = blob_root(&app)?;
+    let options = CaptureOptions {
+        include_cursor: include_cursor.unwrap_or(false),
+        hide_desktop_icons: hide_desktop_icons.unwrap_or(false),
+    };
+    tauri::async_runtime::spawn_blocking(move || capture_asset_blocking(root, display_id, options))
+        .await
+        .map_err(|error| format!("display capture task failed: {error}"))?
+}
+
+/// Return the verified PNG derivative of a published capture as raw bytes.
+#[tauri::command]
+pub async fn read_capture_png(app: AppHandle, output_hash: String) -> Result<Response, String> {
+    let root = blob_root(&app)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || read_png_blocking(root, output_hash))
+        .await
+        .map_err(|error| format!("capture read task failed: {error}"))??;
     Ok(Response::new(bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owl_core::codec::decode_still;
 
-    #[test]
-    fn captured_rgba_is_encoded_as_lossless_decodable_png() {
-        let bytes = encode_capture(CapturedImage {
-            width: 2,
-            height: 1,
-            rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
-        })
-        .unwrap();
-        let decoded = decode_still(&bytes, OutputFormat::Png, 100).unwrap();
-        assert_eq!((decoded.width, decoded.height), (2, 1));
-        assert_eq!(decoded.rgba, vec![255, 0, 0, 255, 0, 0, 255, 255]);
+    fn temp_root() -> tempfile::TempDir {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        tempfile::tempdir_in(base).unwrap()
     }
 
     #[cfg(windows)]
     #[test]
-    fn real_display_capture_returns_a_decodable_png() {
-        let bytes = capture_display_png_blocking(None, false, false).unwrap();
-        assert!(bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
-        let decoded = decode_still(&bytes, OutputFormat::Png, 100_000_000).unwrap();
-        assert!(decoded.width > 0 && decoded.height > 0);
-        assert_eq!(
-            decoded.rgba.len(),
-            decoded.width as usize * decoded.height as usize * 4
+    fn real_display_capture_is_published_and_readable_as_png() {
+        let root = temp_root();
+        let asset =
+            capture_asset_blocking(root.path().to_path_buf(), None, CaptureOptions::default())
+                .unwrap();
+        assert!(asset.width > 0 && asset.height > 0);
+        let png = read_png_blocking(root.path().to_path_buf(), asset.output_hash).unwrap();
+        assert!(png.starts_with(&PNG_SIGNATURE));
+        assert!(
+            read_png_blocking(root.path().to_path_buf(), asset.raw_hash).is_err(),
+            "raw pixels are not served as a PNG"
         );
+    }
+
+    #[test]
+    fn reading_rejects_path_like_hashes() {
+        let root = temp_root();
+        assert!(
+            read_png_blocking(root.path().to_path_buf(), "../../settings.json".into()).is_err()
+        );
+    }
+
+    #[test]
+    fn asset_ids_are_unique() {
+        assert_ne!(new_asset_id(), new_asset_id());
     }
 }

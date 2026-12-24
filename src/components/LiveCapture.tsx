@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { captureDisplayPng } from "../lib/bridge";
+import { captureAsset, readCapturePng } from "../lib/bridge";
 import { Button, Icon, SectionLabel } from "./ui";
 
 export const CAPTURE_LATENCY_TARGET_MS = 1500;
@@ -27,6 +27,7 @@ export default function LiveCapture({
   const [busy, setBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [savedSize, setSavedSize] = useState<string | null>(null);
   const [message, setMessage] = useState("Ready to capture the display under the cursor.");
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -36,10 +37,16 @@ export default function LiveCapture({
     setBusy(true);
     setPreviewUrl(null);
     setLatencyMs(null);
+    setSavedSize(null);
     const started = clock();
     let pendingUrl: string | null = null;
+    let saved = false;
     try {
-      const bytes = await captureDisplayPng(undefined, includeCursor, hideDesktopIcons);
+      const asset = await captureAsset(undefined, includeCursor, hideDesktopIcons);
+      // The capture is on disk from here on, even if the preview fails.
+      saved = true;
+      setSavedSize(`${asset.width} × ${asset.height}`);
+      const bytes = await readCapturePng(asset.outputHash);
       if (typeof URL.createObjectURL !== "function") throw new Error("preview URLs are unavailable");
       pendingUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
       await verifyImage(pendingUrl);
@@ -56,7 +63,8 @@ export default function LiveCapture({
       if (pendingUrl) URL.revokeObjectURL(pendingUrl);
       setPreviewUrl(null);
       setLatencyMs(null);
-      setMessage(`Capture failed: ${errorMessage(error)}`);
+      const outcome = saved ? "Capture saved, but the preview failed" : "Capture failed";
+      setMessage(`${outcome}: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -82,6 +90,7 @@ export default function LiveCapture({
           <span>Hide desktop icons</span>
         </label>
         <Button variant="primary" disabled={busy} onClick={() => void capture()} icon={<Icon name="camera" size={16} />}>Capture fullscreen</Button>
+        {savedSize !== null && <span>Saved locally · {savedSize}</span>}
         {latencyMs !== null && <span>Measured locally: {latencyMs.toFixed(0)} ms</span>}
       </div>
       <p aria-live="polite">{busy ? "Capturing desktop…" : message}</p>
