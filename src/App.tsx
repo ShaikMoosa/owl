@@ -8,12 +8,13 @@ import { Button } from "@/components/ui/button";
 import { OwlMark } from "./components/owl-ui";
 import ImageWorkbench from "./components/ImageWorkbench";
 import LiveCapture from "./components/LiveCapture";
+import type { CaptureMode } from "./components/LiveCapture";
 
 type Mode = { id: string; label: string; icon: LucideIcon; ready: boolean };
 
 /** Capture modes in the Owl All-In-One design. `ready` means it works today. */
 export const MODES: Mode[] = [
-  { id: "capture.area", label: "Area", icon: Crop, ready: false },
+  { id: "capture.area", label: "Area", icon: Crop, ready: true },
   { id: "capture.window", label: "Window", icon: AppWindow, ready: false },
   { id: "capture.fullscreen", label: "Fullscreen", icon: Monitor, ready: true },
   { id: "capture.scrolling", label: "Scrolling", icon: ScrollText, ready: false },
@@ -33,6 +34,7 @@ const DESTINATIONS: { view: View | null; label: string; icon: LucideIcon }[] = [
 
 export default function App() {
   const [view, setView] = useState<View>("capture");
+  const [mode, setMode] = useState<CaptureMode>("fullscreen");
 
   useEffect(() => {
     document.documentElement.classList.add("dark");
@@ -76,10 +78,11 @@ export default function App() {
               {MODES.map(({ id, label, icon: Glyph, ready }) => (
                 <Button
                   key={id}
-                  variant={ready ? "secondary" : "ghost"}
+                  variant={id === `capture.${mode}` ? "secondary" : "ghost"}
                   className="h-auto min-w-20 flex-col gap-1.5 py-2.5"
                   disabled={!ready}
-                  aria-pressed={ready}
+                  aria-pressed={ready ? id === `capture.${mode}` : undefined}
+                  onClick={() => setMode(id === "capture.area" ? "area" : "fullscreen")}
                   title={ready ? undefined : `${label} is not in this build yet`}
                 >
                   <Glyph />
@@ -87,7 +90,7 @@ export default function App() {
                 </Button>
               ))}
             </div>
-            <LiveCapture onRequested={() => setView("capture")} />
+            <LiveCapture mode={mode} onRequested={() => setView("capture")} />
           </div>
         </div>
       </main>

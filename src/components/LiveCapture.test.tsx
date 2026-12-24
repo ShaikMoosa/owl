@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
-import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture } from "../lib/bridge";
+import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {} }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, beginAreaCapture: vi.fn() }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -113,5 +113,19 @@ describe("LiveCapture", () => {
     await waitFor(() => expect(screen.getByText("Save failed: folder is read-only")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByText("Saved to C:/Pictures/Owl/Owl.png")).toBeInTheDocument());
+  });
+
+  it("opens area selection and shows the result when it arrives", async () => {
+    let deliver: (asset: Awaited<ReturnType<typeof captureAsset>>) => void = () => {};
+    const subscribeArea = vi.fn(async (captured: typeof deliver) => {
+      deliver = captured;
+      return () => {};
+    });
+    render(<LiveCapture mode="area" subscribeArea={subscribeArea} verifyImage={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Capture area" }));
+    expect(beginAreaCapture).toHaveBeenCalledWith(false, false);
+    await act(async () => deliver({ assetId: "a", rawHash: "r", outputHash: "o", width: 300, height: 200, format: "image/png" }));
+    await waitFor(() => expect(screen.getByText("Saved locally · 300 × 200")).toBeInTheDocument());
+    expect(captureAsset).not.toHaveBeenCalled();
   });
 });

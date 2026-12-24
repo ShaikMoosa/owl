@@ -15,7 +15,7 @@ use tauri::{AppHandle, Manager};
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 static ASSET_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
-fn new_asset_id() -> String {
+pub(crate) fn new_asset_id() -> String {
     let unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis())
@@ -24,11 +24,11 @@ fn new_asset_id() -> String {
     format!("cap-{unix_ms}-{sequence}")
 }
 
-fn open_store(root: PathBuf) -> Result<BlobStore, String> {
+pub(crate) fn open_store(root: PathBuf) -> Result<BlobStore, String> {
     BlobStore::open(root, MAX_CAPTURE_BLOB_BYTES).map_err(|error| error.to_string())
 }
 
-fn blob_root(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn blob_root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map(|directory| directory.join("assets"))

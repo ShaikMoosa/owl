@@ -21,6 +21,7 @@ use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
+mod area;
 mod capture_ipc;
 mod capture_service;
 mod delivery;
@@ -320,6 +321,14 @@ pub fn run() {
                 .with_handler(on_shortcut)
                 .build(),
         )
+        .manage(area::AreaSession::default())
+        .on_window_event(|window, event| {
+            // Closing the overlay any other way must still bring Owl back.
+            if window.label() == area::AREA_WINDOW && matches!(event, tauri::WindowEvent::Destroyed)
+            {
+                area::abandon(window.app_handle());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             list_actions,
             describe_action,
@@ -330,6 +339,9 @@ pub fn run() {
             capture_ipc::retry_capture,
             capture_ipc::copy_capture,
             capture_ipc::save_capture,
+            area::begin_area_capture,
+            area::area_backdrop,
+            area::finish_area_capture,
             shortcut_defaults,
             active_shortcuts,
             shortcut_conflicts,

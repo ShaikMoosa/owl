@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, copyCapture, onAction, readCapturePng, retryCapture, saveCapture } from "../lib/bridge";
+import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, readCapturePng, retryCapture, saveCapture } from "../lib/bridge";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +8,8 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 
 export const CAPTURE_LATENCY_TARGET_MS = 1500;
+
+export type CaptureMode = "area" | "fullscreen";
 
 type CaptureFailure = { message: string; raw: RawCapture | null };
 
@@ -43,11 +45,15 @@ export default function LiveCapture({
   clock = () => performance.now(),
   verifyImage = verifyCompositedImage,
   subscribe = onAction,
+  subscribeArea = onAreaResult,
+  mode = "fullscreen",
   onRequested
 }: {
   clock?: () => number;
   verifyImage?: (url: string) => Promise<void>;
   subscribe?: typeof onAction;
+  subscribeArea?: typeof onAreaResult;
+  mode?: CaptureMode;
   onRequested?: () => void;
 } = {}) {
   const [includeCursor, setIncludeCursor] = useState(false);
@@ -67,7 +73,17 @@ export default function LiveCapture({
     return run(() => captureAsset(undefined, includeCursor, hideDesktopIcons));
   }
 
-  async function run(produce: () => Promise<CaptureAsset>) {
+  async function selectArea() {
+    try {
+      // The result arrives as an event once the overlay has closed.
+      await beginAreaCapture(includeCursor, hideDesktopIcons);
+    } catch (error) {
+      setMessage(`Capture failed: ${errorMessage(error)}`);
+    }
+  }
+
+  // Latency is measured from a button press, which an area capture does not have.
+  async function run(produce: () => Promise<CaptureAsset>, timed = true) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
@@ -92,7 +108,9 @@ export default function LiveCapture({
       setOutputHash(asset.outputHash);
       pendingUrl = null;
       setMessage(
-        elapsed > CAPTURE_LATENCY_TARGET_MS
+        !timed
+          ? "Captured the selected area."
+          : elapsed > CAPTURE_LATENCY_TARGET_MS
           ? `Captured in ${elapsed.toFixed(0)} ms — above the ${CAPTURE_LATENCY_TARGET_MS} ms target.`
           : `Captured in ${elapsed.toFixed(0)} ms.`
       );
@@ -117,18 +135,39 @@ export default function LiveCapture({
   }
 
   // The subscription is made once, so it reaches the latest options through a ref.
-  const requested = useRef(() => {});
+  const requested = useRef<(kind: CaptureMode) => void>(() => {});
+  const areaDone = useRef<(produce: () => Promise<CaptureAsset>) => void>(() => {});
   useEffect(() => {
-    requested.current = () => {
+    requested.current = (kind) => {
       onRequested?.();
-      void capture();
+      void (kind === "area" ? selectArea() : capture());
+    };
+    areaDone.current = (produce) => {
+      onRequested?.();
+      void run(produce, false);
     };
   });
   useEffect(() => {
     let stop: (() => void) | undefined;
     let cancelled = false;
+    void subscribeArea(
+      (asset) => areaDone.current(() => Promise.resolve(asset)),
+      (failure) => areaDone.current(() => Promise.reject(failure))
+    ).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [subscribeArea]);
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
     void subscribe((actionId) => {
-      if (actionId === "capture.fullscreen") requested.current();
+      if (actionId === "capture.fullscreen") requested.current("fullscreen");
+      if (actionId === "capture.area") requested.current("area");
     }).then((unlisten) => {
       if (cancelled) unlisten();
       else stop = unlisten;
@@ -160,8 +199,8 @@ export default function LiveCapture({
             {option.label}
           </label>
         ))}
-        <Button className="ml-auto" size="lg" disabled={busy} onClick={() => void capture()}>
-          <Camera /> Capture fullscreen
+        <Button className="ml-auto" size="lg" disabled={busy} onClick={() => void (mode === "area" ? selectArea() : capture())}>
+          <Camera /> {mode === "area" ? "Capture area" : "Capture fullscreen"}
         </Button>
       </div>
       <Card className="flex min-h-80 items-center justify-center p-3">

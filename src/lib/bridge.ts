@@ -124,6 +124,37 @@ export async function readCapturePng(outputHash: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("read_capture_png", { outputHash });
 }
 
+/** A rectangle in the frozen image's physical pixels. */
+export type Selection = { x: number; y: number; width: number; height: number };
+
+/** Freeze the display under the cursor and open the selection overlay. */
+export async function beginAreaCapture(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("area capture requires the Owl desktop runtime");
+  return invoke<void>("begin_area_capture", { includeCursor, hideDesktopIcons });
+}
+
+export async function areaBackdrop(): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("area_backdrop");
+}
+
+/** Close the overlay; `null` cancels without capturing. */
+export async function finishAreaCapture(selection: Selection | null): Promise<void> {
+  return invoke<void>("finish_area_capture", { selection });
+}
+
+/** Results of an area capture, which finishes after the overlay has closed. */
+export async function onAreaResult(
+  captured: (asset: CaptureAsset) => void,
+  failed: (failure: unknown) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const stops = await Promise.all([
+    listen<CaptureAsset>("owl://captured", (event) => captured(event.payload)),
+    listen<unknown>("owl://capture-failed", (event) => failed(event.payload))
+  ]);
+  return () => stops.forEach((stop) => stop());
+}
+
 /** Actions requested from outside the window: global shortcuts and the tray. */
 export async function onAction(handler: (actionId: string) => void): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};

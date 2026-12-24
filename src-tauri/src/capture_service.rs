@@ -11,7 +11,7 @@ pub const MAX_CAPTURE_BLOB_BYTES: u64 = MAX_CAPTURE_PIXELS * 4;
 
 /// Why a capture did not become an asset. `raw` is set when the pixels were
 /// saved and only the processing step needs to run again.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureFailure {
     pub message: String,

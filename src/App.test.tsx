@@ -11,7 +11,7 @@ describe("Owl shell", () => {
       if (mode.ready) expect(button).toBeEnabled();
       else expect(button).toBeDisabled();
     }
-    expect(MODES.filter((mode) => mode.ready).map((mode) => mode.label)).toEqual(["Fullscreen"]);
+    expect(MODES.filter((mode) => mode.ready).map((mode) => mode.label)).toEqual(["Area", "Fullscreen"]);
   });
 
   it("disables unfinished destinations instead of pretending they open", () => {
