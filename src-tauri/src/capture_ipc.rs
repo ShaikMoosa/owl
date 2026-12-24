@@ -1,8 +1,11 @@
 //! Real Windows display capture, published to the local blob store.
-use crate::capture_service::{MAX_CAPTURE_BLOB_BYTES, publish_capture};
+use crate::capture_service::{
+    CaptureFailure, MAX_CAPTURE_BLOB_BYTES, publish_capture, retry_publish,
+};
+use crate::delivery;
 use owl_core::blob_store::BlobStore;
-use owl_core::capture_state::{CaptureAsset, CaptureMachine};
-use owl_platform_windows::{CaptureOptions, capture_display_with_options};
+use owl_core::capture_state::{CaptureAsset, CaptureMachine, RawCapture};
+use owl_platform_windows::{CaptureOptions, capture_display_with_options, clipboard};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -12,7 +15,7 @@ use tauri::{AppHandle, Manager};
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 static ASSET_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
-fn new_asset_id() -> String {
+pub(crate) fn new_asset_id() -> String {
     let unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis())
@@ -21,11 +24,11 @@ fn new_asset_id() -> String {
     format!("cap-{unix_ms}-{sequence}")
 }
 
-fn open_store(root: PathBuf) -> Result<BlobStore, String> {
+pub(crate) fn open_store(root: PathBuf) -> Result<BlobStore, String> {
     BlobStore::open(root, MAX_CAPTURE_BLOB_BYTES).map_err(|error| error.to_string())
 }
 
-fn blob_root(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn blob_root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map(|directory| directory.join("assets"))
@@ -36,7 +39,7 @@ fn capture_asset_blocking(
     root: PathBuf,
     display_id: Option<String>,
     options: CaptureOptions,
-) -> Result<CaptureAsset, String> {
+) -> Result<CaptureAsset, CaptureFailure> {
     let store = open_store(root)?;
     let started = Instant::now();
     let now_ms = move || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -74,7 +77,7 @@ pub async fn capture_asset(
     display_id: Option<String>,
     include_cursor: Option<bool>,
     hide_desktop_icons: Option<bool>,
-) -> Result<CaptureAsset, String> {
+) -> Result<CaptureAsset, CaptureFailure> {
     let root = blob_root(&app)?;
     let options = CaptureOptions {
         include_cursor: include_cursor.unwrap_or(false),
@@ -83,6 +86,64 @@ pub async fn capture_asset(
     tauri::async_runtime::spawn_blocking(move || capture_asset_blocking(root, display_id, options))
         .await
         .map_err(|error| format!("display capture task failed: {error}"))?
+}
+
+/// Re-run processing for a capture whose pixels were saved.
+#[tauri::command]
+pub async fn retry_capture(
+    app: AppHandle,
+    raw: RawCapture,
+) -> Result<CaptureAsset, CaptureFailure> {
+    let root = blob_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        retry_publish(&open_store(root)?, raw, new_asset_id())
+    })
+    .await
+    .map_err(|error| format!("capture retry task failed: {error}"))?
+}
+
+/// Put a published capture on the clipboard.
+#[tauri::command]
+pub async fn copy_capture(app: AppHandle, output_hash: String) -> Result<(), String> {
+    let root = blob_root(&app)?;
+    #[cfg(windows)]
+    let owner = app
+        .get_webview_window("main")
+        .ok_or("the Owl window is not available")?
+        .hwnd()
+        .map_err(|error| error.to_string())?
+        .0 as isize;
+    #[cfg(not(windows))]
+    let owner = 0;
+    tauri::async_runtime::spawn_blocking(move || {
+        let payload = delivery::clipboard_payload(read_png_blocking(root, output_hash)?)?;
+        clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("copy task failed: {error}"))?
+}
+
+/// Save a published capture to Pictures/Owl and return the file path.
+#[tauri::command]
+pub async fn save_capture(
+    app: AppHandle,
+    output_hash: String,
+    date: String,
+    time: String,
+) -> Result<String, String> {
+    let root = blob_root(&app)?;
+    let directory = app
+        .path()
+        .picture_dir()
+        .map_err(|error| format!("could not locate the Pictures folder: {error}"))?
+        .join("Owl");
+    tauri::async_runtime::spawn_blocking(move || {
+        let png = read_png_blocking(root, output_hash)?;
+        delivery::save_png(&directory, date, time, &png).map(|path| path.display().to_string())
+    })
+    .await
+    .map_err(|error| format!("save task failed: {error}"))?
 }
 
 /// Return the verified PNG derivative of a published capture as raw bytes.

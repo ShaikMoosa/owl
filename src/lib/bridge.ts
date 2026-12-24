@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import snapshot from "../../contracts/actions.golden.json";
 import type { ActionDescriptor, ActionSnapshot } from "../contracts/actionTypes";
@@ -96,8 +97,72 @@ export async function captureAsset(displayId?: string, includeCursor = false, hi
   return invoke<CaptureAsset>("capture_asset", { displayId: displayId ?? null, includeCursor, hideDesktopIcons });
 }
 
+/** Saved pixels whose processing still has to succeed. */
+export type RawCapture = { rawHash: string; width: number; height: number };
+
+/** Re-run processing for a capture whose pixels were saved. */
+export async function retryCapture(raw: RawCapture): Promise<CaptureAsset> {
+  if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
+  return invoke<CaptureAsset>("retry_capture", { raw });
+}
+
+/** Put a stored capture on the clipboard. */
+export async function copyCapture(outputHash: string): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("copy requires the Owl desktop runtime");
+  return invoke<void>("copy_capture", { outputHash });
+}
+
+/** Save a stored capture to the Pictures folder; resolves to the file path. */
+export async function saveCapture(outputHash: string, date: string, time: string): Promise<string> {
+  if (!isTauriRuntime()) throw new Error("save requires the Owl desktop runtime");
+  return invoke<string>("save_capture", { outputHash, date, time });
+}
+
 /** Read the lossless PNG derivative of a stored capture. */
 export async function readCapturePng(outputHash: string): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
   return invoke<ArrayBuffer>("read_capture_png", { outputHash });
+}
+
+/** A rectangle in the frozen image's physical pixels. */
+export type Selection = { x: number; y: number; width: number; height: number };
+
+/** Freeze the display under the cursor and open the selection overlay. */
+export async function beginAreaCapture(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("area capture requires the Owl desktop runtime");
+  return invoke<void>("begin_area_capture", { includeCursor, hideDesktopIcons });
+}
+
+export async function areaBackdrop(): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("area_backdrop");
+}
+
+/** Close the overlay; `null` cancels without capturing. */
+export async function finishAreaCapture(selection: Selection | null): Promise<void> {
+  return invoke<void>("finish_area_capture", { selection });
+}
+
+/** Bring the Owl window forward. */
+export async function showWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("show_window");
+}
+
+/** Results of an area capture, which finishes after the overlay has closed. */
+export async function onAreaResult(
+  captured: (asset: CaptureAsset) => void,
+  failed: (failure: unknown) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const stops = await Promise.all([
+    listen<CaptureAsset>("owl://captured", (event) => captured(event.payload)),
+    listen<unknown>("owl://capture-failed", (event) => failed(event.payload))
+  ]);
+  return () => stops.forEach((stop) => stop());
+}
+
+/** Actions requested from outside the window: global shortcuts and the tray. */
+export async function onAction(handler: (actionId: string) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("owl://action", (event) => handler(event.payload));
 }

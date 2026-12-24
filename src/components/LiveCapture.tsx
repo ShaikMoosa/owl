@@ -1,11 +1,25 @@
-import { useEffect, useState } from "react";
-import { captureAsset, readCapturePng } from "../lib/bridge";
-import { Button, Icon, SectionLabel } from "./ui";
+import { useEffect, useRef, useState } from "react";
+import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
+import type { CaptureAsset, RawCapture } from "../lib/bridge";
+import { Camera } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export const CAPTURE_LATENCY_TARGET_MS = 1500;
 
+export type CaptureMode = "area" | "fullscreen";
+
+type CaptureFailure = { message: string; raw: RawCapture | null };
+
+/** Native capture failures arrive as plain objects, not Error instances. */
+function isCaptureFailure(error: unknown): error is CaptureFailure {
+  return typeof error === "object" && error !== null && "raw" in error && "message" in error;
+}
+
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return error instanceof Error || isCaptureFailure(error) ? error.message : String(error);
 }
 async function verifyCompositedImage(url: string): Promise<void> {
   const image = new Image();
@@ -17,32 +31,82 @@ async function verifyCompositedImage(url: string): Promise<void> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
+/** Local date and time, safe to use in a file name. */
+function fileStamp(now: Date): [string, string] {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return [
+    `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
+    `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`
+  ];
+}
+
 /** Real Windows desktop capture with preview, cursor toggle and local timing. */
 export default function LiveCapture({
   clock = () => performance.now(),
-  verifyImage = verifyCompositedImage
-}: { clock?: () => number; verifyImage?: (url: string) => Promise<void> } = {}) {
+  verifyImage = verifyCompositedImage,
+  subscribe = onAction,
+  subscribeArea = onAreaResult,
+  reveal = showWindow,
+  mode = "fullscreen",
+  onRequested
+}: {
+  clock?: () => number;
+  verifyImage?: (url: string) => Promise<void>;
+  subscribe?: typeof onAction;
+  subscribeArea?: typeof onAreaResult;
+  reveal?: typeof showWindow;
+  mode?: CaptureMode;
+  onRequested?: () => void;
+} = {}) {
   const [includeCursor, setIncludeCursor] = useState(false);
   const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
   const [busy, setBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [savedSize, setSavedSize] = useState<string | null>(null);
   const [message, setMessage] = useState("Ready to capture the display under the cursor.");
+  const inFlight = useRef(false);
+  // An area result that arrived while another capture was still processing.
+  const waiting = useRef<(() => Promise<CaptureAsset>) | null>(null);
+  const [retry, setRetry] = useState<RawCapture | null>(null);
+  const [outputHash, setOutputHash] = useState<string | null>(null);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  async function capture() {
+  function capture(fromOutside = false) {
+    return run(() => captureAsset(undefined, includeCursor, hideDesktopIcons), { fromOutside });
+  }
+
+  async function selectArea() {
+    try {
+      // The result arrives as an event once the overlay has closed.
+      await beginAreaCapture(includeCursor, hideDesktopIcons);
+    } catch (error) {
+      setMessage(`Capture failed: ${errorMessage(error)}`);
+      await reveal().catch(() => {});
+    }
+  }
+
+  // Latency is measured from a button press, which an area capture does not have.
+  async function run(
+    produce: () => Promise<CaptureAsset>,
+    // `fromOutside`: asked for by shortcut or tray, so Owl may be hidden.
+    { timed = true, fromOutside = false } = {}
+  ) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setPreviewUrl(null);
-    setLatencyMs(null);
     setSavedSize(null);
+    setRetry(null);
+    setOutputHash(null);
     const started = clock();
     let pendingUrl: string | null = null;
     let saved = false;
     try {
-      const asset = await captureAsset(undefined, includeCursor, hideDesktopIcons);
+      // Shown only once the pixels are taken, so Owl is not in the shot. A
+      // hidden window gets no redraw, which the preview check waits for.
+      const asset = await produce().finally(() => (fromOutside ? reveal().catch(() => {}) : undefined));
       // The capture is on disk from here on, even if the preview fails.
       saved = true;
       setSavedSize(`${asset.width} × ${asset.height}`);
@@ -52,53 +116,139 @@ export default function LiveCapture({
       await verifyImage(pendingUrl);
       const elapsed = clock() - started;
       setPreviewUrl(pendingUrl);
+      setOutputHash(asset.outputHash);
       pendingUrl = null;
-      setLatencyMs(elapsed);
       setMessage(
-        elapsed > CAPTURE_LATENCY_TARGET_MS
+        !timed
+          ? "Captured the selected area."
+          : elapsed > CAPTURE_LATENCY_TARGET_MS
           ? `Captured in ${elapsed.toFixed(0)} ms — above the ${CAPTURE_LATENCY_TARGET_MS} ms target.`
           : `Captured in ${elapsed.toFixed(0)} ms.`
       );
     } catch (error) {
       if (pendingUrl) URL.revokeObjectURL(pendingUrl);
       setPreviewUrl(null);
-      setLatencyMs(null);
+        if (isCaptureFailure(error)) setRetry(error.raw);
       const outcome = saved ? "Capture saved, but the preview failed" : "Capture failed";
       setMessage(`${outcome}: ${errorMessage(error)}`);
     } finally {
+      inFlight.current = false;
       setBusy(false);
+      const next = waiting.current;
+      waiting.current = null;
+      if (next) areaDone.current(next);
     }
   }
 
+  async function deliver(label: string, action: () => Promise<string>) {
+    try {
+      setMessage(await action());
+    } catch (error) {
+      setMessage(`${label} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  // The subscription is made once, so it reaches the latest options through a ref.
+  const requested = useRef<(kind: CaptureMode) => void>(() => {});
+  const areaDone = useRef<(produce: () => Promise<CaptureAsset>) => void>(() => {});
+  useEffect(() => {
+    requested.current = (kind) => {
+      onRequested?.();
+      void (kind === "area" ? selectArea() : capture(true));
+    };
+    areaDone.current = (produce) => {
+      onRequested?.();
+      if (inFlight.current) waiting.current = produce;
+      else void run(produce, { timed: false });
+    };
+  });
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void subscribeArea(
+      (asset) => areaDone.current(() => Promise.resolve(asset)),
+      (failure) => areaDone.current(() => Promise.reject(failure))
+    ).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [subscribeArea]);
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void subscribe((actionId) => {
+      if (actionId === "capture.fullscreen") requested.current("fullscreen");
+      if (actionId === "capture.area") requested.current("area");
+    }).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [subscribe]);
+
+  const options = [
+    { label: "Include mouse cursor", checked: includeCursor, set: setIncludeCursor },
+    { label: "Hide desktop icons", checked: hideDesktopIcons, set: setHideDesktopIcons }
+  ];
+
   return (
-    <section className="info-card" aria-labelledby="live-capture-title">
-      <div className="card-heading">
-        <div>
-          <SectionLabel>LIVE WINDOWS CAPTURE</SectionLabel>
-          <h2 id="live-capture-title">Capture the desktop for real.</h2>
-        </div>
-        <Icon name="camera" />
+    <section className="flex flex-col gap-3" aria-label="Fullscreen capture">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        {options.map((option) => (
+          <label key={option.label} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              nativeButton
+              render={<button type="button" />}
+              checked={option.checked}
+              disabled={busy}
+              aria-label={option.label}
+              onCheckedChange={(checked) => option.set(checked)}
+            />
+            {option.label}
+          </label>
+        ))}
+        <Button className="ml-auto" size="lg" disabled={busy} onClick={() => void (mode === "area" ? selectArea() : capture())}>
+          <Camera /> {mode === "area" ? "Capture area" : "Capture fullscreen"}
+        </Button>
       </div>
-      <p>Captures the physical pixels of the display under your cursor through the native Rust command.</p>
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", margin: "14px 0" }}>
-        <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={includeCursor} disabled={busy} aria-label="Include mouse cursor" onChange={(event) => setIncludeCursor(event.target.checked)} />
-          <span>Include mouse cursor</span>
-        </label>
-        <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={hideDesktopIcons} disabled={busy} aria-label="Hide desktop icons" onChange={(event) => setHideDesktopIcons(event.target.checked)} />
-          <span>Hide desktop icons</span>
-        </label>
-        <Button variant="primary" disabled={busy} onClick={() => void capture()} icon={<Icon name="camera" size={16} />}>Capture fullscreen</Button>
-        {savedSize !== null && <span>Saved locally · {savedSize}</span>}
-        {latencyMs !== null && <span>Measured locally: {latencyMs.toFixed(0)} ms</span>}
+      <Card className="flex min-h-80 items-center justify-center p-3">
+        {previewUrl ? (
+          <img src={previewUrl} alt="Latest desktop capture" className="max-h-[60vh] max-w-full rounded-lg object-contain" />
+        ) : (
+          <p className="text-sm text-muted-foreground">No capture yet.</p>
+        )}
+      </Card>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        {outputHash !== null && !busy && (
+          <>
+            <Button variant="outline" size="sm" onClick={() => void deliver("Copy", async () => {
+              await copyCapture(outputHash);
+              return "Copied to the clipboard.";
+            })}>
+              Copy
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void deliver("Save", async () =>
+              `Saved to ${await saveCapture(outputHash, ...fileStamp(new Date()))}`
+            )}>
+              Save
+            </Button>
+          </>
+        )}
+        <p aria-live="polite">{busy ? "Capturing desktop…" : message}</p>
+        {retry !== null && (
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => retryCapture(retry))}>
+            Retry processing
+          </Button>
+        )}
+        {savedSize !== null && <Badge variant="secondary" className="ml-auto">Saved locally · {savedSize}</Badge>}
       </div>
-      <p aria-live="polite">{busy ? "Capturing desktop…" : message}</p>
-      {previewUrl ? (
-        <img src={previewUrl} alt="Latest desktop capture" style={{ display: "block", maxWidth: "100%", marginTop: 12, borderRadius: 12 }} />
-      ) : (
-        <p>No real capture loaded yet.</p>
-      )}
     </section>
   );
 }
