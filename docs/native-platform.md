@@ -29,14 +29,19 @@ engine ticket.
   provides an all-or-nothing `ShortcutManager` with rollback/suspend.
 - The Tauri adapter registers the canonical defaults through
   `tauri-plugin-global-shortcut`, maps Pressed events back to action ids, and
-  exposes `shortcut_defaults`, `active_shortcuts`, and `apply_shortcuts`.
-  Registration failure returns a human-readable "in use by another
-  application" message and restores the previous set.
+  exposes `shortcut_defaults`, `active_shortcuts`, `shortcut_conflicts`, and
+  `apply_shortcuts`.
+- Overlay and preferences accelerators (`Ctrl+S`, `Ctrl+Shift+P`, `Ctrl+,`) are
+  not registered system-wide. No window handles them yet.
+- At startup every default the OS accepts is registered; refused ones are
+  logged and listed by `shortcut_conflicts` (action id, accelerator, reason).
+- `apply_shortcuts` stays all-or-nothing: a refusal returns a human-readable
+  error and restores the previous set and conflict list.
 - Rendering/shortcut recording UI is tracked by PRF-03; the backend contract is
   ready for it.
 
 Tests cover normalization, duplicates, disabled actions, rebind/reset/suspend,
-and backend conflict rollback.
+partial startup registration and backend conflict rollback.
 
 ## Settings — PLT-06
 
