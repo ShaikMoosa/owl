@@ -736,7 +736,7 @@ mod tests {
                     .expect("desktop icon hide/restore probe failed")
                     .expect("visible desktop icon view must be found");
             assert!(
-                !hidden_while_guard_active,
+                hidden_while_guard_active,
                 "visible desktop icons should be hidden"
             );
             assert!(
