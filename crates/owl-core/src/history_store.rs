@@ -229,11 +229,18 @@ impl HistoryStore {
 pub fn set_aside(path: &Path, now_ms: u64) -> Result<PathBuf, HistoryError> {
     let kept = path.with_extension(format!("damaged-{now_ms}.db"));
     std::fs::rename(path, &kept)?;
-    for suffix in ["-wal", "-shm"] {
-        let mut side = path.as_os_str().to_owned();
-        side.push(suffix);
-        let _ = std::fs::remove_file(side);
+    let beside = |file: &Path, suffix: &str| {
+        let mut name = file.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    // The write-ahead log may hold recent entries: it stays with the copy.
+    match std::fs::rename(beside(path, "-wal"), beside(&kept, "-wal")) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
     }
+    // The shared-memory index is rebuilt from the other two.
+    let _ = std::fs::remove_file(beside(path, "-shm"));
     Ok(kept)
 }
 
@@ -395,5 +402,20 @@ mod tests {
             HistoryStore::open(&path),
             Err(HistoryError::TooNew(99))
         ));
+    }
+
+    #[test]
+    fn setting_aside_keeps_the_recent_changes_file() {
+        let dir = temp();
+        let path = dir.path().join("history.db");
+        std::fs::write(&path, "damaged").unwrap();
+        std::fs::write(dir.path().join("history.db-wal"), "recent").unwrap();
+
+        let kept = set_aside(&path, 42).unwrap();
+
+        let mut wal = kept.into_os_string();
+        wal.push("-wal");
+        assert_eq!(std::fs::read_to_string(wal).unwrap(), "recent");
+        assert!(!dir.path().join("history.db-wal").exists());
     }
 }

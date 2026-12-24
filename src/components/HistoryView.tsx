@@ -42,8 +42,8 @@ function toFailure(error: unknown): Failure {
 }
 
 /** Load PNG bytes into an object URL that is released with the component. */
-function usePng(load: (() => Promise<ArrayBuffer>) | null, key: string): string | null {
-  const [loaded, setLoaded] = useState<{ key: string; url: string } | null>(null);
+function usePng(load: (() => Promise<ArrayBuffer>) | null, key: string) {
+  const [loaded, setLoaded] = useState<{ key: string; url: string | null; error: string | null } | null>(null);
   const loader = useRef(load);
   useEffect(() => {
     loader.current = load;
@@ -57,16 +57,18 @@ function usePng(load: (() => Promise<ArrayBuffer>) | null, key: string): string 
       (bytes) => {
         if (cancelled) return;
         url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
-        setLoaded({ key, url });
+        setLoaded({ key, url, error: null });
       },
-      () => {}
+      (error) => {
+        if (!cancelled) setLoaded({ key, url: null, error: toFailure(error).message });
+      }
     );
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
   }, [key, wanted]);
-  return loaded?.key === key ? loaded.url : null;
+  return loaded?.key === key ? loaded : { url: null, error: null };
 }
 
 /** A thumbnail is requested only once its card has been scrolled near. */
@@ -83,10 +85,11 @@ function Thumbnail({ assetId, load }: { assetId: string; load: HistoryApi["thumb
     observer.observe(element);
     return () => observer.disconnect();
   }, [near]);
-  const url = usePng(near ? () => load(assetId) : null, assetId);
+  const { url, error } = usePng(near ? () => load(assetId) : null, assetId);
   return (
     <span ref={holder} className="flex h-28 w-full items-center justify-center overflow-hidden rounded-md bg-muted">
       {url && <img src={url} alt="" className="max-h-full max-w-full object-contain" />}
+      {error && <span className="text-xs text-muted-foreground">No preview</span>}
     </span>
   );
 }
@@ -206,7 +209,10 @@ export default function HistoryView({
         </Button>
       </div>
 
-      <p aria-live="polite" className="text-xs text-muted-foreground">{message}</p>
+      {/* With nothing selected, results show here and stay in view. */}
+      <p aria-live="polite" className="sticky top-0 bg-background text-xs text-muted-foreground">
+        {selected ? "" : message}
+      </p>
 
       <div className={selected ? "grid grid-cols-[minmax(0,1fr)_minmax(14rem,24rem)] gap-4" : undefined}>
         <div className="flex min-w-0 flex-col gap-4">
@@ -251,7 +257,8 @@ export default function HistoryView({
         {selected && (
           // Beside the list and sticky, so it is in view wherever the card is.
           <Card role="region" aria-label="Selected capture details" className="sticky top-0 flex flex-col items-center gap-3 self-start p-3">
-            {preview && <img src={preview} alt="Selected capture" className="max-h-[60vh] max-w-full rounded-lg object-contain" />}
+            {preview.url && <img src={preview.url} alt="Selected capture" className="max-h-[60vh] max-w-full rounded-lg object-contain" />}
+            {preview.error && <p role="alert" className="text-sm">This capture could not be loaded: {preview.error}</p>}
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span>{selected.width} × {selected.height}</span>
               <Button variant="outline" size="sm" onClick={() => void act("Copy", async () => {
@@ -274,6 +281,7 @@ export default function HistoryView({
                 <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>Delete</Button>
               )}
             </div>
+            <p aria-live="polite" className="text-xs text-muted-foreground">{message}</p>
           </Card>
         )}
       </div>

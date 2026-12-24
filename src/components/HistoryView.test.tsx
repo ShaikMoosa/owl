@@ -97,4 +97,25 @@ describe("HistoryView", () => {
     expect(await screen.findByText("No captures yet.")).toBeInTheDocument();
     expect(api.reset).toHaveBeenCalled();
   });
+
+  it("reports the result of an action beside its button", async () => {
+    render(<HistoryView api={fakeApi()} />);
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    fireEvent.click(cards()[0]);
+    const panel = screen.getByRole("region", { name: "Selected capture details" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
+    expect(await within(panel).findByText("Saved to C:/Pictures/Owl/Owl.png")).toBeInTheDocument();
+  });
+
+  it("says why a capture cannot be shown", async () => {
+    const api = fakeApi({
+      thumbnail: vi.fn(async () => Promise.reject({ message: "blob missing" })),
+      open: vi.fn(async () => Promise.reject("file is corrupt"))
+    });
+    render(<HistoryView api={api} />);
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    expect(await screen.findAllByText("No preview")).toHaveLength(2);
+    fireEvent.click(cards()[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("file is corrupt");
+  });
 });

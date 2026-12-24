@@ -2,7 +2,7 @@
 //! rectangle, and publish the cropped pixels.
 use crate::capture_ipc::{blob_root, new_asset_id, open_store};
 use crate::capture_service::{CaptureFailure, publish_capture};
-use crate::history_commands::Library;
+use crate::history_commands::{Library, warn_unrecorded};
 use crate::show_main;
 use owl_core::capture_state::{CaptureAsset, CaptureMachine};
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
@@ -212,9 +212,10 @@ fn publish_selection(
         .begin_selection(now_ms())
         .and_then(|()| machine.confirm_selection(now_ms()))
         .map_err(|error| error.to_string())?;
-    let asset = publish_capture(&store, &mut machine, image, new_asset_id(), &now_ms)?;
-    Library::of(app)?.record(&asset);
-    Ok(asset)
+    Library::of(app)?.publish(
+        |message| warn_unrecorded(app, message),
+        || publish_capture(&store, &mut machine, image, new_asset_id(), &now_ms),
+    )
 }
 
 /// Close the overlay. With a selection, publish it and tell the main window.

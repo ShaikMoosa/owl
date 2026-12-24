@@ -6,12 +6,24 @@ use owl_core::derivative_cache::{CacheKey, DerivativeCache};
 use owl_core::history_store::{HistoryError, HistoryRecord, HistoryStore, set_aside};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::ipc::Response;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const THUMBNAIL_EDGE: u32 = 320;
 const CACHE_QUOTA_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Captures publish together; a delete runs alone. Otherwise a delete could
+/// remove files an identical capture has just stored but not yet recorded.
+static FILES: RwLock<()> = RwLock::new(());
+
+/// Tell the window that a saved capture is missing from History.
+pub fn warn_unrecorded(app: &AppHandle, message: String) {
+    if let Err(error) = app.emit("owl://history-failed", message) {
+        eprintln!("OWL_HISTORY_WARNING {error}");
+    }
+}
 
 /// What the History screen needs to know about a failure.
 #[derive(Debug, Serialize)]
@@ -74,14 +86,26 @@ impl Library {
         Ok(HistoryStore::open(&self.database)?)
     }
 
-    /// Add a capture to history. The capture is already safe on disk, so a
-    /// failure here is logged and the History screen reports the database.
-    pub fn record(&self, asset: &CaptureAsset) {
-        let outcome =
-            HistoryStore::open(&self.database).and_then(|mut store| store.record(asset, now_ms()));
-        if let Err(error) = outcome {
-            eprintln!("OWL_HISTORY_WARNING {error}");
+    /// Add a capture to history.
+    pub fn record(&self, asset: &CaptureAsset) -> Result<(), HistoryFailure> {
+        Ok(self.open()?.record(asset, now_ms())?)
+    }
+
+    /// Store a capture's files and add it to history as one step. The capture
+    /// is safe once stored, so a history failure is passed to `warn` and the
+    /// capture still succeeds.
+    pub fn publish<E>(
+        &self,
+        warn: impl FnOnce(String),
+        work: impl FnOnce() -> Result<CaptureAsset, E>,
+    ) -> Result<CaptureAsset, E> {
+        let _files = FILES.read().unwrap_or_else(PoisonError::into_inner);
+        let asset = work()?;
+        if let Err(failure) = self.record(&asset) {
+            eprintln!("OWL_HISTORY_WARNING {}", failure.message);
+            warn(failure.message);
         }
+        Ok(asset)
     }
 
     pub fn list(&self) -> Result<Vec<HistoryRecord>, HistoryFailure> {
@@ -95,6 +119,7 @@ impl Library {
     /// Delete an entry and the files no other capture uses. Files the user
     /// saved elsewhere are theirs and stay.
     pub fn delete(&self, asset_id: &str) -> Result<(), HistoryFailure> {
+        let _files = FILES.write().unwrap_or_else(PoisonError::into_inner);
         let blobs = self.blobs()?;
         let thumbnails = self.thumbnails()?;
         self.open()?.delete(asset_id, |released| {
@@ -226,7 +251,7 @@ mod tests {
         };
         let store = library.blobs().unwrap();
         let asset = publish_capture(&store, &mut machine, image, id.into(), &|| 1).unwrap();
-        library.record(&asset);
+        library.record(&asset).unwrap();
         asset
     }
 
@@ -318,5 +343,64 @@ mod tests {
         library.delete("a").unwrap();
         assert!(!raw.exists() && !output.exists());
         assert!(library.list().unwrap().is_empty());
+    }
+
+    fn publish(library: &Library, id: &str) -> CaptureAsset {
+        let mut machine = CaptureMachine::new(0);
+        machine.begin_selection(0).unwrap();
+        machine.confirm_selection(0).unwrap();
+        let image = CapturedImage {
+            width: 8,
+            height: 8,
+            rgba: vec![7; 8 * 8 * 4],
+        };
+        let store = library.blobs().unwrap();
+        publish_capture(&store, &mut machine, image, id.into(), &|| 1).unwrap()
+    }
+
+    #[test]
+    fn a_capture_history_cannot_record_is_reported_and_kept() {
+        let (_root, library) = temp_library();
+        std::fs::write(&library.database, "not a database\n".repeat(64)).unwrap();
+        let mut warning = None;
+
+        let asset = library
+            .publish(
+                |message| warning = Some(message),
+                || Ok::<_, ()>(publish(&library, "a")),
+            )
+            .unwrap();
+
+        assert!(warning.unwrap().contains("damaged"));
+        assert!(library.blobs().unwrap().verify(&asset.raw_hash).is_ok());
+    }
+
+    #[test]
+    fn a_delete_waits_for_an_identical_capture_being_published() {
+        let (_root, library) = temp_library();
+        library.record(&publish(&library, "old")).unwrap();
+        let (stored, when_stored) = std::sync::mpsc::channel();
+
+        let asset = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                library.publish(
+                    |message| panic!("{message}"),
+                    || {
+                        // Same pixels as "old": the files are already there.
+                        let asset = publish(&library, "new");
+                        stored.send(()).unwrap();
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        Ok::<_, ()>(asset)
+                    },
+                )
+            });
+            when_stored.recv().unwrap();
+            library.delete("old").unwrap();
+            worker.join().unwrap().unwrap()
+        });
+
+        let blobs = library.blobs().unwrap();
+        assert!(blobs.verify(&asset.raw_hash).is_ok());
+        assert!(blobs.verify(&asset.output_hash).is_ok());
     }
 }

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
 import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, beginAreaCapture: vi.fn(), showWindow: vi.fn(async () => {}) }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), showWindow: vi.fn(async () => {}) }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -173,6 +173,20 @@ describe("LiveCapture", () => {
     await act(async () => finishPreview());
     await waitFor(() => expect(screen.getByText("Saved locally · 300 × 200")).toBeInTheDocument());
     expect(readCapturePng).toHaveBeenLastCalledWith("o2");
+  });
+
+  it("says when a capture could not be added to History", async () => {
+    let report: (message: string) => void = () => {};
+    const subscribeHistory = async (handler: (message: string) => void) => {
+      report = handler;
+      return () => {};
+    };
+    render(<LiveCapture subscribeHistory={subscribeHistory} verifyImage={async () => {}} />);
+    await act(async () => report("the history database is damaged"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Not added to History: the history database is damaged");
+    fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => {});
   });
 });
 

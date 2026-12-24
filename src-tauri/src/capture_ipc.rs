@@ -3,7 +3,7 @@ use crate::capture_service::{
     CaptureFailure, MAX_CAPTURE_BLOB_BYTES, publish_capture, retry_publish,
 };
 use crate::delivery;
-use crate::history_commands::Library;
+use crate::history_commands::{Library, warn_unrecorded};
 use owl_core::blob_store::BlobStore;
 use owl_core::capture_state::{CaptureAsset, CaptureMachine, RawCapture};
 use owl_platform_windows::{CaptureOptions, capture_display_with_options, clipboard};
@@ -86,7 +86,10 @@ pub async fn capture_asset(
     };
     let library = Library::of(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        capture_asset_blocking(root, display_id, options).inspect(|asset| library.record(asset))
+        library.publish(
+            |message| warn_unrecorded(&app, message),
+            || capture_asset_blocking(root, display_id, options),
+        )
     })
     .await
     .map_err(|error| format!("display capture task failed: {error}"))?
@@ -101,8 +104,10 @@ pub async fn retry_capture(
     let root = blob_root(&app)?;
     let library = Library::of(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        retry_publish(&open_store(root)?, raw, new_asset_id())
-            .inspect(|asset| library.record(asset))
+        library.publish(
+            |message| warn_unrecorded(&app, message),
+            || retry_publish(&open_store(root)?, raw, new_asset_id()),
+        )
     })
     .await
     .map_err(|error| format!("capture retry task failed: {error}"))?

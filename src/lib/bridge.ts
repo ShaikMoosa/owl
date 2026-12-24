@@ -161,6 +161,12 @@ export async function onAreaResult(
   return () => stops.forEach((stop) => stop());
 }
 
+/** A capture was saved but could not be added to History. */
+export async function onHistoryFailed(handler: (message: string) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("owl://history-failed", (event) => handler(event.payload));
+}
+
 /** One capture in history. */
 export type HistoryEntry = CaptureAsset & { createdAtMs: number; pinned: boolean };
 
