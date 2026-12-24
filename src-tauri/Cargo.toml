@@ -21,3 +21,6 @@ serde.workspace = true
 serde_json.workspace = true
 owl-core = { path = "../crates/owl-core" }
 owl-platform-windows = { path = "../crates/owl-platform-windows" }
+
+[dev-dependencies]
+tempfile = "3.27.0"
