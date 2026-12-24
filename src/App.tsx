@@ -9,6 +9,7 @@ import { OwlMark } from "./components/owl-ui";
 import ImageWorkbench from "./components/ImageWorkbench";
 import HistoryView from "./components/HistoryView";
 import LiveCapture from "./components/LiveCapture";
+import { onAction, showWindow } from "./lib/bridge";
 import type { CaptureMode } from "./components/LiveCapture";
 
 type Mode = { id: string; label: string; icon: LucideIcon; ready: boolean };
@@ -33,7 +34,7 @@ const DESTINATIONS: { view: View | null; label: string; icon: LucideIcon }[] = [
   { view: null, label: "Studio", icon: Video }
 ];
 
-export default function App() {
+export default function App({ subscribe = onAction }: { subscribe?: typeof onAction } = {}) {
   const [view, setView] = useState<View>("capture");
   const [mode, setMode] = useState<CaptureMode>("fullscreen");
   // Kept here so the filter lasts for the session.
@@ -42,6 +43,24 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.add("dark");
   }, []);
+
+  // Asked for from the tray or by shortcut; capture actions are LiveCapture's.
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void subscribe((actionId) => {
+      if (actionId !== "history.open") return;
+      setView("history");
+      void showWindow().catch(() => {});
+    }).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [subscribe]);
 
   return (
     <div className="grid h-screen grid-cols-[13rem_minmax(0,1fr)] bg-background text-foreground">

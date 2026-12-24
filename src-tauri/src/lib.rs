@@ -253,12 +253,24 @@ fn handle_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
     }
 }
 
+/// Actions that do something in this build. The tray shows the rest as
+/// unavailable.
+fn in_this_build(id: &str) -> bool {
+    matches!(
+        id,
+        "capture.area" | "capture.fullscreen" | "history.open" | "overlay.hide" | "app.quit"
+    )
+}
+
 /// Tray label. The tray works without a focused window, so it only shows
 /// shortcuts that are registered system-wide.
 fn menu_label(id: &str) -> String {
     let Some(action) = find(id) else {
         return id.to_string();
     };
+    if !in_this_build(id) {
+        return format!("{} (not in this build)", action.label);
+    }
     match default_bindings()
         .into_iter()
         .find(|binding| binding.action_id == id)
@@ -270,7 +282,9 @@ fn menu_label(id: &str) -> String {
 }
 
 fn menu_item<R: Runtime>(app: &AppHandle<R>, id: &str) -> tauri::Result<MenuItem<R>> {
-    MenuItemBuilder::with_id(id, menu_label(id)).build(app)
+    MenuItemBuilder::with_id(id, menu_label(id))
+        .enabled(in_this_build(id))
+        .build(app)
 }
 
 fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -418,8 +432,34 @@ mod tests {
 
     #[test]
     fn tray_labels_only_advertise_system_wide_shortcuts() {
-        assert_eq!(menu_label("settings.open"), "Open Owl settings");
+        assert_eq!(
+            menu_label("settings.open"),
+            "Open Owl settings (not in this build)"
+        );
         assert!(menu_label("history.open").ends_with("\tCtrl+Alt+H"));
+    }
+
+    #[test]
+    fn only_working_actions_are_offered_in_the_tray() {
+        let working: Vec<_> = registry()
+            .iter()
+            .filter(|action| in_this_build(action.id))
+            .map(|action| action.id)
+            .collect();
+        assert_eq!(
+            working,
+            [
+                "capture.area",
+                "capture.fullscreen",
+                "history.open",
+                "overlay.hide",
+                "app.quit"
+            ]
+        );
+        assert_eq!(
+            menu_label("capture.window"),
+            "Capture window (not in this build)"
+        );
     }
 
     #[test]
