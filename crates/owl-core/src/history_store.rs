@@ -4,10 +4,15 @@ use crate::capture_state::CaptureAsset;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use thiserror::Error;
 
 const SCHEMA_VERSION: u32 = 1;
+
+/// Switching a new database to WAL fails at once instead of waiting when
+/// another connection is doing the same, so this process opens one at a time.
+static OPENING: Mutex<()> = Mutex::new(());
 
 /// Migration 001. Deleting an asset removes everything that describes it.
 const SCHEMA: &str = "
@@ -95,6 +100,7 @@ impl HistoryStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let _opening = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         // Read the version first: a newer or damaged file must not be changed.
@@ -104,15 +110,18 @@ impl HistoryStore {
         }
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
-        // Immediate, so two connections cannot both run the migration.
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: u32 =
-            transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version == 0 {
-            transaction.execute_batch(SCHEMA)?;
-            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            // Immediate, so two processes cannot both run the migration.
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let version: u32 =
+                transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if version == 0 {
+                transaction.execute_batch(SCHEMA)?;
+                transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            transaction.commit()?;
         }
-        transaction.commit()?;
         Ok(Self { connection })
     }
 
@@ -303,6 +312,30 @@ mod tests {
             .query_row("SELECT count(*) FROM assets", [], |row| row.get(0))
             .unwrap();
         assert_eq!(assets, 0);
+    }
+
+    #[test]
+    fn opening_while_another_capture_is_recorded_does_not_fail() {
+        for _ in 0..20 {
+            let dir = temp();
+            let path = dir.path().join("history.db");
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = (0..8)
+                    .map(|n| {
+                        let path = &path;
+                        scope.spawn(move || {
+                            let mut store = HistoryStore::open(path)?;
+                            store.record(&asset(&n.to_string(), "r", "o"), n)?;
+                            store.list().map(drop)
+                        })
+                    })
+                    .collect();
+                for worker in workers {
+                    worker.join().unwrap().unwrap();
+                }
+            });
+            assert_eq!(ids(&HistoryStore::open(&path).unwrap()).len(), 8);
+        }
     }
 
     #[test]
