@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
-import { captureAsset, readCapturePng, retryCapture } from "../lib/bridge";
+import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), onAction: async () => () => {} }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {} }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -98,5 +98,20 @@ describe("LiveCapture", () => {
     expect(retryCapture).toHaveBeenCalledWith(raw);
     expect(captureAsset).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Retry processing" })).not.toBeInTheDocument();
+  });
+
+  it("copies and saves the capture, reporting each result", async () => {
+    vi.mocked(copyCapture).mockResolvedValue(undefined);
+    vi.mocked(saveCapture).mockRejectedValueOnce("folder is read-only").mockResolvedValue("C:/Pictures/Owl/Owl.png");
+    render(<LiveCapture verifyImage={vi.fn().mockResolvedValue(undefined)} />);
+    expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(screen.getByText("Copied to the clipboard.")).toBeInTheDocument());
+    expect(copyCapture).toHaveBeenCalledWith("out");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByText("Save failed: folder is read-only")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByText("Saved to C:/Pictures/Owl/Owl.png")).toBeInTheDocument());
   });
 });

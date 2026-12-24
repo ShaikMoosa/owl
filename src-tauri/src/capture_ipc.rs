@@ -2,9 +2,10 @@
 use crate::capture_service::{
     CaptureFailure, MAX_CAPTURE_BLOB_BYTES, publish_capture, retry_publish,
 };
+use crate::delivery;
 use owl_core::blob_store::BlobStore;
 use owl_core::capture_state::{CaptureAsset, CaptureMachine, RawCapture};
-use owl_platform_windows::{CaptureOptions, capture_display_with_options};
+use owl_platform_windows::{CaptureOptions, capture_display_with_options, clipboard};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -99,6 +100,50 @@ pub async fn retry_capture(
     })
     .await
     .map_err(|error| format!("capture retry task failed: {error}"))?
+}
+
+/// Put a published capture on the clipboard.
+#[tauri::command]
+pub async fn copy_capture(app: AppHandle, output_hash: String) -> Result<(), String> {
+    let root = blob_root(&app)?;
+    #[cfg(windows)]
+    let owner = app
+        .get_webview_window("main")
+        .ok_or("the Owl window is not available")?
+        .hwnd()
+        .map_err(|error| error.to_string())?
+        .0 as isize;
+    #[cfg(not(windows))]
+    let owner = 0;
+    tauri::async_runtime::spawn_blocking(move || {
+        let payload = delivery::clipboard_payload(read_png_blocking(root, output_hash)?)?;
+        clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("copy task failed: {error}"))?
+}
+
+/// Save a published capture to Pictures/Owl and return the file path.
+#[tauri::command]
+pub async fn save_capture(
+    app: AppHandle,
+    output_hash: String,
+    date: String,
+    time: String,
+) -> Result<String, String> {
+    let root = blob_root(&app)?;
+    let directory = app
+        .path()
+        .picture_dir()
+        .map_err(|error| format!("could not locate the Pictures folder: {error}"))?
+        .join("Owl");
+    tauri::async_runtime::spawn_blocking(move || {
+        let png = read_png_blocking(root, output_hash)?;
+        delivery::save_png(&directory, date, time, &png).map(|path| path.display().to_string())
+    })
+    .await
+    .map_err(|error| format!("save task failed: {error}"))?
 }
 
 /// Return the verified PNG derivative of a published capture as raw bytes.

@@ -23,6 +23,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, S
 
 mod capture_ipc;
 mod capture_service;
+mod delivery;
 mod media_ipc;
 
 struct TauriHotkeys(AppHandle);
@@ -327,6 +328,8 @@ pub fn run() {
             capture_ipc::capture_asset,
             capture_ipc::read_capture_png,
             capture_ipc::retry_capture,
+            capture_ipc::copy_capture,
+            capture_ipc::save_capture,
             shortcut_defaults,
             active_shortcuts,
             shortcut_conflicts,

@@ -4,6 +4,7 @@
 //! OS and returns plain serializable values.
 
 pub mod capture;
+pub mod clipboard;
 mod monitors;
 mod windows;
 

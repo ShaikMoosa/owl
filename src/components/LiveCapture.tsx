@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, onAction, readCapturePng, retryCapture } from "../lib/bridge";
+import { captureAsset, copyCapture, onAction, readCapturePng, retryCapture, saveCapture } from "../lib/bridge";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +29,15 @@ async function verifyCompositedImage(url: string): Promise<void> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
+/** Local date and time, safe to use in a file name. */
+function fileStamp(now: Date): [string, string] {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return [
+    `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
+    `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`
+  ];
+}
+
 /** Real Windows desktop capture with preview, cursor toggle and local timing. */
 export default function LiveCapture({
   clock = () => performance.now(),
@@ -49,6 +58,7 @@ export default function LiveCapture({
   const [message, setMessage] = useState("Ready to capture the display under the cursor.");
   const inFlight = useRef(false);
   const [retry, setRetry] = useState<RawCapture | null>(null);
+  const [outputHash, setOutputHash] = useState<string | null>(null);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
@@ -64,6 +74,7 @@ export default function LiveCapture({
     setPreviewUrl(null);
     setSavedSize(null);
     setRetry(null);
+    setOutputHash(null);
     const started = clock();
     let pendingUrl: string | null = null;
     let saved = false;
@@ -78,6 +89,7 @@ export default function LiveCapture({
       await verifyImage(pendingUrl);
       const elapsed = clock() - started;
       setPreviewUrl(pendingUrl);
+      setOutputHash(asset.outputHash);
       pendingUrl = null;
       setMessage(
         elapsed > CAPTURE_LATENCY_TARGET_MS
@@ -93,6 +105,14 @@ export default function LiveCapture({
     } finally {
       inFlight.current = false;
       setBusy(false);
+    }
+  }
+
+  async function deliver(label: string, action: () => Promise<string>) {
+    try {
+      setMessage(await action());
+    } catch (error) {
+      setMessage(`${label} failed: ${errorMessage(error)}`);
     }
   }
 
@@ -152,6 +172,21 @@ export default function LiveCapture({
         )}
       </Card>
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        {outputHash !== null && !busy && (
+          <>
+            <Button variant="outline" size="sm" onClick={() => void deliver("Copy", async () => {
+              await copyCapture(outputHash);
+              return "Copied to the clipboard.";
+            })}>
+              Copy
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void deliver("Save", async () =>
+              `Saved to ${await saveCapture(outputHash, ...fileStamp(new Date()))}`
+            )}>
+              Save
+            </Button>
+          </>
+        )}
         <p aria-live="polite">{busy ? "Capturing desktop…" : message}</p>
         {retry !== null && (
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => retryCapture(retry))}>

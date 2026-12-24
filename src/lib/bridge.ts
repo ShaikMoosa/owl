@@ -106,6 +106,18 @@ export async function retryCapture(raw: RawCapture): Promise<CaptureAsset> {
   return invoke<CaptureAsset>("retry_capture", { raw });
 }
 
+/** Put a stored capture on the clipboard. */
+export async function copyCapture(outputHash: string): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("copy requires the Owl desktop runtime");
+  return invoke<void>("copy_capture", { outputHash });
+}
+
+/** Save a stored capture to the Pictures folder; resolves to the file path. */
+export async function saveCapture(outputHash: string, date: string, time: string): Promise<string> {
+  if (!isTauriRuntime()) throw new Error("save requires the Owl desktop runtime");
+  return invoke<string>("save_capture", { outputHash, date, time });
+}
+
 /** Read the lossless PNG derivative of a stored capture. */
 export async function readCapturePng(outputHash: string): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
