@@ -9,3 +9,4 @@
 | [0005](0005-record-signals-not-background-video.md) | Studio records editable signals/tracks |
 | [0006](0006-cloud-is-optional.md) | Cloud is optional, explicit and never blocks local delivery |
 | [0007](0007-open-code-review.md) | Open Code Review is advisory AI review; deterministic gates stay required |
+| [0008](0008-shadcn-base-ui-with-cilo.md) | shadcn on Base UI with the Cilo palette |

@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { captureAsset, readCapturePng } from "../lib/bridge";
-import { Button, Icon, SectionLabel } from "./ui";
+import { Camera } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export const CAPTURE_LATENCY_TARGET_MS = 1500;
 
@@ -26,7 +30,6 @@ export default function LiveCapture({
   const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
   const [busy, setBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [savedSize, setSavedSize] = useState<string | null>(null);
   const [message, setMessage] = useState("Ready to capture the display under the cursor.");
   useEffect(() => () => {
@@ -36,7 +39,6 @@ export default function LiveCapture({
   async function capture() {
     setBusy(true);
     setPreviewUrl(null);
-    setLatencyMs(null);
     setSavedSize(null);
     const started = clock();
     let pendingUrl: string | null = null;
@@ -53,7 +55,6 @@ export default function LiveCapture({
       const elapsed = clock() - started;
       setPreviewUrl(pendingUrl);
       pendingUrl = null;
-      setLatencyMs(elapsed);
       setMessage(
         elapsed > CAPTURE_LATENCY_TARGET_MS
           ? `Captured in ${elapsed.toFixed(0)} ms — above the ${CAPTURE_LATENCY_TARGET_MS} ms target.`
@@ -62,43 +63,49 @@ export default function LiveCapture({
     } catch (error) {
       if (pendingUrl) URL.revokeObjectURL(pendingUrl);
       setPreviewUrl(null);
-      setLatencyMs(null);
-      const outcome = saved ? "Capture saved, but the preview failed" : "Capture failed";
+        const outcome = saved ? "Capture saved, but the preview failed" : "Capture failed";
       setMessage(`${outcome}: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
   }
 
+  const options = [
+    { label: "Include mouse cursor", checked: includeCursor, set: setIncludeCursor },
+    { label: "Hide desktop icons", checked: hideDesktopIcons, set: setHideDesktopIcons }
+  ];
+
   return (
-    <section className="info-card" aria-labelledby="live-capture-title">
-      <div className="card-heading">
-        <div>
-          <SectionLabel>LIVE WINDOWS CAPTURE</SectionLabel>
-          <h2 id="live-capture-title">Capture the desktop for real.</h2>
-        </div>
-        <Icon name="camera" />
+    <section className="flex flex-col gap-3" aria-label="Fullscreen capture">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        {options.map((option) => (
+          <label key={option.label} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              nativeButton
+              render={<button type="button" />}
+              checked={option.checked}
+              disabled={busy}
+              aria-label={option.label}
+              onCheckedChange={(checked) => option.set(checked)}
+            />
+            {option.label}
+          </label>
+        ))}
+        <Button className="ml-auto" size="lg" disabled={busy} onClick={() => void capture()}>
+          <Camera /> Capture fullscreen
+        </Button>
       </div>
-      <p>Captures the physical pixels of the display under your cursor through the native Rust command.</p>
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", margin: "14px 0" }}>
-        <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={includeCursor} disabled={busy} aria-label="Include mouse cursor" onChange={(event) => setIncludeCursor(event.target.checked)} />
-          <span>Include mouse cursor</span>
-        </label>
-        <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={hideDesktopIcons} disabled={busy} aria-label="Hide desktop icons" onChange={(event) => setHideDesktopIcons(event.target.checked)} />
-          <span>Hide desktop icons</span>
-        </label>
-        <Button variant="primary" disabled={busy} onClick={() => void capture()} icon={<Icon name="camera" size={16} />}>Capture fullscreen</Button>
-        {savedSize !== null && <span>Saved locally · {savedSize}</span>}
-        {latencyMs !== null && <span>Measured locally: {latencyMs.toFixed(0)} ms</span>}
+      <Card className="flex min-h-80 items-center justify-center p-3">
+        {previewUrl ? (
+          <img src={previewUrl} alt="Latest desktop capture" className="max-h-[60vh] max-w-full rounded-lg object-contain" />
+        ) : (
+          <p className="text-sm text-muted-foreground">No capture yet.</p>
+        )}
+      </Card>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        <p aria-live="polite">{busy ? "Capturing desktop…" : message}</p>
+        {savedSize !== null && <Badge variant="secondary" className="ml-auto">Saved locally · {savedSize}</Badge>}
       </div>
-      <p aria-live="polite">{busy ? "Capturing desktop…" : message}</p>
-      {previewUrl ? (
-        <img src={previewUrl} alt="Latest desktop capture" style={{ display: "block", maxWidth: "100%", marginTop: 12, borderRadius: 12 }} />
-      ) : (
-        <p>No real capture loaded yet.</p>
-      )}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { composeBackgroundPng, composeCollagePng, transformPng } from "../lib/bridge";
 import type { BackgroundAlignment, BackgroundPaint, BackgroundStyle, RgbaColor, TransformOp } from "../lib/bridge";
-import { Button, Icon, SectionLabel } from "./ui";
+import { Button, Icon, SectionLabel } from "./owl-ui";
 
 const PADDING_STYLE: BackgroundStyle = {
   paint: { Solid: { r: 7, g: 12, b: 24, a: 255 } },
