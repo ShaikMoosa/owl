@@ -142,6 +142,12 @@ export async function finishAreaCapture(selection: Selection | null): Promise<vo
   return invoke<void>("finish_area_capture", { selection });
 }
 
+/** Bring the Owl window forward. */
+export async function showWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("show_window");
+}
+
 /** Results of an area capture, which finishes after the overlay has closed. */
 export async function onAreaResult(
   captured: (asset: CaptureAsset) => void,

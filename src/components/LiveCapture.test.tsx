@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
 import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, beginAreaCapture: vi.fn() }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, beginAreaCapture: vi.fn(), showWindow: vi.fn(async () => {}) }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -128,4 +128,51 @@ describe("LiveCapture", () => {
     await waitFor(() => expect(screen.getByText("Saved locally · 300 × 200")).toBeInTheDocument());
     expect(captureAsset).not.toHaveBeenCalled();
   });
+
+  it("shows the window once a shortcut capture is taken, before drawing the preview", async () => {
+    let fire: (id: string) => void = () => {};
+    const subscribe = vi.fn(async (handler: (id: string) => void) => {
+      fire = handler;
+      return () => {};
+    });
+    const order: string[] = [];
+    vi.mocked(captureAsset).mockImplementation(async () => {
+      order.push("capture");
+      return { assetId: "a", rawHash: "r", outputHash: "o", width: 3, height: 2, format: "image/png" };
+    });
+    const reveal = vi.fn(async () => void order.push("reveal"));
+    const verifyImage = vi.fn(async () => void order.push("preview"));
+    render(<LiveCapture subscribe={subscribe} reveal={reveal} verifyImage={verifyImage} />);
+    await act(async () => {});
+    await act(async () => fire("capture.fullscreen"));
+    await waitFor(() => expect(order).toEqual(["capture", "reveal", "preview"]));
+  });
+
+  it("leaves the window alone for a capture started with the button", async () => {
+    const reveal = vi.fn(async () => {});
+    render(<LiveCapture reveal={reveal} verifyImage={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    await screen.findByRole("img", { name: "Latest desktop capture" });
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("shows an area result that arrives while another capture is processing", async () => {
+    let deliver: (asset: Awaited<ReturnType<typeof captureAsset>>) => void = () => {};
+    const subscribeArea = vi.fn(async (captured: typeof deliver) => {
+      deliver = captured;
+      return () => {};
+    });
+    let finishPreview: () => void = () => {};
+    const verifyImage = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finishPreview = resolve; }))
+      .mockResolvedValue(undefined);
+    render(<LiveCapture subscribeArea={subscribeArea} verifyImage={verifyImage} />);
+    fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    await waitFor(() => expect(verifyImage).toHaveBeenCalledTimes(1));
+    await act(async () => deliver({ assetId: "b", rawHash: "r2", outputHash: "o2", width: 300, height: 200, format: "image/png" }));
+    await act(async () => finishPreview());
+    await waitFor(() => expect(screen.getByText("Saved locally · 300 × 200")).toBeInTheDocument());
+    expect(readCapturePng).toHaveBeenLastCalledWith("o2");
+  });
 });
+

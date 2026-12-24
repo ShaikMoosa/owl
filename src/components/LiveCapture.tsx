@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, readCapturePng, retryCapture, saveCapture } from "../lib/bridge";
+import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -46,6 +46,7 @@ export default function LiveCapture({
   verifyImage = verifyCompositedImage,
   subscribe = onAction,
   subscribeArea = onAreaResult,
+  reveal = showWindow,
   mode = "fullscreen",
   onRequested
 }: {
@@ -53,6 +54,7 @@ export default function LiveCapture({
   verifyImage?: (url: string) => Promise<void>;
   subscribe?: typeof onAction;
   subscribeArea?: typeof onAreaResult;
+  reveal?: typeof showWindow;
   mode?: CaptureMode;
   onRequested?: () => void;
 } = {}) {
@@ -63,14 +65,16 @@ export default function LiveCapture({
   const [savedSize, setSavedSize] = useState<string | null>(null);
   const [message, setMessage] = useState("Ready to capture the display under the cursor.");
   const inFlight = useRef(false);
+  // An area result that arrived while another capture was still processing.
+  const waiting = useRef<(() => Promise<CaptureAsset>) | null>(null);
   const [retry, setRetry] = useState<RawCapture | null>(null);
   const [outputHash, setOutputHash] = useState<string | null>(null);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  function capture() {
-    return run(() => captureAsset(undefined, includeCursor, hideDesktopIcons));
+  function capture(fromOutside = false) {
+    return run(() => captureAsset(undefined, includeCursor, hideDesktopIcons), { fromOutside });
   }
 
   async function selectArea() {
@@ -79,11 +83,16 @@ export default function LiveCapture({
       await beginAreaCapture(includeCursor, hideDesktopIcons);
     } catch (error) {
       setMessage(`Capture failed: ${errorMessage(error)}`);
+      await reveal().catch(() => {});
     }
   }
 
   // Latency is measured from a button press, which an area capture does not have.
-  async function run(produce: () => Promise<CaptureAsset>, timed = true) {
+  async function run(
+    produce: () => Promise<CaptureAsset>,
+    // `fromOutside`: asked for by shortcut or tray, so Owl may be hidden.
+    { timed = true, fromOutside = false } = {}
+  ) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
@@ -95,7 +104,9 @@ export default function LiveCapture({
     let pendingUrl: string | null = null;
     let saved = false;
     try {
-      const asset = await produce();
+      // Shown only once the pixels are taken, so Owl is not in the shot. A
+      // hidden window gets no redraw, which the preview check waits for.
+      const asset = await produce().finally(() => (fromOutside ? reveal().catch(() => {}) : undefined));
       // The capture is on disk from here on, even if the preview fails.
       saved = true;
       setSavedSize(`${asset.width} × ${asset.height}`);
@@ -123,6 +134,9 @@ export default function LiveCapture({
     } finally {
       inFlight.current = false;
       setBusy(false);
+      const next = waiting.current;
+      waiting.current = null;
+      if (next) areaDone.current(next);
     }
   }
 
@@ -140,11 +154,12 @@ export default function LiveCapture({
   useEffect(() => {
     requested.current = (kind) => {
       onRequested?.();
-      void (kind === "area" ? selectArea() : capture());
+      void (kind === "area" ? selectArea() : capture(true));
     };
     areaDone.current = (produce) => {
       onRequested?.();
-      void run(produce, false);
+      if (inFlight.current) waiting.current = produce;
+      else void run(produce, { timed: false });
     };
   });
   useEffect(() => {

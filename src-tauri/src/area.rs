@@ -2,6 +2,7 @@
 //! rectangle, and publish the cropped pixels.
 use crate::capture_ipc::{blob_root, new_asset_id, open_store};
 use crate::capture_service::{CaptureFailure, publish_capture};
+use crate::show_main;
 use owl_core::capture_state::{CaptureAsset, CaptureMachine};
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
 use owl_core::geometry::PointI;
@@ -10,6 +11,7 @@ use owl_platform_windows::{
 };
 use serde::Deserialize;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::ipc::Response;
 use tauri::{
@@ -23,7 +25,27 @@ const HIDE_SETTLE: Duration = Duration::from_millis(200);
 
 /// The frozen display while the overlay is open.
 #[derive(Default)]
-pub struct AreaSession(Mutex<Option<CapturedImage>>);
+pub struct AreaSession {
+    frozen: Mutex<Option<CapturedImage>>,
+    starting: AtomicBool,
+}
+
+/// Held while an overlay is being opened; released on drop.
+pub struct StartClaim<'a>(&'a AtomicBool);
+
+impl Drop for StartClaim<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl AreaSession {
+    /// The overlay window only exists once the display has been frozen, so a
+    /// second start in that gap has to be refused here.
+    pub fn claim_start(&self) -> Option<StartClaim<'_>> {
+        (!self.starting.swap(true, Ordering::SeqCst)).then(|| StartClaim(&self.starting))
+    }
+}
 
 /// A selection in the frozen image's physical pixels.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -61,17 +83,10 @@ pub fn crop(image: &CapturedImage, selection: Selection) -> Result<CapturedImage
     })
 }
 
-fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-}
-
 /// Forget the frozen image and bring Owl back.
 pub fn abandon(app: &AppHandle) {
     if let Some(session) = app.try_state::<AreaSession>() {
-        if let Ok(mut frozen) = session.0.lock() {
+        if let Ok(mut frozen) = session.frozen.lock() {
             if frozen.take().is_some() {
                 show_main(app);
             }
@@ -86,6 +101,10 @@ pub async fn begin_area_capture(
     include_cursor: Option<bool>,
     hide_desktop_icons: Option<bool>,
 ) -> Result<(), String> {
+    let session = app.state::<AreaSession>();
+    let Some(_claim) = session.claim_start() else {
+        return Ok(());
+    };
     if app.get_webview_window(AREA_WINDOW).is_some() {
         return Ok(());
     }
@@ -112,8 +131,10 @@ pub async fn begin_area_capture(
     .map_err(|error| format!("display capture task failed: {error}"))
     .and_then(|result| result);
     let opened = frozen.and_then(|image| {
-        let session = app.state::<AreaSession>();
-        *session.0.lock().map_err(|_| "area state unavailable")? = Some(image);
+        *session
+            .frozen
+            .lock()
+            .map_err(|_| "area state unavailable")? = Some(image);
         open_overlay(&app, monitor.bounds).map_err(|error| error.to_string())
     });
     if opened.is_err() {
@@ -144,7 +165,10 @@ fn open_overlay(app: &AppHandle, bounds: owl_core::geometry::RectI) -> tauri::Re
 #[tauri::command]
 pub async fn area_backdrop(session: State<'_, AreaSession>) -> Result<Response, String> {
     let (width, height, rgba) = {
-        let frozen = session.0.lock().map_err(|_| "area state unavailable")?;
+        let frozen = session
+            .frozen
+            .lock()
+            .map_err(|_| "area state unavailable")?;
         let image = frozen.as_ref().ok_or("no area capture is in progress")?;
         (image.width, image.height, image.rgba.clone())
     };
@@ -184,7 +208,7 @@ pub async fn finish_area_capture(
 ) -> Result<(), String> {
     let frozen = app
         .state::<AreaSession>()
-        .0
+        .frozen
         .lock()
         .map_err(|_| "area state unavailable")?
         .take();
@@ -278,5 +302,15 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_second_start_is_refused_until_the_first_finishes() {
+        let session = AreaSession::default();
+        let first = session.claim_start();
+        assert!(first.is_some());
+        assert!(session.claim_start().is_none());
+        drop(first);
+        assert!(session.claim_start().is_some());
     }
 }

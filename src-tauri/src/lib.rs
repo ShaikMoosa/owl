@@ -220,6 +220,12 @@ fn on_shortcut<R: Runtime>(app: &AppHandle<R>, shortcut: &Shortcut, event: Short
     }
 }
 
+/// Bring Owl forward after a capture that was asked for from outside it.
+#[tauri::command]
+fn show_window(app: AppHandle) {
+    show_main(&app);
+}
+
 fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -342,6 +348,7 @@ pub fn run() {
             area::begin_area_capture,
             area::area_backdrop,
             area::finish_area_capture,
+            show_window,
             shortcut_defaults,
             active_shortcuts,
             shortcut_conflicts,
