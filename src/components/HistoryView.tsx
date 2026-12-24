@@ -206,72 +206,77 @@ export default function HistoryView({
         </Button>
       </div>
 
-      {selected && (
-        <Card className="flex flex-col items-center gap-3 p-3">
-          {preview && <img src={preview} alt="Selected capture" className="max-h-[45vh] max-w-full rounded-lg object-contain" />}
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span>{selected.width} × {selected.height}</span>
-            <Button variant="outline" size="sm" onClick={() => void act("Copy", async () => {
-              await api.copy(selected.outputHash);
-              return "Copied to the clipboard.";
-            })}>Copy</Button>
-            <Button variant="outline" size="sm" onClick={() => void act("Save", async () =>
-              `Saved to ${await api.save(selected.outputHash, ...fileStamp(new Date()))}`
-            )}>Save</Button>
-            <Button variant="outline" size="sm" onClick={() => togglePin(selected)}>
-              {selected.pinned ? "Unpin" : "Pin"}
-            </Button>
-            {confirming ? (
-              <>
-                <span>This cannot be undone.</span>
-                <Button variant="destructive" size="sm" onClick={() => remove(selected)}>Delete permanently</Button>
-                <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>Keep</Button>
-              </>
-            ) : (
-              <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>Delete</Button>
-            )}
-          </div>
-        </Card>
-      )}
       <p aria-live="polite" className="text-xs text-muted-foreground">{message}</p>
 
-      {entries === null && <p className="text-sm text-muted-foreground">Loading history…</p>}
-      {entries !== null && shown.length === 0 && (
-        <p className="text-sm text-muted-foreground">{pinnedOnly ? "Nothing is pinned." : "No captures yet."}</p>
-      )}
-      <ul aria-label="Captures" className="flex flex-col gap-4">
-        {[...days].map(([day, inDay]) => (
-          <li key={day} className="flex flex-col gap-2">
-            <h2 className="text-xs font-semibold text-muted-foreground">{day}</h2>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-3">
-              {inDay.map((entry) => {
-                const time = new Date(entry.createdAtMs).toLocaleTimeString();
-                return (
-                  <button
-                    key={entry.assetId}
-                    type="button"
-                    ref={(element) => {
-                      if (element) cards.current.set(entry.assetId, element);
-                      else cards.current.delete(entry.assetId);
-                    }}
-                    aria-pressed={entry.assetId === selectedId}
-                    aria-label={`Capture ${entry.width} × ${entry.height}, ${time}${entry.pinned ? ", pinned" : ""}`}
-                    className="flex flex-col gap-1.5 rounded-xl border bg-card p-2 text-left aria-pressed:border-primary"
-                    onClick={() => select(entry)}
-                    onKeyDown={(event) => onKeyDown(event, entry)}
-                  >
-                    <Thumbnail assetId={entry.assetId} load={api.thumbnail} />
-                    <span className="flex items-center justify-between text-xs text-muted-foreground">
-                      {time}
-                      {entry.pinned && <Pin className="size-3.5 text-primary" />}
-                    </span>
-                  </button>
-                );
-              })}
+      <div className={selected ? "grid grid-cols-[minmax(0,1fr)_minmax(14rem,24rem)] gap-4" : undefined}>
+        <div className="flex min-w-0 flex-col gap-4">
+          {entries === null && <p className="text-sm text-muted-foreground">Loading history…</p>}
+          {entries !== null && shown.length === 0 && (
+            <p className="text-sm text-muted-foreground">{pinnedOnly ? "Nothing is pinned." : "No captures yet."}</p>
+          )}
+          <ul aria-label="Captures" className="flex flex-col gap-4">
+            {[...days].map(([day, inDay]) => (
+              <li key={day} className="flex flex-col gap-2">
+                <h2 className="text-xs font-semibold text-muted-foreground">{day}</h2>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-3">
+                  {inDay.map((entry) => {
+                    const time = new Date(entry.createdAtMs).toLocaleTimeString();
+                    return (
+                      <button
+                        key={entry.assetId}
+                        type="button"
+                        ref={(element) => {
+                          if (element) cards.current.set(entry.assetId, element);
+                          else cards.current.delete(entry.assetId);
+                        }}
+                        aria-pressed={entry.assetId === selectedId}
+                        aria-label={`Capture ${entry.width} × ${entry.height}, ${time}${entry.pinned ? ", pinned" : ""}`}
+                        className="flex flex-col gap-1.5 rounded-xl border bg-card p-2 text-left aria-pressed:border-primary"
+                        onClick={() => select(entry)}
+                        onKeyDown={(event) => onKeyDown(event, entry)}
+                      >
+                        <Thumbnail assetId={entry.assetId} load={api.thumbnail} />
+                        <span className="flex items-center justify-between text-xs text-muted-foreground">
+                          {time}
+                          {entry.pinned && <Pin className="size-3.5 text-primary" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {selected && (
+          // Beside the list and sticky, so it is in view wherever the card is.
+          <Card role="region" aria-label="Selected capture details" className="sticky top-0 flex flex-col items-center gap-3 self-start p-3">
+            {preview && <img src={preview} alt="Selected capture" className="max-h-[60vh] max-w-full rounded-lg object-contain" />}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>{selected.width} × {selected.height}</span>
+              <Button variant="outline" size="sm" onClick={() => void act("Copy", async () => {
+                await api.copy(selected.outputHash);
+                return "Copied to the clipboard.";
+              })}>Copy</Button>
+              <Button variant="outline" size="sm" onClick={() => void act("Save", async () =>
+                `Saved to ${await api.save(selected.outputHash, ...fileStamp(new Date()))}`
+              )}>Save</Button>
+              <Button variant="outline" size="sm" onClick={() => togglePin(selected)}>
+                {selected.pinned ? "Unpin" : "Pin"}
+              </Button>
+              {confirming ? (
+                <>
+                  <span>This cannot be undone.</span>
+                  <Button variant="destructive" size="sm" onClick={() => remove(selected)}>Delete permanently</Button>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>Keep</Button>
+                </>
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>Delete</Button>
+              )}
             </div>
-          </li>
-        ))}
-      </ul>
+          </Card>
+        )}
+      </div>
     </div>
   );
 }

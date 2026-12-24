@@ -95,14 +95,15 @@ impl Library {
     /// Delete an entry and the files no other capture uses. Files the user
     /// saved elsewhere are theirs and stay.
     pub fn delete(&self, asset_id: &str) -> Result<(), HistoryFailure> {
-        let released = self.open()?.delete(asset_id)?;
         let blobs = self.blobs()?;
         let thumbnails = self.thumbnails()?;
-        for hash in released {
-            thumbnails.invalidate_input(&hash).map_err(failure)?;
-            blobs.remove(&hash).map_err(failure)?;
-        }
-        Ok(())
+        self.open()?.delete(asset_id, |released| {
+            for hash in released {
+                thumbnails.invalidate_input(hash).map_err(failure)?;
+                blobs.remove(hash).map_err(failure)?;
+            }
+            Ok(())
+        })
     }
 
     /// A small PNG of a capture, generated on first use.
@@ -270,6 +271,52 @@ mod tests {
         }
         assert!(library.list().unwrap_err().damaged);
         library.reset().unwrap();
+        assert!(library.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn thumbnails_made_at_the_same_time_all_succeed() {
+        for _ in 0..5 {
+            let (_root, library) = temp_library();
+            for n in 0..12 {
+                capture(&library, &n.to_string());
+            }
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = (0..12)
+                    .map(|n| {
+                        let library = &library;
+                        scope.spawn(move || library.thumbnail(&n.to_string()))
+                    })
+                    .collect();
+                for worker in workers {
+                    worker.join().unwrap().unwrap();
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_delete_that_cannot_remove_the_files_keeps_the_entry() {
+        let (_root, library) = temp_library();
+        let asset = capture(&library, "a");
+        let raw = library.blobs().unwrap().blob_path(&asset.raw_hash).unwrap();
+        let output = library
+            .blobs()
+            .unwrap()
+            .blob_path(&asset.output_hash)
+            .unwrap();
+        let pixels = std::fs::read(&raw).unwrap();
+        // A directory where the file was cannot be removed as a file.
+        std::fs::remove_file(&raw).unwrap();
+        std::fs::create_dir(&raw).unwrap();
+
+        assert!(library.delete("a").is_err());
+        assert_eq!(library.list().unwrap().len(), 1);
+
+        std::fs::remove_dir(&raw).unwrap();
+        std::fs::write(&raw, pixels).unwrap();
+        library.delete("a").unwrap();
+        assert!(!raw.exists() && !output.exists());
         assert!(library.list().unwrap().is_empty());
     }
 }

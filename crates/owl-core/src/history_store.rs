@@ -180,11 +180,26 @@ impl HistoryStore {
         Ok(())
     }
 
-    /// Remove a capture and return the blob hashes nothing refers to any more.
-    pub fn delete(&mut self, asset_id: &str) -> Result<Vec<String>, HistoryError> {
+    /// Remove a capture. `release` is given the blob hashes nothing else refers
+    /// to and must remove those files; if it fails, the entry stays so the
+    /// delete can be tried again.
+    pub fn delete<E: From<HistoryError>>(
+        &mut self,
+        asset_id: &str,
+        release: impl FnOnce(&[String]) -> Result<(), E>,
+    ) -> Result<(), E> {
         let transaction = self
             .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(HistoryError::from)?;
+        let released = Self::unlink(&transaction, asset_id)?;
+        release(&released)?;
+        transaction.commit().map_err(HistoryError::from)?;
+        Ok(())
+    }
+
+    /// Delete the rows for an asset and list the hashes that leaves unused.
+    fn unlink(transaction: &Connection, asset_id: &str) -> Result<Vec<String>, HistoryError> {
         let hashes: Vec<String> = {
             let mut statement = transaction.prepare(
                 "SELECT raw_hash FROM assets WHERE asset_id = ?1
@@ -206,7 +221,6 @@ impl HistoryStore {
                 released.push(hash);
             }
         }
-        transaction.commit()?;
         Ok(released)
     }
 }
@@ -251,6 +265,18 @@ mod tests {
             .collect()
     }
 
+    fn released_by_deleting(store: &mut HistoryStore, id: &str) -> Vec<String> {
+        let mut released = Vec::new();
+        store
+            .delete::<HistoryError>(id, |hashes| {
+                released = hashes.to_vec();
+                Ok(())
+            })
+            .unwrap();
+        released.sort();
+        released
+    }
+
     #[test]
     fn records_survive_reopening_newest_first() {
         let dir = temp();
@@ -287,12 +313,11 @@ mod tests {
         store.record(&asset("a", "r1", "o1"), 1).unwrap();
         store.record(&asset("b", "r1", "o1"), 2).unwrap();
 
-        assert!(store.delete("a").unwrap().is_empty());
-        let mut released = store.delete("b").unwrap();
-        released.sort();
+        assert!(released_by_deleting(&mut store, "a").is_empty());
+        let released = released_by_deleting(&mut store, "b");
         assert_eq!(released, ["o1", "r1"]);
         assert!(ids(&store).is_empty());
-        assert!(store.delete("b").unwrap().is_empty());
+        assert!(released_by_deleting(&mut store, "b").is_empty());
     }
 
     #[test]
