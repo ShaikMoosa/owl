@@ -12,6 +12,7 @@ blake3 = "1.8.9"
 keyring = "4.2.0"
 url = "2.5.9"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

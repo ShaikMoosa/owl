@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
+import { fileStamp } from "../lib/fileStamp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -29,15 +30,6 @@ async function verifyCompositedImage(url: string): Promise<void> {
     image.src = url;
   });
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-}
-
-/** Local date and time, safe to use in a file name. */
-function fileStamp(now: Date): [string, string] {
-  const two = (value: number) => String(value).padStart(2, "0");
-  return [
-    `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
-    `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`
-  ];
 }
 
 /** Real Windows desktop capture with preview, cursor toggle and local timing. */

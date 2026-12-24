@@ -16,10 +16,18 @@ describe("Owl shell", () => {
 
   it("disables unfinished destinations instead of pretending they open", () => {
     render(<App />);
-    expect(screen.getByRole("button", { name: /^History/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /^Studio/ })).toBeDisabled();
     expect(screen.queryByText(/Cloud/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Foundation preview/i)).not.toBeInTheDocument();
+  });
+
+  it("opens History and returns to Capture", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(screen.getByRole("heading", { name: "History", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("No captures yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Capture" }));
+    expect(screen.getByRole("heading", { name: "Capture", level: 1 })).toBeInTheDocument();
   });
 
   it("switches between Capture and Annotate and keeps the loaded image", async () => {
