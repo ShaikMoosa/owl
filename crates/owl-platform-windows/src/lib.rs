@@ -8,6 +8,8 @@ pub mod clipboard;
 mod monitors;
 mod windows;
 
+#[cfg(windows)]
+pub use capture::disable_window_transitions;
 pub use capture::{
     CaptureOptions, CapturedImage, MAX_CAPTURE_PIXELS, capture_display,
     capture_display_with_options, convert_bgra_top_down,

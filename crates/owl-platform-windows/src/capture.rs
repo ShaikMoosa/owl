@@ -708,6 +708,28 @@ pub fn capture_display_with_options(
     Err(PlatformError::Unsupported("display capture"))
 }
 
+/// Make a window appear and disappear at once. With the default fade, a window
+/// that was just hidden can still show up in the next capture.
+#[cfg(windows)]
+pub fn disable_window_transitions(hwnd: isize) -> Result<(), PlatformError> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    use windows::core::BOOL;
+
+    let disabled = BOOL::from(true);
+    // SAFETY: the pointer and size describe `disabled`, which outlives the call;
+    // an invalid handle is reported as an error.
+    unsafe {
+        DwmSetWindowAttribute(
+            HWND(hwnd as *mut std::ffi::c_void),
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            std::ptr::from_ref(&disabled).cast(),
+            std::mem::size_of::<BOOL>() as u32,
+        )
+    }
+    .map_err(|error| PlatformError::Windows(format!("window transitions: {error}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

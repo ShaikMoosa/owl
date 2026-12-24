@@ -6,6 +6,8 @@ use crate::show_main;
 use owl_core::capture_state::{CaptureAsset, CaptureMachine};
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
 use owl_core::geometry::PointI;
+#[cfg(windows)]
+use owl_platform_windows::disable_window_transitions;
 use owl_platform_windows::{
     CaptureOptions, CapturedImage, capture_display_with_options, list_monitors,
 };
@@ -120,6 +122,18 @@ pub async fn begin_area_capture(
         hide_desktop_icons: hide_desktop_icons.unwrap_or(false),
     };
     if let Some(window) = app.get_webview_window("main") {
+        // Without this Owl is still fading out when the display is frozen. If
+        // it fails the capture still works, so the error is only logged.
+        #[cfg(windows)]
+        if let Err(error) = window
+            .hwnd()
+            .map_err(|error| error.to_string())
+            .and_then(|hwnd| {
+                disable_window_transitions(hwnd.0 as isize).map_err(|error| error.to_string())
+            })
+        {
+            eprintln!("OWL_CAPTURE_WARNING {error}");
+        }
         let _ = window.hide();
     }
     let display_id = monitor.id.clone();
