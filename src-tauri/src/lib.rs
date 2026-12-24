@@ -244,15 +244,24 @@ fn handle_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
     }
 }
 
-fn menu_item<R: Runtime>(app: &AppHandle<R>, id: &str) -> tauri::Result<MenuItem<R>> {
-    let text = match find(id) {
-        Some(action) => match action.default_accelerator {
-            Some(accelerator) => format!("{}\t{}", action.label, accelerator),
-            None => action.label.to_string(),
-        },
-        None => id.to_string(),
+/// Tray label. The tray works without a focused window, so it only shows
+/// shortcuts that are registered system-wide.
+fn menu_label(id: &str) -> String {
+    let Some(action) = find(id) else {
+        return id.to_string();
     };
-    MenuItemBuilder::with_id(id, text).build(app)
+    match default_bindings()
+        .into_iter()
+        .find(|binding| binding.action_id == id)
+        .and_then(|binding| binding.accelerator)
+    {
+        Some(accelerator) => format!("{}\t{}", action.label, accelerator),
+        None => action.label.to_string(),
+    }
+}
+
+fn menu_item<R: Runtime>(app: &AppHandle<R>, id: &str) -> tauri::Result<MenuItem<R>> {
+    MenuItemBuilder::with_id(id, menu_label(id)).build(app)
 }
 
 fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -377,6 +386,12 @@ pub fn run() {
 mod tests {
     use super::*;
     use owl_core::shortcuts::validate_bindings;
+
+    #[test]
+    fn tray_labels_only_advertise_system_wide_shortcuts() {
+        assert_eq!(menu_label("settings.open"), "Open Owl settings");
+        assert!(menu_label("history.open").ends_with("\tCtrl+Alt+H"));
+    }
 
     #[test]
     fn ipc_contract_exposes_registry() {
