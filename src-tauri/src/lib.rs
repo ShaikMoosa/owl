@@ -8,7 +8,10 @@ use owl_core::actions::{
 };
 use owl_core::deep_link::{DeepLinkPolicy, DeepLinkRequest, parse_deep_link};
 use owl_core::settings::{LoadOutcome, Settings, SettingsStore};
-use owl_core::shortcuts::{Accelerator, ShortcutBinding, default_bindings, validate_bindings};
+use owl_core::shortcuts::{
+    Accelerator, HotkeyBackend, ShortcutBinding, ShortcutConflict, ShortcutManager,
+    default_bindings,
+};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem};
@@ -22,11 +25,32 @@ mod capture_ipc;
 mod capture_service;
 mod media_ipc;
 
-#[derive(Default)]
-struct ShortcutRuntimeState {
-    active: Mutex<BTreeMap<String, String>>,
-    routes: Mutex<Vec<(Shortcut, String)>>,
+struct TauriHotkeys(AppHandle);
+
+impl HotkeyBackend for TauriHotkeys {
+    fn register(&mut self, accelerator: &Accelerator) -> Result<(), String> {
+        self.0
+            .global_shortcut()
+            .register(os_shortcut(accelerator)?)
+            .map_err(|error| error.to_string())
+    }
+
+    fn unregister(&mut self, accelerator: &Accelerator) -> Result<(), String> {
+        self.0
+            .global_shortcut()
+            .unregister(os_shortcut(accelerator)?)
+            .map_err(|error| error.to_string())
+    }
 }
+
+fn os_shortcut(accelerator: &Accelerator) -> Result<Shortcut, String> {
+    accelerator
+        .to_string()
+        .parse()
+        .map_err(|_| format!("{accelerator} is not supported by this OS"))
+}
+
+type Shortcuts = Mutex<ShortcutManager<TauriHotkeys>>;
 
 #[tauri::command]
 fn list_actions() -> Vec<ActionDescriptor> {
@@ -62,11 +86,25 @@ fn shortcut_defaults() -> Vec<ShortcutBinding> {
 }
 
 #[tauri::command]
-fn active_shortcuts(state: tauri::State<'_, ShortcutRuntimeState>) -> BTreeMap<String, String> {
+fn active_shortcuts(state: tauri::State<'_, Shortcuts>) -> BTreeMap<String, String> {
     state
-        .active
         .lock()
-        .map(|guard| guard.clone())
+        .map(|manager| {
+            manager
+                .active()
+                .iter()
+                .map(|(action_id, accelerator)| (action_id.clone(), accelerator.to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Default shortcuts skipped at startup, until a later apply succeeds.
+#[tauri::command]
+fn shortcut_conflicts(state: tauri::State<'_, Shortcuts>) -> Vec<ShortcutConflict> {
+    state
+        .lock()
+        .map(|manager| manager.conflicts().to_vec())
         .unwrap_or_default()
 }
 
@@ -74,11 +112,14 @@ fn active_shortcuts(state: tauri::State<'_, ShortcutRuntimeState>) -> BTreeMap<S
 /// back to the previous working set.
 #[tauri::command]
 fn apply_shortcuts(
-    app: AppHandle,
-    state: tauri::State<'_, ShortcutRuntimeState>,
+    state: tauri::State<'_, Shortcuts>,
     bindings: Vec<ShortcutBinding>,
 ) -> Result<(), String> {
-    install_shortcuts(&app, &state, &bindings).map_err(|error| error.to_string())
+    state
+        .lock()
+        .map_err(|_| "shortcut state unavailable")?
+        .apply(&bindings)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -158,64 +199,21 @@ fn handle_deep_link<R: Runtime>(app: &AppHandle<R>, raw: &str) {
     }
 }
 
-fn install_shortcuts<R: Runtime>(
-    app: &AppHandle<R>,
-    state: &ShortcutRuntimeState,
-    bindings: &[ShortcutBinding],
-) -> Result<(), String> {
-    // Validate everything before touching OS registrations.
-    let normalized = validate_bindings(bindings).map_err(|error| error.to_string())?;
-    let mut parsed: Vec<(Shortcut, String, Accelerator)> = Vec::with_capacity(normalized.len());
-    for (action_id, accelerator) in normalized {
-        let shortcut = accelerator.to_string().parse::<Shortcut>().map_err(|_| {
-            format!("Shortcut {accelerator} for {action_id} is not supported by this OS")
-        })?;
-        parsed.push((shortcut, action_id, accelerator));
-    }
-    let gs = app.global_shortcut();
-    let previous_routes = state
-        .routes
-        .lock()
-        .map_err(|_| "shortcut state unavailable")?
-        .clone();
-    let _ = gs.unregister_all();
-    let mut routes = Vec::with_capacity(parsed.len());
-    let mut active = BTreeMap::new();
-    for (shortcut, action_id, accelerator) in parsed {
-        if let Err(error) = gs.register(shortcut) {
-            let _ = gs.unregister_all();
-            for (old_shortcut, _) in &previous_routes {
-                let _ = gs.register(*old_shortcut);
-            }
-            return Err(format!(
-                "Cannot register {accelerator} for {action_id}: it may be in use by another application ({error})"
-            ));
-        }
-        active.insert(action_id.clone(), accelerator.to_string());
-        routes.push((shortcut, action_id));
-    }
-    *state
-        .active
-        .lock()
-        .map_err(|_| "shortcut state unavailable")? = active;
-    *state
-        .routes
-        .lock()
-        .map_err(|_| "shortcut state unavailable")? = routes;
-    Ok(())
-}
-
 fn on_shortcut<R: Runtime>(app: &AppHandle<R>, shortcut: &Shortcut, event: ShortcutEvent) {
     if event.state() != ShortcutState::Pressed {
         return;
     }
-    let Some(state) = app.try_state::<ShortcutRuntimeState>() else {
+    let Some(state) = app.try_state::<Shortcuts>() else {
         return;
     };
-    let Ok(routes) = state.routes.lock() else {
+    let Ok(manager) = state.lock() else {
         return;
     };
-    if let Some((_, action_id)) = routes.iter().find(|(candidate, _)| candidate == shortcut) {
+    if let Some((action_id, _)) = manager
+        .active()
+        .iter()
+        .find(|(_, accelerator)| os_shortcut(accelerator).as_ref() == Ok(shortcut))
+    {
         let _ = app.emit("owl://action", action_id.clone());
     }
 }
@@ -312,7 +310,6 @@ pub fn run() {
                 .with_handler(on_shortcut)
                 .build(),
         )
-        .manage(ShortcutRuntimeState::default())
         .invoke_handler(tauri::generate_handler![
             list_actions,
             describe_action,
@@ -322,6 +319,7 @@ pub fn run() {
             capture_ipc::read_capture_png,
             shortcut_defaults,
             active_shortcuts,
+            shortcut_conflicts,
             apply_shortcuts,
             set_autostart_enabled,
             load_settings,
@@ -356,11 +354,18 @@ pub fn run() {
                     handle_deep_link(handle, url.as_str());
                 }
             }
-            let state = app.state::<ShortcutRuntimeState>();
-            if let Err(error) = install_shortcuts(handle, &state, &default_bindings()) {
-                // A shortcut conflict must never prevent Owl from starting.
+            // A shortcut conflict must never prevent Owl from starting.
+            let mut shortcuts = ShortcutManager::new(TauriHotkeys(handle.clone()));
+            if let Err(error) = shortcuts.apply_available(&default_bindings()) {
                 eprintln!("OWL_SHORTCUT_WARNING {error}");
             }
+            for conflict in shortcuts.conflicts() {
+                eprintln!(
+                    "OWL_SHORTCUT_WARNING Cannot register {} for {}: {}",
+                    conflict.accelerator, conflict.action_id, conflict.reason
+                );
+            }
+            app.manage(Mutex::new(shortcuts));
             build_tray(handle)?;
             Ok(())
         })
@@ -371,6 +376,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owl_core::shortcuts::validate_bindings;
 
     #[test]
     fn ipc_contract_exposes_registry() {

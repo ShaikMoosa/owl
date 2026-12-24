@@ -3,7 +3,7 @@
 //! `ShortcutManager` is deliberately independent of Tauri/Win32. Platform
 //! adapters implement `HotkeyBackend`; tests use a deterministic fake.
 
-use crate::actions::{ACTIONS, find};
+use crate::actions::{ACTIONS, ActionCategory, find};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -169,10 +169,19 @@ impl ShortcutBinding {
     }
 }
 
-/// The defaults are derived from the canonical action registry.
+/// The system-wide defaults, derived from the canonical action registry.
+///
+/// Overlay and preferences accelerators such as Ctrl+S apply only while an Owl
+/// window has focus; registering them globally would take them from every app.
 pub fn default_bindings() -> Vec<ShortcutBinding> {
     ACTIONS
         .iter()
+        .filter(|action| {
+            !matches!(
+                action.category,
+                ActionCategory::Overlay | ActionCategory::Preferences
+            )
+        })
         .filter_map(|action| {
             action
                 .default_accelerator
@@ -218,6 +227,15 @@ pub fn validate_bindings(
     Ok(result)
 }
 
+/// A requested shortcut that the OS refused to register.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutConflict {
+    pub action_id: String,
+    pub accelerator: String,
+    pub reason: String,
+}
+
 pub trait HotkeyBackend {
     fn register(&mut self, accelerator: &Accelerator) -> Result<(), String>;
     fn unregister(&mut self, accelerator: &Accelerator) -> Result<(), String>;
@@ -226,6 +244,7 @@ pub trait HotkeyBackend {
 pub struct ShortcutManager<B: HotkeyBackend> {
     backend: B,
     active: BTreeMap<String, Accelerator>,
+    conflicts: Vec<ShortcutConflict>,
 }
 
 impl<B: HotkeyBackend> ShortcutManager<B> {
@@ -233,11 +252,38 @@ impl<B: HotkeyBackend> ShortcutManager<B> {
         Self {
             backend,
             active: BTreeMap::new(),
+            conflicts: Vec::new(),
         }
     }
 
     pub fn active(&self) -> &BTreeMap<String, Accelerator> {
         &self.active
+    }
+
+    /// Shortcuts that `apply_available` could not register.
+    pub fn conflicts(&self) -> &[ShortcutConflict] {
+        &self.conflicts
+    }
+
+    /// Register every shortcut the OS accepts and record the rest in
+    /// `conflicts`. Used at startup, where there is no prior set to keep.
+    pub fn apply_available(&mut self, bindings: &[ShortcutBinding]) -> Result<(), ShortcutError> {
+        let desired = validate_bindings(bindings)?;
+        self.suspend()?;
+        self.conflicts.clear();
+        for (action_id, accelerator) in desired {
+            match self.backend.register(&accelerator) {
+                Ok(()) => {
+                    self.active.insert(action_id, accelerator);
+                }
+                Err(reason) => self.conflicts.push(ShortcutConflict {
+                    action_id,
+                    accelerator: accelerator.to_string(),
+                    reason,
+                }),
+            }
+        }
+        Ok(())
     }
 
     /// Apply an all-or-nothing replacement. A conflict from the OS rolls back
@@ -271,6 +317,7 @@ impl<B: HotkeyBackend> ShortcutManager<B> {
             }
         }
         self.active = registered;
+        self.conflicts.clear();
         Ok(())
     }
 
@@ -324,6 +371,18 @@ mod tests {
         let parsed = validate_bindings(&bindings).unwrap();
         assert!(parsed.len() >= 10);
         assert!(parsed.iter().any(|(id, _)| id == "capture.all_in_one"));
+    }
+
+    #[test]
+    fn defaults_leave_in_window_shortcuts_to_the_focused_window() {
+        let bindings = default_bindings();
+        for id in ["overlay.save", "overlay.pin", "settings.open"] {
+            assert!(
+                !bindings.iter().any(|binding| binding.action_id == id),
+                "{id} must not be registered system-wide"
+            );
+        }
+        assert!(bindings.iter().any(|b| b.action_id == "history.open"));
     }
 
     #[test]
@@ -398,5 +457,58 @@ mod tests {
             "Ctrl+Shift+K"
         );
         assert!(occupied.borrow().contains(&"Ctrl+Shift+K".parse().unwrap()));
+    }
+
+    #[test]
+    fn startup_apply_keeps_every_shortcut_that_is_free() {
+        let fake = FakeBackend::default();
+        let taken: Accelerator = "Ctrl+Alt+Space".parse().unwrap();
+        fake.occupied.borrow_mut().insert(taken.clone());
+        let mut manager = ShortcutManager::new(fake);
+
+        manager.apply_available(&default_bindings()).unwrap();
+
+        assert_eq!(manager.active().len(), default_bindings().len() - 1);
+        assert!(!manager.active().contains_key("capture.all_in_one"));
+        assert_eq!(manager.conflicts().len(), 1);
+        let conflict = &manager.conflicts()[0];
+        assert_eq!(conflict.action_id, "capture.all_in_one");
+        assert_eq!(conflict.accelerator, "Ctrl+Alt+Space");
+        assert!(conflict.reason.contains("already in use"));
+    }
+
+    #[test]
+    fn failed_user_apply_restores_the_partial_set_and_its_conflicts() {
+        let fake = FakeBackend::default();
+        let occupied = fake.occupied.clone();
+        occupied
+            .borrow_mut()
+            .insert("Ctrl+Shift+L".parse().unwrap());
+        let mut manager = ShortcutManager::new(fake);
+        manager
+            .apply_available(&[
+                ShortcutBinding::enabled("capture.area", "Ctrl+Shift+K"),
+                ShortcutBinding::enabled("capture.window", "Ctrl+Shift+L"),
+            ])
+            .unwrap();
+        let before = manager.active().clone();
+        let conflicts = manager.conflicts().to_vec();
+
+        manager
+            .apply(&[
+                ShortcutBinding::enabled("capture.area", "Ctrl+Shift+M"),
+                ShortcutBinding::enabled("capture.window", "Ctrl+Shift+L"),
+            ])
+            .unwrap_err();
+
+        assert_eq!(manager.active(), &before);
+        assert_eq!(manager.conflicts(), conflicts);
+        assert!(occupied.borrow().contains(&"Ctrl+Shift+K".parse().unwrap()));
+        assert!(!occupied.borrow().contains(&"Ctrl+Shift+M".parse().unwrap()));
+
+        manager
+            .apply(&[ShortcutBinding::enabled("capture.area", "Ctrl+Shift+M")])
+            .unwrap();
+        assert!(manager.conflicts().is_empty());
     }
 }
