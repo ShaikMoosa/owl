@@ -26,6 +26,7 @@ mod imp {
     use std::thread::sleep;
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::{HWND, LPARAM, POINT};
+    use windows::Win32::Graphics::Dwm::DwmFlush;
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
         CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP, HDC,
@@ -126,16 +127,52 @@ mod imp {
         }
     }
 
+    /// Time given to Explorer to repaint behind the hidden icon view.
+    const REPAINT_SETTLE: Duration = Duration::from_millis(50);
+
+    /// The visibility flag changes before the screen does, so give Explorer time
+    /// to repaint and wait for that frame to be composed before copying pixels.
+    fn wait_for_redraw() {
+        sleep(REPAINT_SETTLE);
+        // SAFETY: DwmFlush takes no arguments and only blocks this thread.
+        // A failure leaves the settle delay above as the only wait.
+        let _ = unsafe { DwmFlush() };
+    }
+
+    enum VisibilityError {
+        /// Windows refused to post the request, so nothing changed.
+        Rejected(windows::core::Error),
+        TimedOut,
+    }
+    impl std::fmt::Display for VisibilityError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::Rejected(error) => write!(f, "Windows rejected the request: {error}"),
+                Self::TimedOut => write!(f, "timed out after 500 ms"),
+            }
+        }
+    }
+
     struct DesktopIconsGuard {
         target: HWND,
         restore_visible: bool,
     }
     impl DesktopIconsGuard {
-        fn request_visibility(target: HWND, command: SHOW_WINDOW_CMD, expected: bool) -> bool {
+        fn request_visibility(
+            target: HWND,
+            command: SHOW_WINDOW_CMD,
+            expected: bool,
+        ) -> Result<(), VisibilityError> {
             // SAFETY: target is the shell icon view; ShowWindowAsync only posts a
             // show-state request and cannot block on an unresponsive Explorer.
-            let _ = unsafe { ShowWindowAsync(target, command) };
-            wait_for_visibility(target, expected, Duration::from_millis(500))
+            unsafe { ShowWindowAsync(target, command) }
+                .ok()
+                .map_err(VisibilityError::Rejected)?;
+            if wait_for_visibility(target, expected, Duration::from_millis(500)) {
+                Ok(())
+            } else {
+                Err(VisibilityError::TimedOut)
+            }
         }
 
         fn hide() -> Result<Self, PlatformError> {
@@ -144,16 +181,21 @@ mod imp {
             })?;
             // SAFETY: target is a valid window handle from the lookup above.
             let was_visible = unsafe { IsWindowVisible(target) }.as_bool();
-            if was_visible && !Self::request_visibility(target, SW_HIDE, false) {
-                let rolled_back = Self::request_visibility(target, SW_SHOW, true);
-                return Err(PlatformError::Windows(format!(
-                    "desktop icons could not be hidden for capture within 500 ms{}",
-                    if rolled_back {
-                        ""
-                    } else {
-                        "; restoring their visibility also timed out"
+            if was_visible {
+                if let Err(error) = Self::request_visibility(target, SW_HIDE, false) {
+                    let mut message =
+                        format!("desktop icons could not be hidden for capture: {error}");
+                    // A posted request may still be applied late, so undo it.
+                    if matches!(error, VisibilityError::TimedOut) {
+                        if let Err(error) = Self::request_visibility(target, SW_SHOW, true) {
+                            message.push_str(&format!(
+                                "; restoring their visibility also failed: {error}"
+                            ));
+                        }
                     }
-                )));
+                    return Err(PlatformError::Windows(message));
+                }
+                wait_for_redraw();
             }
             Ok(Self {
                 target,
@@ -165,11 +207,9 @@ mod imp {
             if !self.restore_visible {
                 return Ok(());
             }
-            if !Self::request_visibility(self.target, SW_SHOW, true) {
-                return Err(PlatformError::Windows(
-                    "desktop icons were left hidden: restoring visibility timed out".into(),
-                ));
-            }
+            Self::request_visibility(self.target, SW_SHOW, true).map_err(|error| {
+                PlatformError::Windows(format!("desktop icons were left hidden: {error}"))
+            })?;
             self.restore_visible = false;
             Ok(())
         }
@@ -182,6 +222,14 @@ mod imp {
                 self.restore_visible = false;
             }
         }
+    }
+
+    /// Asks to hide a handle that names no window, which Windows rejects.
+    #[cfg(test)]
+    pub(super) fn hide_missing_window() -> Result<(), String> {
+        let missing = HWND(usize::MAX as *mut c_void);
+        DesktopIconsGuard::request_visibility(missing, SW_HIDE, false)
+            .map_err(|error| error.to_string())
     }
 
     #[cfg(test)]
@@ -717,6 +765,16 @@ mod tests {
         assert!(
             changed.iter().all(|(x, y)| *x >= 32 && *y >= 32),
             "nothing should be drawn above/left of hotspot 0,0"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejected_show_request_reports_the_windows_error() {
+        let message = imp::hide_missing_window().unwrap_err();
+        assert!(
+            message.starts_with("Windows rejected the request"),
+            "unexpected message: {message}"
         );
     }
 
