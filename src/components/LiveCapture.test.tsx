@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
-import { captureAsset, readCapturePng } from "../lib/bridge";
+import { captureAsset, readCapturePng, retryCapture } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), onAction: async () => () => {} }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), onAction: async () => () => {} }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -82,5 +82,21 @@ describe("LiveCapture", () => {
     expect(captureAsset).not.toHaveBeenCalled();
     await act(async () => fire("capture.fullscreen"));
     expect(captureAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers to retry processing when the pixels were saved", async () => {
+    const raw = { rawHash: "raw", width: 1920, height: 1080 };
+    vi.mocked(captureAsset).mockRejectedValueOnce({ message: "disk full", raw });
+    vi.mocked(retryCapture).mockResolvedValue({
+      assetId: "cap-2", rawHash: "raw", outputHash: "out", width: 1920, height: 1080, format: "image/png"
+    });
+    render(<LiveCapture verifyImage={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    await waitFor(() => expect(screen.getByText(/disk full/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Retry processing" }));
+    await waitFor(() => expect(screen.getByRole("img", { name: "Latest desktop capture" })).toBeInTheDocument());
+    expect(retryCapture).toHaveBeenCalledWith(raw);
+    expect(captureAsset).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Retry processing" })).not.toBeInTheDocument();
   });
 });

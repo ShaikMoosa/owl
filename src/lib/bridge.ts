@@ -97,6 +97,15 @@ export async function captureAsset(displayId?: string, includeCursor = false, hi
   return invoke<CaptureAsset>("capture_asset", { displayId: displayId ?? null, includeCursor, hideDesktopIcons });
 }
 
+/** Saved pixels whose processing still has to succeed. */
+export type RawCapture = { rawHash: string; width: number; height: number };
+
+/** Re-run processing for a capture whose pixels were saved. */
+export async function retryCapture(raw: RawCapture): Promise<CaptureAsset> {
+  if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
+  return invoke<CaptureAsset>("retry_capture", { raw });
+}
+
 /** Read the lossless PNG derivative of a stored capture. */
 export async function readCapturePng(outputHash: string): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");

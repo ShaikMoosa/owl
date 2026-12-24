@@ -4,9 +4,54 @@ use owl_core::blob_store::{BlobKind, BlobStore};
 use owl_core::capture_state::{CaptureAsset, CaptureMachine, RawCapture};
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
 use owl_platform_windows::{CapturedImage, MAX_CAPTURE_PIXELS};
+use serde::Serialize;
 
 /// Largest blob a capture can produce: one RGBA image at the platform budget.
 pub const MAX_CAPTURE_BLOB_BYTES: u64 = MAX_CAPTURE_PIXELS * 4;
+
+/// Why a capture did not become an asset. `raw` is set when the pixels were
+/// saved and only the processing step needs to run again.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureFailure {
+    pub message: String,
+    pub raw: Option<RawCapture>,
+}
+
+impl From<String> for CaptureFailure {
+    fn from(message: String) -> Self {
+        Self { message, raw: None }
+    }
+}
+
+/// Build the asset for pixels that are already stored.
+pub fn retry_publish(
+    store: &BlobStore,
+    raw: RawCapture,
+    asset_id: String,
+) -> Result<CaptureAsset, CaptureFailure> {
+    let pixels = store
+        .read_verified(&raw.raw_hash)
+        .map_err(|error| format!("could not read the saved pixels: {error}"));
+    pixels
+        .and_then(|rgba| write_derivative(store, &raw.raw_hash, raw.width, raw.height, rgba))
+        .map(|output_hash| png_asset(asset_id, &raw, output_hash))
+        .map_err(|message| CaptureFailure {
+            message,
+            raw: Some(raw),
+        })
+}
+
+fn png_asset(asset_id: String, raw: &RawCapture, output_hash: String) -> CaptureAsset {
+    CaptureAsset {
+        asset_id,
+        raw_hash: raw.raw_hash.clone(),
+        output_hash,
+        width: raw.width,
+        height: raw.height,
+        format: OutputFormat::Png.mime().to_string(),
+    }
+}
 
 /// Store a captured image and drive `machine` from `Capturing` to `Ready`.
 ///
@@ -18,7 +63,7 @@ pub fn publish_capture(
     capture: CapturedImage,
     asset_id: String,
     now_ms: &dyn Fn() -> u64,
-) -> Result<CaptureAsset, String> {
+) -> Result<CaptureAsset, CaptureFailure> {
     let CapturedImage {
         width,
         height,
@@ -31,29 +76,20 @@ pub fn publish_capture(
             machine
                 .capture_failed(message.clone(), now_ms())
                 .map_err(|error| error.to_string())?;
-            return Err(message);
+            return Err(message.into());
         }
     };
+    let raw = RawCapture {
+        raw_hash: raw_record.hash,
+        width,
+        height,
+    };
     machine
-        .capture_succeeded(
-            RawCapture {
-                raw_hash: raw_record.hash.clone(),
-                width,
-                height,
-            },
-            now_ms(),
-        )
+        .capture_succeeded(raw.clone(), now_ms())
         .map_err(|error| error.to_string())?;
-    match write_derivative(store, &raw_record.hash, width, height, rgba) {
+    match write_derivative(store, &raw.raw_hash, width, height, rgba) {
         Ok(output_hash) => {
-            let asset = CaptureAsset {
-                asset_id,
-                raw_hash: raw_record.hash,
-                output_hash,
-                width,
-                height,
-                format: OutputFormat::Png.mime().to_string(),
-            };
+            let asset = png_asset(asset_id, &raw, output_hash);
             machine
                 .processing_succeeded(asset.clone(), now_ms())
                 .map_err(|error| error.to_string())?;
@@ -63,7 +99,10 @@ pub fn publish_capture(
             machine
                 .processing_failed(message.clone(), now_ms())
                 .map_err(|error| error.to_string())?;
-            Err(message)
+            Err(CaptureFailure {
+                message,
+                raw: Some(raw),
+            })
         }
     }
 }
@@ -195,5 +234,44 @@ mod tests {
         assert_eq!(machine.stage(), CaptureStage::Capturing);
         assert!(machine.raw().is_none() && machine.asset().is_none());
         assert!(machine.last_failure().is_some());
+    }
+
+    #[test]
+    fn retry_publishes_the_asset_from_the_preserved_raw_pixels() {
+        let root = temp_root();
+        let store = BlobStore::open(root.path(), MAX_CAPTURE_BLOB_BYTES).unwrap();
+        // Raw pixels are on disk, as after a failed PNG step.
+        let raw = RawCapture {
+            raw_hash: store.put_bytes(&PIXELS).unwrap().hash,
+            width: 2,
+            height: 1,
+        };
+
+        let asset = retry_publish(&store, raw.clone(), "cap-2".into()).unwrap();
+
+        assert_eq!(asset.raw_hash, raw.raw_hash);
+        let png = store.read_verified(&asset.output_hash).unwrap();
+        assert_eq!(
+            decode_still(&png, OutputFormat::Png, 100).unwrap().rgba,
+            PIXELS
+        );
+    }
+
+    #[test]
+    fn a_processing_failure_reports_the_raw_capture_to_retry() {
+        let root = temp_root();
+        let store = BlobStore::open(root.path(), MAX_CAPTURE_BLOB_BYTES).unwrap();
+        let broken = CapturedImage {
+            width: 4,
+            height: 4,
+            rgba: PIXELS.to_vec(),
+        };
+
+        let failure =
+            publish_capture(&store, &mut capturing(), broken, "cap-1".into(), &|| 1).unwrap_err();
+
+        let raw = failure.raw.expect("the raw capture must be reported");
+        assert_eq!((raw.width, raw.height), (4, 4));
+        assert_eq!(store.read_verified(&raw.raw_hash).unwrap(), PIXELS);
     }
 }

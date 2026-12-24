@@ -326,6 +326,7 @@ pub fn run() {
             list_windows,
             capture_ipc::capture_asset,
             capture_ipc::read_capture_png,
+            capture_ipc::retry_capture,
             shortcut_defaults,
             active_shortcuts,
             shortcut_conflicts,

@@ -1,7 +1,9 @@
 //! Real Windows display capture, published to the local blob store.
-use crate::capture_service::{MAX_CAPTURE_BLOB_BYTES, publish_capture};
+use crate::capture_service::{
+    CaptureFailure, MAX_CAPTURE_BLOB_BYTES, publish_capture, retry_publish,
+};
 use owl_core::blob_store::BlobStore;
-use owl_core::capture_state::{CaptureAsset, CaptureMachine};
+use owl_core::capture_state::{CaptureAsset, CaptureMachine, RawCapture};
 use owl_platform_windows::{CaptureOptions, capture_display_with_options};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,7 +38,7 @@ fn capture_asset_blocking(
     root: PathBuf,
     display_id: Option<String>,
     options: CaptureOptions,
-) -> Result<CaptureAsset, String> {
+) -> Result<CaptureAsset, CaptureFailure> {
     let store = open_store(root)?;
     let started = Instant::now();
     let now_ms = move || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -74,7 +76,7 @@ pub async fn capture_asset(
     display_id: Option<String>,
     include_cursor: Option<bool>,
     hide_desktop_icons: Option<bool>,
-) -> Result<CaptureAsset, String> {
+) -> Result<CaptureAsset, CaptureFailure> {
     let root = blob_root(&app)?;
     let options = CaptureOptions {
         include_cursor: include_cursor.unwrap_or(false),
@@ -83,6 +85,20 @@ pub async fn capture_asset(
     tauri::async_runtime::spawn_blocking(move || capture_asset_blocking(root, display_id, options))
         .await
         .map_err(|error| format!("display capture task failed: {error}"))?
+}
+
+/// Re-run processing for a capture whose pixels were saved.
+#[tauri::command]
+pub async fn retry_capture(
+    app: AppHandle,
+    raw: RawCapture,
+) -> Result<CaptureAsset, CaptureFailure> {
+    let root = blob_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        retry_publish(&open_store(root)?, raw, new_asset_id())
+    })
+    .await
+    .map_err(|error| format!("capture retry task failed: {error}"))?
 }
 
 /// Return the verified PNG derivative of a published capture as raw bytes.

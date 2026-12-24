@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, onAction, readCapturePng } from "../lib/bridge";
+import { captureAsset, onAction, readCapturePng, retryCapture } from "../lib/bridge";
+import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,8 +9,15 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 export const CAPTURE_LATENCY_TARGET_MS = 1500;
 
+type CaptureFailure = { message: string; raw: RawCapture | null };
+
+/** Native capture failures arrive as plain objects, not Error instances. */
+function isCaptureFailure(error: unknown): error is CaptureFailure {
+  return typeof error === "object" && error !== null && "raw" in error && "message" in error;
+}
+
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return error instanceof Error || isCaptureFailure(error) ? error.message : String(error);
 }
 async function verifyCompositedImage(url: string): Promise<void> {
   const image = new Image();
@@ -40,21 +48,27 @@ export default function LiveCapture({
   const [savedSize, setSavedSize] = useState<string | null>(null);
   const [message, setMessage] = useState("Ready to capture the display under the cursor.");
   const inFlight = useRef(false);
+  const [retry, setRetry] = useState<RawCapture | null>(null);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  async function capture() {
+  function capture() {
+    return run(() => captureAsset(undefined, includeCursor, hideDesktopIcons));
+  }
+
+  async function run(produce: () => Promise<CaptureAsset>) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setPreviewUrl(null);
     setSavedSize(null);
+    setRetry(null);
     const started = clock();
     let pendingUrl: string | null = null;
     let saved = false;
     try {
-      const asset = await captureAsset(undefined, includeCursor, hideDesktopIcons);
+      const asset = await produce();
       // The capture is on disk from here on, even if the preview fails.
       saved = true;
       setSavedSize(`${asset.width} × ${asset.height}`);
@@ -73,7 +87,8 @@ export default function LiveCapture({
     } catch (error) {
       if (pendingUrl) URL.revokeObjectURL(pendingUrl);
       setPreviewUrl(null);
-        const outcome = saved ? "Capture saved, but the preview failed" : "Capture failed";
+        if (isCaptureFailure(error)) setRetry(error.raw);
+      const outcome = saved ? "Capture saved, but the preview failed" : "Capture failed";
       setMessage(`${outcome}: ${errorMessage(error)}`);
     } finally {
       inFlight.current = false;
@@ -138,6 +153,11 @@ export default function LiveCapture({
       </Card>
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
         <p aria-live="polite">{busy ? "Capturing desktop…" : message}</p>
+        {retry !== null && (
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => retryCapture(retry))}>
+            Retry processing
+          </Button>
+        )}
         {savedSize !== null && <Badge variant="secondary" className="ml-auto">Saved locally · {savedSize}</Badge>}
       </div>
     </section>
