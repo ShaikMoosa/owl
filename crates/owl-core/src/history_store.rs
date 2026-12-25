@@ -248,8 +248,12 @@ pub fn set_aside(path: &Path, now_ms: u64) -> Result<PathBuf, HistoryError> {
 mod tests {
     use super::*;
 
+    // Under `target/`, like the other test modules: the system temp folder is
+    // closed to test programs when the checkout is marked Low integrity.
     fn temp() -> tempfile::TempDir {
-        tempfile::tempdir().unwrap()
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        tempfile::tempdir_in(base).unwrap()
     }
 
     fn asset(id: &str, raw: &str, output: &str) -> CaptureAsset {
