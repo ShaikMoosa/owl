@@ -48,4 +48,15 @@ describe("Owl shell", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Loaded keep.png");
     expect(screen.getByRole("button", { name: "Flip horizontal" })).toBeEnabled();
   });
+
+  it("opens History when the tray or its shortcut asks for it", async () => {
+    let send: (actionId: string) => void = () => {};
+    const subscribe = async (handler: (actionId: string) => void) => {
+      send = handler;
+      return () => {};
+    };
+    render(<App subscribe={subscribe} />);
+    await act(async () => send("history.open"));
+    expect(screen.getByRole("heading", { name: "History", level: 1 })).toBeInTheDocument();
+  });
 });
