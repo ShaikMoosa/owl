@@ -24,7 +24,7 @@ Your captures stay on your computer.
 
 > [!NOTE]
 > Owl is an early pre-release. Several capture modes shown in the app are not
-> built yet, and v0.1.0 has [known issues](#known-issues).
+> built yet.
 
 ## Features
 
@@ -82,18 +82,6 @@ Open **Owl** from the Start menu. It lives in the system tray.
 
 Shortcuts are fixed in this version. If another program already uses one, Owl
 starts without it, so use the app or tray instead.
-
-## Known issues
-
-In the **v0.1.0 installer**, image previews do not display. The app's content
-security policy blocks the channel that carries the image data.
-
-- The Capture screen reports that the preview failed, without Copy and Save
-  buttons. Use **History** to copy or save that capture.
-- History thumbnails and previews are blank.
-- The area-selection overlay may not work.
-
-Development builds (`npm run tauri dev`) do not apply that policy.
 
 ## Privacy
 
