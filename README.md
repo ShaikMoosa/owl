@@ -1,106 +1,158 @@
-# Owl — Desktop Capture OS
+<div align="center">
 
-Owl is an original, local-first desktop capture workspace: fast screenshots,
-intentional annotation, privacy-first redaction, Studio recording, and optional
-Cloud review. This repository is the implementation source of truth; product
-requirements and delivery tickets live in Hoopoe project **OWL**.
+<img src="public/owl-logo.png" alt="" width="96" height="96">
 
-> **Current slice: native platform foundation.** The React shell and Owl design
-> tokens are wired to a Rust action registry, tray menu, launch-at-login,
-> single-instance activation, global shortcut registration and an `owl://v1`
-> automation surface with confirmation policy. The Rust core now includes
-> versioned settings backed by the OS credential vault, redacted rotating
-> diagnostics with panic containment, a content-addressed blob store with
-> integrity/GC/lineage and shortcut conflict planning. The capture foundation
-> now exposes DPI-safe monitor geometry, live Windows monitor/top-level-window
-> snapshots and a deterministic self-timer. Native screen-pixel capture,
-> editors, recording, full UI wiring and Cloud remain planned in Hoopoe and are
-> not claimed yet.
+# Owl
 
-![Owl foundation preview](foundation-preview.png)
+**A calm, local-first screenshot workspace for Windows.**
 
-## Stack
+[![CI](https://github.com/ShaikMoosa/owl/actions/workflows/ci.yml/badge.svg)](https://github.com/ShaikMoosa/owl/actions/workflows/ci.yml)
+![Platform: Windows 10 and 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
+![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 
-- **Desktop:** Tauri v2 (Rust host, minimal capability allowlist)
-- **Renderer:** React 19 + Vite 8 + strict TypeScript
-- **Core contracts:** Rust workspace crate `owl-core`, independent of Tauri
-- **Native integrations:** system tray/menu, single-instance, autostart and global shortcuts
-- **Capture foundations:** `owl-core` geometry/timer + `owl-platform-windows` Win32 snapshots
-- **Local core:** atomic settings store + BLAKE3 blob store with lineage and GC
-- **Automation and support:** versioned `owl://` links, redacted local diagnostics and opt-in bundles
-- **Design system:** Inter, Midnight/Cobalt/Paper tokens from Owl Design Studio,
-  Tabler outline icon subset (MIT)
-- **Tests:** Vitest + Testing Library (renderer), Cargo tests (Rust contract)
+[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.1.0) ·
+[Features](#features) ·
+[Build from source](#build-from-source) ·
+[Documentation](#documentation)
 
-## Quick start
+<img src="docs/screenshots/capture.png" alt="Owl's Capture screen, with capture modes, cursor and desktop icon options, and the Capture fullscreen button" width="900">
 
-Requires Node 24, npm 11+, Rust stable with MSVC build tools on Windows.
+</div>
+
+Owl takes screenshots, keeps a history of them and dresses them up for sharing.
+Your captures stay on your computer.
+
+> [!NOTE]
+> Owl is an early pre-release. Several capture modes shown in the app are not
+> built yet, and v0.1.0 has [known issues](#known-issues).
+
+## Features
+
+- **Capture** the whole display or a selected area, from the app, the tray or a
+  system-wide shortcut.
+- **Options** to include the mouse cursor or hide desktop icons.
+- **Copy** to the clipboard, or **save** as PNG to `Pictures\Owl`.
+- **History** to browse, preview, pin and delete earlier captures.
+- **Polish** any PNG on the **Annotate** screen: backgrounds and gradients,
+  padding, rounded corners, drop shadow, aspect ratios, flip and rotate,
+  reusable style presets and 2 to 9 image collages.
+
+### Not built yet
+
+Window, scrolling and timed capture, screen recording (Studio), text
+recognition, drawing tools such as arrows and text, a settings screen, automatic
+updates and cloud sharing.
+
+## Screenshots
+
+**Style a screenshot.** Pick a background, aspect ratio, alignment, padding and
+corners.
+
+<img src="docs/screenshots/annotate-controls.png" alt="Annotate screen with aspect ratio, background, alignment, shadow and padding controls" width="900">
+
+**See the result.** The image is rendered locally, and the source file is never
+overwritten.
+
+<img src="docs/screenshots/annotate-result.png" alt="A sample chart framed on a blue gradient background with rounded corners and a shadow" width="900">
+
+## Install
+
+1. Download `Owl_0.1.0_x64-setup.exe` from the
+   [v0.1.0 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.1.0).
+2. Optionally, check it against the `.sha256` file from the same release:
+
+   ```powershell
+   Get-FileHash .\Owl_0.1.0_x64-setup.exe -Algorithm SHA256
+   ```
+
+3. Run the installer. It installs for the current user only.
+
+The installer is **not code-signed**, so Windows or your antivirus may warn you
+before it runs. You need Windows 10 or 11 (x64).
+
+## Usage
+
+Open **Owl** from the Start menu. It lives in the system tray.
+
+| Action | Shortcut | Also available from |
+|---|---|---|
+| Capture fullscreen | `Ctrl+Shift+3` | Capture screen, tray |
+| Capture area (`Esc` cancels) | `Ctrl+Shift+4` | Capture screen, tray |
+| Open capture history | none | Sidebar, tray |
+
+Shortcuts are fixed in this version. If another program already uses one, Owl
+starts without it, so use the app or tray instead.
+
+## Known issues
+
+In the **v0.1.0 installer**, image previews do not display. The app's content
+security policy blocks the channel that carries the image data.
+
+- The Capture screen reports that the preview failed, without Copy and Save
+  buttons. Use **History** to copy or save that capture.
+- History thumbnails and previews are blank.
+- The area-selection overlay may not work.
+
+Development builds (`npm run tauri dev`) do not apply that policy.
+
+## Privacy
+
+Captures and history are stored on your computer, under your Windows user
+profile. This version has no cloud service or upload feature. A capture records
+whatever is on screen, so check for private information before you share one.
+
+## Build from source
+
+**Prerequisites:** Node.js 24, npm 11+, Rust 1.85+ with the MSVC build tools, and
+[Tauri's Windows prerequisites](https://v2.tauri.app/start/prerequisites/)
+(including WebView2).
 
 ```powershell
+git clone https://github.com/ShaikMoosa/owl.git
+cd owl
 npm install
-npm run dev             # renderer preview on http://127.0.0.1:1420
-npm run test            # renderer tests
-npm run build           # typecheck + production bundle
-npm run tauri dev       # native desktop shell (needs WebView2 + Tauri toolchain)
+npm run tauri dev
 ```
 
-## Foundation commands
+| Command | What it does |
+|---|---|
+| `npm run tauri dev` | Run the desktop app |
+| `npm run dev` | Preview the interface in a browser at `http://127.0.0.1:1420` |
+| `npm run check` | Type check, lint, test and build the frontend |
+| `cargo test -p owl-core` | Test the Rust core |
+| `npm run tauri -- build --bundles nsis` | Build the Windows installer |
 
-```powershell
-npm run typecheck
-npm run lint
-npm run check           # typecheck, lint, tests, production build
-npm run contracts       # refresh Rust-owned action snapshot
-cargo fmt --all -- --check
-cargo test -p owl-core
-cargo check -p owl-desktop
-```
+## Project layout
 
-## Repository map
+Owl is a [Tauri 2](https://v2.tauri.app/) app: a Rust host with a React 19 and
+TypeScript interface.
 
 | Path | Purpose |
 |---|---|
-| `src/` | React foundation shell, accessible primitives, typed bridge |
-| `src/styles/` | Owl tokens and shared layout/theme |
-| `contracts/actions.golden.json` | Versioned action vocabulary snapshot exported from Rust |
-| `crates/owl-core/` | Platform-neutral domain: action registry and validation |
-| `crates/owl-platform-windows/` | Windows monitor/window enumeration snapshots |
-| `src-tauri/` | Tauri app config, capabilities and IPC commands |
-| `docs/` | Architecture, ADRs, threat model, native platform notes, contract workflow |
-| `.github/workflows/ci.yml` | Frontend, core and Windows desktop checks |
+| `src/` | React interface |
+| `src-tauri/` | Desktop host, tray, shortcuts and app commands |
+| `crates/owl-core/` | Platform-neutral logic: actions, images, history, settings |
+| `crates/owl-platform-windows/` | Windows screen capture, clipboard and window data |
+| `contracts/` | Snapshot of the Rust-owned action list |
+| `docs/` | Architecture, decisions, threat model and feature notes |
 
 ## Documentation
 
-- [Engineering handbook](docs/README.md)
+- [Engineering handbook](docs/README.md), with an index of all feature notes
 - [Architecture](docs/architecture.md)
+- [Architecture decision records](docs/adr/README.md)
 - [Threat model](docs/security/threat-model.md)
-- [Native platform, settings, shortcuts and blob store](docs/native-platform.md)
-- [Deep links](docs/deep-links.md)
-- [Diagnostics](docs/diagnostics.md)
-- [Capture geometry and self-timer](docs/capture-geometry.md)
-- [Still-image codec and capture state machine](docs/capture-codec-state.md)
-- [Previous-area recapture policy](docs/previous-area-recapture.md)
-- [Quick Access controller](docs/quick-access-controller.md)
-- [After-capture automation](docs/after-capture-automation.md)
-- [Overlay positioning and behavior](docs/overlay-behavior.md)
-- [Export naming and atomic save](docs/export-save-service.md)
-- [Persistence batch: retention and journal recovery](docs/persistence-batch.md)
-- [Pinned-window controller](docs/pinned-window-controller.md)
-- [Annotation core batch](docs/annotation-core-batch.md)
-- [In-progress batch](docs/in-progress-batch.md)
-- [Export services batch](docs/export-services-batch.md)
-- [Recording core batch](docs/recording-core-batch.md)
-- [ADR decisions](docs/adr/README.md)
-- [Contributing](CONTRIBUTING.md)
+- [Release smoke checklist](docs/release/v0.1-smoke.md)
 
-## Product principles
+## Contributing
 
-1. Raw captures are immutable; edits and redaction are reproducible derivatives.
-2. Redacted exports never contain recoverable original pixels.
-3. Local-first: Cloud is explicit and never blocks copy/save/edit.
-4. Standard vs Studio capability is disclosed before recording.
-5. One Rust-owned command vocabulary drives every surface.
-6. The interface is keyboard-accessible, restrained and original Owl work.
+Found a bug or have an idea?
+[Open an issue](https://github.com/ShaikMoosa/owl/issues). Before sending a pull
+request, read [CONTRIBUTING.md](CONTRIBUTING.md) and run the checks listed there.
+Never include real captured screens, keys or tokens.
 
-License and commercial terms are a product decision tracked in Hoopoe `GTM-02`;
-no third-party brand assets are included.
+## License
+
+No license has been chosen yet, so all rights are reserved. Third-party
+components keep their own licenses; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
