@@ -262,6 +262,15 @@ fn in_this_build(id: &str) -> bool {
     )
 }
 
+/// The shortcuts Owl claims from the system. An unfinished action must not
+/// take its keys away from other apps.
+fn startup_bindings() -> Vec<ShortcutBinding> {
+    default_bindings()
+        .into_iter()
+        .filter(|binding| in_this_build(&binding.action_id))
+        .collect()
+}
+
 /// Tray label. The tray works without a focused window, so it only shows
 /// shortcuts that are registered system-wide.
 fn menu_label(id: &str) -> String {
@@ -408,7 +417,7 @@ pub fn run() {
             }
             // A shortcut conflict must never prevent Owl from starting.
             let mut shortcuts = ShortcutManager::new(TauriHotkeys(handle.clone()));
-            if let Err(error) = shortcuts.apply_available(&default_bindings()) {
+            if let Err(error) = shortcuts.apply_available(&startup_bindings()) {
                 eprintln!("OWL_SHORTCUT_WARNING {error}");
             }
             for conflict in shortcuts.conflicts() {
@@ -459,6 +468,18 @@ mod tests {
         assert_eq!(
             menu_label("capture.window"),
             "Capture window (not in this build)"
+        );
+    }
+
+    #[test]
+    fn only_working_actions_claim_system_wide_shortcuts() {
+        let claimed: Vec<_> = startup_bindings()
+            .into_iter()
+            .map(|binding| binding.action_id)
+            .collect();
+        assert_eq!(
+            claimed,
+            ["capture.area", "capture.fullscreen", "history.open"]
         );
     }
 
