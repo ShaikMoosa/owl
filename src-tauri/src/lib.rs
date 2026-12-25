@@ -445,7 +445,9 @@ mod tests {
             menu_label("settings.open"),
             "Open Owl settings (not in this build)"
         );
-        assert!(menu_label("history.open").ends_with("\tCtrl+Alt+H"));
+        assert!(menu_label("capture.area").ends_with("\tCtrl+Shift+4"));
+        // History has no default shortcut in the design.
+        assert_eq!(menu_label("history.open"), "Open capture history");
     }
 
     #[test]
@@ -477,10 +479,7 @@ mod tests {
             .into_iter()
             .map(|binding| binding.action_id)
             .collect();
-        assert_eq!(
-            claimed,
-            ["capture.area", "capture.fullscreen", "history.open"]
-        );
+        assert_eq!(claimed, ["capture.area", "capture.fullscreen"]);
     }
 
     #[test]

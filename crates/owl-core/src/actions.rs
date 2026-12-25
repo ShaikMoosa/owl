@@ -42,7 +42,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Open All-In-One capture",
         description: "Open the capture bar and choose a capture mode.",
         category: ActionCategory::Capture,
-        default_accelerator: Some("Ctrl+Alt+Space"),
+        default_accelerator: Some("Ctrl+Shift+1"),
         mutates_data: false,
     },
     ActionDescriptor {
@@ -58,7 +58,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Capture previous area",
         description: "Repeat the last area capture on the same display.",
         category: ActionCategory::Capture,
-        default_accelerator: Some("Ctrl+Shift+5"),
+        default_accelerator: None,
         mutates_data: true,
     },
     ActionDescriptor {
@@ -74,7 +74,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Capture window",
         description: "Select a window, including occluded content.",
         category: ActionCategory::Capture,
-        default_accelerator: Some("Ctrl+Shift+6"),
+        default_accelerator: Some("Ctrl+Shift+2"),
         mutates_data: true,
     },
     ActionDescriptor {
@@ -82,7 +82,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Scrolling capture",
         description: "Capture content beyond the visible fold and stitch it.",
         category: ActionCategory::Capture,
-        default_accelerator: Some("Ctrl+Shift+7"),
+        default_accelerator: None,
         mutates_data: true,
     },
     ActionDescriptor {
@@ -90,7 +90,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Timed capture",
         description: "Start a configurable countdown before capturing.",
         category: ActionCategory::Capture,
-        default_accelerator: Some("Ctrl+Shift+T"),
+        default_accelerator: None,
         mutates_data: true,
     },
     ActionDescriptor {
@@ -98,7 +98,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Capture text",
         description: "Recognise on-device text from a screen region.",
         category: ActionCategory::Capture,
-        default_accelerator: None,
+        default_accelerator: Some("Ctrl+Shift+T"),
         mutates_data: false,
     },
     ActionDescriptor {
@@ -106,7 +106,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Record video",
         description: "Record a region, window or display to MP4/GIF or Studio.",
         category: ActionCategory::Recording,
-        default_accelerator: Some("Ctrl+Shift+V"),
+        default_accelerator: Some("Ctrl+Shift+5"),
         mutates_data: true,
     },
     ActionDescriptor {
@@ -114,7 +114,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Record GIF",
         description: "Record a short clip directly to an optimised GIF.",
         category: ActionCategory::Recording,
-        default_accelerator: Some("Ctrl+Shift+G"),
+        default_accelerator: None,
         mutates_data: true,
     },
     ActionDescriptor {
@@ -122,7 +122,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Record in Studio Mode",
         description: "Start a signal-recording session editable after capture.",
         category: ActionCategory::Recording,
-        default_accelerator: Some("Ctrl+Shift+S"),
+        default_accelerator: None,
         mutates_data: true,
     },
     ActionDescriptor {
@@ -130,7 +130,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Copy capture",
         description: "Copy the latest capture to the clipboard.",
         category: ActionCategory::Overlay,
-        default_accelerator: None,
+        default_accelerator: Some("Ctrl+C"),
         mutates_data: false,
     },
     ActionDescriptor {
@@ -146,7 +146,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Annotate capture",
         description: "Open the latest still capture in the image editor.",
         category: ActionCategory::Overlay,
-        default_accelerator: None,
+        default_accelerator: Some("Ctrl+E"),
         mutates_data: true,
     },
     ActionDescriptor {
@@ -154,7 +154,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Pin to screen",
         description: "Create an always-on-top pinned window from the capture.",
         category: ActionCategory::Overlay,
-        default_accelerator: Some("Ctrl+Shift+P"),
+        default_accelerator: Some("Ctrl+P"),
         mutates_data: true,
     },
     ActionDescriptor {
@@ -162,7 +162,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Upload to Owl Cloud",
         description: "Explicitly queue the capture for cloud upload.",
         category: ActionCategory::Overlay,
-        default_accelerator: None,
+        default_accelerator: Some("Ctrl+U"),
         mutates_data: true,
     },
     ActionDescriptor {
@@ -170,7 +170,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Open capture history",
         description: "Open searchable local capture history.",
         category: ActionCategory::Library,
-        default_accelerator: Some("Ctrl+Alt+H"),
+        default_accelerator: None,
         mutates_data: false,
     },
     ActionDescriptor {
@@ -178,7 +178,7 @@ pub const ACTIONS: &[ActionDescriptor] = &[
         label: "Hide overlays",
         description: "Temporarily hide Quick Access and other Owl overlays.",
         category: ActionCategory::Overlay,
-        default_accelerator: None,
+        default_accelerator: Some("Ctrl+Shift+H"),
         mutates_data: false,
     },
     ActionDescriptor {
@@ -290,6 +290,34 @@ mod tests {
             }
             assert!(!action.label.trim().is_empty());
         }
+    }
+
+    /// The defaults shown in the Figma design (Settings > Shortcuts and the
+    /// menus). An action the design leaves unassigned has no default.
+    #[test]
+    fn default_accelerators_match_the_design() {
+        let defaults: Vec<_> = ACTIONS
+            .iter()
+            .filter_map(|action| action.default_accelerator.map(|keys| (action.id, keys)))
+            .collect();
+        assert_eq!(
+            defaults,
+            [
+                ("capture.all_in_one", "Ctrl+Shift+1"),
+                ("capture.area", "Ctrl+Shift+4"),
+                ("capture.fullscreen", "Ctrl+Shift+3"),
+                ("capture.window", "Ctrl+Shift+2"),
+                ("capture.text", "Ctrl+Shift+T"),
+                ("record.video", "Ctrl+Shift+5"),
+                ("overlay.copy", "Ctrl+C"),
+                ("overlay.save", "Ctrl+S"),
+                ("overlay.annotate", "Ctrl+E"),
+                ("overlay.pin", "Ctrl+P"),
+                ("overlay.upload", "Ctrl+U"),
+                ("overlay.hide", "Ctrl+Shift+H"),
+                ("settings.open", "Ctrl+,"),
+            ]
+        );
     }
 
     #[test]
