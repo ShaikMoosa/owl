@@ -57,3 +57,4 @@ jobs:
       - run: cargo test -p owl-platform-windows --locked
       - run: cargo test -p owl-platform-windows --locked -- --ignored
       - run: cargo test -p owl-desktop --lib --locked
+      - run: cargo test -p owl-core --all-targets --locked
