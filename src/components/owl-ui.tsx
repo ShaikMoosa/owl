@@ -1,14 +1,9 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Button as UiButton } from "@/components/ui/button";
 
-export function OwlMark({ small = false }: { small?: boolean }) {
-  return (
-    <span className={small ? "owl-mark owl-mark--sm" : "owl-mark"} aria-hidden="true">
-      <i />
-      <i />
-      <b />
-    </span>
-  );
+export function OwlMark() {
+  // Decorative: the name "Owl" is written beside it.
+  return <img src="/owl-logo.png" alt="" className="size-7 shrink-0" />;
 }
 
 type ButtonVariant = "primary" | "surface" | "ghost" | "paper";
