@@ -39,8 +39,9 @@ engine ticket.
 - Overlay and preferences accelerators (`Ctrl+C`, `Ctrl+S`, `Ctrl+E`, `Ctrl+P`,
   `Ctrl+U`, `Ctrl+Shift+H`, `Ctrl+,`) are not registered system-wide. No window
   handles them yet.
-- At startup every default the OS accepts is registered; refused ones are
-  logged and listed by `shortcut_conflicts` (action id, accelerator, reason).
+- At startup each claimed default that the OS accepts is registered; refused
+  ones are logged and listed by `shortcut_conflicts` (action id, accelerator,
+  reason).
 - `apply_shortcuts` stays all-or-nothing: a refusal returns a human-readable
   error and restores the previous set and conflict list.
 - Rendering/shortcut recording UI is tracked by PRF-03; the backend contract is
