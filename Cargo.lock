@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "owl-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "image",
@@ -2674,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "owl-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "owl-core",
  "owl-platform-windows",
@@ -2691,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "owl-platform-windows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "owl-core",
  "serde",

@@ -10,7 +10,7 @@
 ![Platform: Windows 10 and 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 
-[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.1.0) ·
+[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.1.1) ·
 [Features](#features) ·
 [Build from source](#build-from-source) ·
 [Documentation](#documentation)
@@ -57,12 +57,12 @@ overwritten.
 
 ## Install
 
-1. Download `Owl_0.1.0_x64-setup.exe` from the
-   [v0.1.0 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.1.0).
+1. Download `Owl_0.1.1_x64-setup.exe` from the
+   [v0.1.1 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.1.1).
 2. Optionally, check it against the `.sha256` file from the same release:
 
    ```powershell
-   Get-FileHash .\Owl_0.1.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Owl_0.1.1_x64-setup.exe -Algorithm SHA256
    ```
 
 3. Run the installer. It installs for the current user only.
