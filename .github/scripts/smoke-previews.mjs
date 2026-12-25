@@ -58,6 +58,10 @@ async function attach(target) {
       text = message.params.args.map((arg) => arg.value ?? arg.description ?? "").join(" ");
     }
     if (/IPC custom protocol failed|Content Security Policy/i.test(text)) log.push(text);
+    if (message.method === "Runtime.exceptionThrown") {
+      const details = message.params.exceptionDetails;
+      log.push(`uncaught: ${details.exception?.description ?? details.text}`);
+    }
   };
   const send = (method, params = {}) => new Promise((done, fail) => {
     const mine = ++id;
@@ -96,6 +100,10 @@ let overlay;
 try {
   main = await attach(await until("main window", async () =>
     (await targets()).find((t) => t.url.includes("tauri.localhost") && !t.url.includes("#area")), 90_000));
+  // The debugger lists the app's address while the page is still about:blank, and
+  // reloading then would cancel the app's own load. Wait until it has rendered.
+  const rendered = 'location.hostname === "tauri.localhost" && document.querySelector("nav button") !== null';
+  await until("the app to render", () => main.run(rendered));
   // Reload so violations are recorded from the first script on.
   await main.send("Page.enable");
   await main.send("Page.addScriptToEvaluateOnNewDocument", { source: `
@@ -103,7 +111,7 @@ try {
     document.addEventListener("securitypolicyviolation",
       (e) => window.__violations.push(e.effectiveDirective + " " + e.blockedURI));` });
   await main.send("Page.reload");
-  await until("reload", () => main.run(`Array.isArray(window.__violations) && document.readyState === "complete"`));
+  await until("reload", () => main.run(`Array.isArray(window.__violations) && ${rendered}`));
 
   const captureStatus = (pattern) => until("capture result", async () => {
     const text = await main.run(
@@ -149,6 +157,14 @@ try {
   }
 } catch (error) {
   report.error = error.message;
+  // What the page showed, so a failure can be diagnosed from the log.
+  report.page = await main?.run(`({
+    url: location.href,
+    readyState: document.readyState,
+    buttons: [...document.querySelectorAll("button")].map((b) =>
+      b.textContent.trim() + (b.disabled ? " (disabled)" : "") + (b.checkVisibility() ? "" : " (hidden)")),
+    text: document.body?.innerText.slice(0, 200)
+  })`).catch((failure) => failure.message);
 } finally {
   report.cspViolations = main ? await main.run("window.__violations").catch(() => null) : null;
   report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? [])])].map((text) => text.slice(0, 200));
