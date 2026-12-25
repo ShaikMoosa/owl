@@ -369,20 +369,25 @@ mod tests {
     fn registry_defaults_are_valid_and_unique() {
         let bindings = default_bindings();
         let parsed = validate_bindings(&bindings).unwrap();
-        assert!(parsed.len() >= 10);
+        assert_eq!(parsed.len(), 6);
         assert!(parsed.iter().any(|(id, _)| id == "capture.all_in_one"));
     }
 
     #[test]
     fn defaults_leave_in_window_shortcuts_to_the_focused_window() {
         let bindings = default_bindings();
-        for id in ["overlay.save", "overlay.pin", "settings.open"] {
+        for id in [
+            "overlay.save",
+            "overlay.pin",
+            "overlay.hide",
+            "settings.open",
+        ] {
             assert!(
                 !bindings.iter().any(|binding| binding.action_id == id),
                 "{id} must not be registered system-wide"
             );
         }
-        assert!(bindings.iter().any(|b| b.action_id == "history.open"));
+        assert!(bindings.iter().any(|b| b.action_id == "capture.area"));
     }
 
     #[test]
@@ -416,7 +421,7 @@ mod tests {
             ShortcutBinding::enabled("capture.area", "Ctrl+Shift+K"),
             ShortcutBinding {
                 action_id: "capture.window".into(),
-                accelerator: Some("Ctrl+Shift+6".into()),
+                accelerator: Some("Ctrl+Shift+2".into()),
                 enabled: false,
             },
         ];
@@ -430,7 +435,7 @@ mod tests {
             !occupied
                 .borrow()
                 .iter()
-                .any(|a| a.to_string() == "Ctrl+Shift+6")
+                .any(|a| a.to_string() == "Ctrl+Shift+2")
         );
         manager.suspend().unwrap();
         assert!(occupied.borrow().is_empty());
@@ -462,7 +467,7 @@ mod tests {
     #[test]
     fn startup_apply_keeps_every_shortcut_that_is_free() {
         let fake = FakeBackend::default();
-        let taken: Accelerator = "Ctrl+Alt+Space".parse().unwrap();
+        let taken: Accelerator = "Ctrl+Shift+1".parse().unwrap();
         fake.occupied.borrow_mut().insert(taken.clone());
         let mut manager = ShortcutManager::new(fake);
 
@@ -473,7 +478,7 @@ mod tests {
         assert_eq!(manager.conflicts().len(), 1);
         let conflict = &manager.conflicts()[0];
         assert_eq!(conflict.action_id, "capture.all_in_one");
-        assert_eq!(conflict.accelerator, "Ctrl+Alt+Space");
+        assert_eq!(conflict.accelerator, "Ctrl+Shift+1");
         assert!(conflict.reason.contains("already in use"));
     }
 

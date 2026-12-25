@@ -6,7 +6,7 @@
       "label": "Open All-In-One capture",
       "description": "Open the capture bar and choose a capture mode.",
       "category": "capture",
-      "defaultAccelerator": "Ctrl+Alt+Space",
+      "defaultAccelerator": "Ctrl+Shift+1",
       "mutatesData": false
     },
     {
@@ -22,7 +22,7 @@
       "label": "Capture previous area",
       "description": "Repeat the last area capture on the same display.",
       "category": "capture",
-      "defaultAccelerator": "Ctrl+Shift+5",
+      "defaultAccelerator": null,
       "mutatesData": true
     },
     {
@@ -38,7 +38,7 @@
       "label": "Capture window",
       "description": "Select a window, including occluded content.",
       "category": "capture",
-      "defaultAccelerator": "Ctrl+Shift+6",
+      "defaultAccelerator": "Ctrl+Shift+2",
       "mutatesData": true
     },
     {
@@ -46,7 +46,7 @@
       "label": "Scrolling capture",
       "description": "Capture content beyond the visible fold and stitch it.",
       "category": "capture",
-      "defaultAccelerator": "Ctrl+Shift+7",
+      "defaultAccelerator": null,
       "mutatesData": true
     },
     {
@@ -54,7 +54,7 @@
       "label": "Timed capture",
       "description": "Start a configurable countdown before capturing.",
       "category": "capture",
-      "defaultAccelerator": "Ctrl+Shift+T",
+      "defaultAccelerator": null,
       "mutatesData": true
     },
     {
@@ -62,7 +62,7 @@
       "label": "Capture text",
       "description": "Recognise on-device text from a screen region.",
       "category": "capture",
-      "defaultAccelerator": null,
+      "defaultAccelerator": "Ctrl+Shift+T",
       "mutatesData": false
     },
     {
@@ -70,7 +70,7 @@
       "label": "Record video",
       "description": "Record a region, window or display to MP4/GIF or Studio.",
       "category": "recording",
-      "defaultAccelerator": "Ctrl+Shift+V",
+      "defaultAccelerator": "Ctrl+Shift+5",
       "mutatesData": true
     },
     {
@@ -78,7 +78,7 @@
       "label": "Record GIF",
       "description": "Record a short clip directly to an optimised GIF.",
       "category": "recording",
-      "defaultAccelerator": "Ctrl+Shift+G",
+      "defaultAccelerator": null,
       "mutatesData": true
     },
     {
@@ -86,7 +86,7 @@
       "label": "Record in Studio Mode",
       "description": "Start a signal-recording session editable after capture.",
       "category": "recording",
-      "defaultAccelerator": "Ctrl+Shift+S",
+      "defaultAccelerator": null,
       "mutatesData": true
     },
     {
@@ -94,7 +94,7 @@
       "label": "Copy capture",
       "description": "Copy the latest capture to the clipboard.",
       "category": "overlay",
-      "defaultAccelerator": null,
+      "defaultAccelerator": "Ctrl+C",
       "mutatesData": false
     },
     {
@@ -110,7 +110,7 @@
       "label": "Annotate capture",
       "description": "Open the latest still capture in the image editor.",
       "category": "overlay",
-      "defaultAccelerator": null,
+      "defaultAccelerator": "Ctrl+E",
       "mutatesData": true
     },
     {
@@ -118,7 +118,7 @@
       "label": "Pin to screen",
       "description": "Create an always-on-top pinned window from the capture.",
       "category": "overlay",
-      "defaultAccelerator": "Ctrl+Shift+P",
+      "defaultAccelerator": "Ctrl+P",
       "mutatesData": true
     },
     {
@@ -126,7 +126,7 @@
       "label": "Upload to Owl Cloud",
       "description": "Explicitly queue the capture for cloud upload.",
       "category": "overlay",
-      "defaultAccelerator": null,
+      "defaultAccelerator": "Ctrl+U",
       "mutatesData": true
     },
     {
@@ -134,7 +134,7 @@
       "label": "Open capture history",
       "description": "Open searchable local capture history.",
       "category": "library",
-      "defaultAccelerator": "Ctrl+Alt+H",
+      "defaultAccelerator": null,
       "mutatesData": false
     },
     {
@@ -142,7 +142,7 @@
       "label": "Hide overlays",
       "description": "Temporarily hide Quick Access and other Owl overlays.",
       "category": "overlay",
-      "defaultAccelerator": null,
+      "defaultAccelerator": "Ctrl+Shift+H",
       "mutatesData": false
     },
     {

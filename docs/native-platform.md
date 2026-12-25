@@ -31,10 +31,17 @@ engine ticket.
   `tauri-plugin-global-shortcut`, maps Pressed events back to action ids, and
   exposes `shortcut_defaults`, `active_shortcuts`, `shortcut_conflicts`, and
   `apply_shortcuts`.
-- Overlay and preferences accelerators (`Ctrl+S`, `Ctrl+Shift+P`, `Ctrl+,`) are
-  not registered system-wide. No window handles them yet.
-- At startup every default the OS accepts is registered; refused ones are
-  logged and listed by `shortcut_conflicts` (action id, accelerator, reason).
+- Defaults follow the Figma design. System-wide: All-In-One `Ctrl+Shift+1`,
+  window `Ctrl+Shift+2`, fullscreen `Ctrl+Shift+3`, area `Ctrl+Shift+4`, record
+  `Ctrl+Shift+5`, capture text `Ctrl+Shift+T`. Only actions that work in this
+  build are claimed (currently area and fullscreen). Previous area, scrolling,
+  timer, GIF, Studio and History have no default.
+- Overlay and preferences accelerators (`Ctrl+C`, `Ctrl+S`, `Ctrl+E`, `Ctrl+P`,
+  `Ctrl+U`, `Ctrl+Shift+H`, `Ctrl+,`) are not registered system-wide. No window
+  handles them yet.
+- At startup each claimed default that the OS accepts is registered; refused
+  ones are logged and listed by `shortcut_conflicts` (action id, accelerator,
+  reason).
 - `apply_shortcuts` stays all-or-nothing: a refusal returns a human-readable
   error and restores the previous set and conflict list.
 - Rendering/shortcut recording UI is tracked by PRF-03; the backend contract is
