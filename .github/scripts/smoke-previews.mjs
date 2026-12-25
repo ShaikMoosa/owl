@@ -1,0 +1,177 @@
+// Smoke test for image previews in a built Owl: `tauri dev` does not apply the
+// production CSP, so only a built app shows what users get.
+//
+//   node .github/scripts/smoke-previews.mjs target/release/owl-desktop.exe
+//
+// For CI runners: it takes real captures and adds them to the app's history.
+// It prints image sizes, payload types and CSP violations, never pixels.
+//
+// The app's WebView2 must listen on PORT. See the built-app job in ci.yml.
+import { spawn, execFileSync } from "node:child_process";
+import { openSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const PORT = 9333;
+
+if (!process.env.CI) throw new Error("this captures the screen; run it on a CI runner");
+const [exe] = process.argv.slice(2);
+if (!exe) throw new Error("usage: smoke-previews.mjs <path to owl-desktop.exe>");
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function until(what, probe, timeout = 60_000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = await probe().catch(() => null);
+    if (value) return value;
+    await sleep(250);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const targets = async () => {
+  const response = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(5_000) });
+  return (await response.json()).filter((target) => target.type === "page");
+};
+
+/** A DevTools protocol session with one page. */
+async function attach(target) {
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((done, fail) => {
+    socket.onopen = done;
+    socket.onerror = () => fail(new Error("debugger socket failed"));
+  });
+  let id = 0;
+  const pending = new Map();
+  const log = [];
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.id) {
+      pending.get(message.id)?.(message);
+      pending.delete(message.id);
+      return;
+    }
+    let text = "";
+    if (message.method === "Log.entryAdded") text = message.params.entry.text;
+    if (message.method === "Runtime.consoleAPICalled") {
+      text = message.params.args.map((arg) => arg.value ?? arg.description ?? "").join(" ");
+    }
+    if (/IPC custom protocol failed|Content Security Policy/i.test(text)) log.push(text);
+  };
+  const send = (method, params = {}) => new Promise((done, fail) => {
+    const mine = ++id;
+    pending.set(mine, (reply) => (reply.error ? fail(new Error(reply.error.message)) : done(reply.result)));
+    socket.send(JSON.stringify({ id: mine, method, params }));
+    setTimeout(() => fail(new Error(`${method} timed out`)), 60_000).unref();
+  });
+  const run = async (expression) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  await send("Runtime.enable");
+  await send("Log.enable");
+  return { send, run, log };
+}
+
+const click = (page, label) => until(`button ${label}`, () => page.run(`(() => {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === ${JSON.stringify(label)} && b.checkVisibility() && !b.disabled);
+  button?.click();
+  return Boolean(button);
+})()`));
+
+/** The decoded size of an image once it has finished loading; 0 × 0 if broken. */
+const settled = (page, selector) => until(`image ${selector}`, () => page.run(`(() => {
+  const image = document.querySelector(${JSON.stringify(selector)});
+  return image?.complete ? { width: image.naturalWidth, height: image.naturalHeight } : null;
+})()`), 20_000).catch(() => null);
+
+const stderrFile = join(tmpdir(), "owl-smoke-stderr.log");
+const child = spawn(resolve(exe), [], { stdio: ["ignore", "ignore", openSync(stderrFile, "w")] });
+const report = {};
+let main;
+let overlay;
+try {
+  main = await attach(await until("main window", async () =>
+    (await targets()).find((t) => t.url.includes("tauri.localhost") && !t.url.includes("#area")), 90_000));
+  // Reload so violations are recorded from the first script on.
+  await main.send("Page.enable");
+  await main.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.__violations = [];
+    document.addEventListener("securitypolicyviolation",
+      (e) => window.__violations.push(e.effectiveDirective + " " + e.blockedURI));` });
+  await main.send("Page.reload");
+  await until("reload", () => main.run(`Array.isArray(window.__violations) && document.readyState === "complete"`));
+
+  const captureStatus = (pattern) => until("capture result", async () => {
+    const text = await main.run(
+      `[...document.querySelectorAll('p[aria-live="polite"]')].find((p) => p.checkVisibility())?.textContent`);
+    return pattern.test(text) ? text : null;
+  });
+
+  // 1. Capture screen preview.
+  await click(main, "Capture fullscreen");
+  report.captureMessage = await captureStatus(/^(Captured|Capture saved|Capture failed)/);
+  report.capturePreview = report.captureMessage.startsWith("Captured")
+    ? await settled(main, 'img[alt="Latest desktop capture"]')
+    : null;
+
+  // 2. What the page receives for a raw response.
+  report.thumbnailPayload = await main.run(`(async () => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const [entry] = await invoke("history_list");
+    return Object.prototype.toString.call(await invoke("history_thumbnail", { assetId: entry.assetId }));
+  })()`);
+
+  // 3. History thumbnail and preview.
+  await click(main, "History");
+  report.historyThumbnail = await settled(main, 'ul[aria-label="Captures"] img');
+  await main.run(`document.querySelector('ul[aria-label="Captures"] button').click()`);
+  report.historyPreview = await settled(main, 'img[alt="Selected capture"]');
+
+  // 4. Area-selection overlay, then a drag across it.
+  await click(main, "Capture");
+  await click(main, "Area");
+  await click(main, "Capture area");
+  overlay = await attach(await until("area overlay", async () =>
+    (await targets()).find((t) => t.url.includes("#area")), 30_000));
+  report.overlayBackdrop = await settled(overlay, '[role="application"] img');
+  if (report.overlayBackdrop?.width) {
+    const mouse = (type, x, y, buttons) =>
+      overlay.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+    await mouse("mousePressed", 200, 200, 1);
+    await mouse("mouseMoved", 500, 400, 1);
+    await mouse("mouseReleased", 500, 400, 0).catch(() => {}); // the overlay closes itself
+    report.areaMessage = await captureStatus(/^(Captured the selected|Capture saved|Capture failed)/);
+    report.areaPreview = await settled(main, 'img[alt="Latest desktop capture"]');
+  }
+} catch (error) {
+  report.error = error.message;
+} finally {
+  report.cspViolations = main ? await main.run("window.__violations").catch(() => null) : null;
+  report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? [])])].map((text) => text.slice(0, 200));
+  report.appExitCode = child.exitCode;
+  try {
+    execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+  } catch {
+    // Already gone.
+  }
+}
+
+const images = ["capturePreview", "historyThumbnail", "historyPreview", "overlayBackdrop", "areaPreview"];
+const failed = images.filter((name) => !(report[name]?.width > 0));
+if (report.thumbnailPayload !== "[object ArrayBuffer]") failed.push("thumbnailPayload");
+if (report.cspViolations?.length !== 0) failed.push("cspViolations");
+if (report.error) failed.push("error");
+
+console.log(JSON.stringify(report, null, 2));
+if (failed.length) {
+  console.log(readFileSync(stderrFile, "utf8"));
+  console.error(`FAILED: ${failed.join(", ")}`);
+} else {
+  console.log("All previews loaded.");
+}
+// Open debugger sockets would keep Node alive.
+process.exit(failed.length ? 1 : 0);

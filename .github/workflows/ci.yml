@@ -58,3 +58,28 @@ jobs:
       - run: cargo test -p owl-platform-windows --locked -- --ignored
       - run: cargo test -p owl-desktop --lib --locked
       - run: cargo test -p owl-core --all-targets --locked
+
+  built-app:
+    name: Built app — image previews
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run tauri -- build --no-bundle -- --locked
+        shell: bash
+      # WebView2 ignored WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS on this runner;
+      # the policy key opens the debug port. It affects only the throwaway VM.
+      - name: Open the WebView2 debug port
+        shell: pwsh
+        run: |
+          foreach ($hive in "HKLM", "HKCU") {
+            $key = "${hive}:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name owl-desktop.exe -Value "--remote-debugging-port=9333"
+          }
+      - run: node .github/scripts/smoke-previews.mjs target/release/owl-desktop.exe
