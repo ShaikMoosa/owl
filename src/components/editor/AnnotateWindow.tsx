@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  alongAngle, commit, duplicateShape, emptyTimeline, extentOf, growShape, handleAt, isStraight, moveShape, newShape, orderShape,
-  placeShape, redo, resizeShape, restyleShape, shapeAt, shapeInMiddle, toVectorShape, turnShape, undo
+  alongAngle, commit, duplicateShape, emptyTimeline, extentOf, growShape, handleAt, HIGHLIGHT, isStraight, moveShape, newShape,
+  orderShape, pencilShape, placeShape, redo, resizeShape, restyleShape, shapeAt, shapeInMiddle, textShape, toWire, turnShape, undo, uses
 } from "../../lib/annotate";
 import type { Handle, Point, Shape, Style, Tool } from "../../lib/annotate";
 import { fileStamp } from "../../lib/fileStamp";
+import { strengthName } from "../../lib/redaction";
 import { snapExtent, snapPoint, snapTargets } from "../../lib/snap";
 import type { Guide } from "../../lib/snap";
 import BottomBar from "./BottomBar";
@@ -13,16 +14,45 @@ import { SaveAsDialog, UnsavedDialog } from "./Dialogs";
 import { tauriHost } from "./host";
 import type { EditorHost, LoadedCapture } from "./host";
 import LayersPanel from "./LayersPanel";
-import { ColorPopover, StylePopover, WidthPopover } from "./Popovers";
+import { ColorPopover, RedactionPopover, SizePopover, StylePopover, TextPopover } from "./Popovers";
+import { counterNumbers } from "../../lib/strokes";
 import Stage, { ROTATE_GAP } from "./Stage";
 import type { Modifiers } from "./Stage";
+import TextEntry from "./TextEntry";
 import Toolbar from "./Toolbar";
 import type { PopoverName } from "./Toolbar";
 import "./editor.css";
 
 const STYLE_KEY = "owl.annotate.style";
 type Preferences = Style & { remember: boolean };
-const DEFAULTS: Preferences = { color: "#F5245F", width: 4, opacity: 100, remember: true };
+const DEFAULTS: Preferences = {
+  color: "#F5245F", width: 4, opacity: 100, remember: true,
+  highlight: HIGHLIGHT, mode: "pixelate", strength: 70, dim: 60, fontSize: 24, align: "left", font: "sans"
+};
+const RECENT_KEY = "owl.annotate.recent";
+const HEX = /^#[0-9a-f]{6}$/i;
+
+const within = (value: unknown, low: number, high: number, or: number) =>
+  typeof value === "number" && value >= low && value <= high ? value : or;
+const oneOf = <T,>(value: unknown, allowed: T[], or: T) => (allowed.includes(value as T) ? (value as T) : or);
+
+function loadRecent(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "null");
+    if (Array.isArray(stored)) return stored.filter((c): c is string => typeof c === "string" && HEX.test(c)).slice(0, 8);
+  } catch {
+    // A damaged value starts an empty list.
+  }
+  return [];
+}
+
+/** The sizes the toolbar offers for what is being sized. */
+const SIZES = {
+  Width: [2, 4, 6, 8, 12, 16].map((value) => ({ value, name: `${value} px` })),
+  Size: [16, 24, 32, 48, 64].map((value) => ({ value, name: `${value} pt` })),
+  Strength: [30, 55, 80].map((value) => ({ value, name: strengthName(value) })),
+  Dim: [40, 60, 80].map((value) => ({ value, name: `${value}%` }))
+};
 
 function loadPreferences(): Preferences {
   try {
@@ -30,7 +60,16 @@ function loadPreferences(): Preferences {
     if (stored?.remember === false) return { ...DEFAULTS, remember: false };
     if (stored && /^#[0-9a-f]{6}$/i.test(stored.color ?? "") && stored.width! >= 1 && stored.width! <= 24 && stored.opacity! >= 10 && stored.opacity! <= 100) {
       const arrow = ["curved", "tapered", "double"].includes(stored.arrow ?? "") ? stored.arrow : undefined;
-      return { ...DEFAULTS, ...stored, arrow, shadow: stored.shadow === true };
+      return {
+        ...DEFAULTS, ...stored, arrow, shadow: stored.shadow === true,
+        highlight: HEX.test(stored.highlight ?? "") ? stored.highlight : HIGHLIGHT,
+        mode: oneOf(stored.mode, ["pixelate", "blur", "solid"], "pixelate"),
+        strength: within(stored.strength, 10, 100, 70),
+        dim: within(stored.dim, 20, 90, 60),
+        fontSize: within(stored.fontSize, 8, 200, 24),
+        align: oneOf(stored.align, ["left", "center", "right"], "left"),
+        font: oneOf(stored.font, ["sans", "serif", "mono"], "sans")
+      };
     }
   } catch {
     // A damaged value falls back to the starting style.
@@ -40,7 +79,7 @@ function loadPreferences(): Preferences {
 
 type Preview = { preview: Shape[]; guides: Guide[] };
 type Drag = Preview & (
-  | { mode: "draw"; from: Point; id: string }
+  | { mode: "draw"; from: Point; id: string; points: Point[] }
   | { mode: "move"; from: Point; original: Shape }
   | { mode: "resize"; handle: Handle; original: Shape }
 );
@@ -78,14 +117,24 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   const closeAfterSave = useRef(false);
   const [defaultName, setDefaultName] = useState("");
 
+  const [recent, setRecent] = useState(loadRecent);
+  // The text being typed; it joins the drawing when the field is left.
+  const [editing, setEditing] = useState<Shape | null>(null);
+  const editingRef = useRef<Shape | null>(null);
+
   const shapes = drag?.preview ?? timeline.shapes;
   const selected = shapes.find((shape) => shape.id === selectedId);
   // A hidden shape can stay selected in Layers, but is not edited unseen.
   const target = selected?.hidden ? undefined : selected;
   const style: Style = target ?? preferences;
-  const dirty = !same(timeline.shapes, savedShapes);
-  const dirtyRef = useRef(dirty);
-  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
+  // What the toolbar is acting on: the selection, or else the tool in hand.
+  const kind = target?.kind ?? (tool === "select" ? null : tool);
+  const numbers = useMemo(() => counterNumbers(shapes), [shapes]);
+  const bitmaps = useMemo(
+    () => new Map(shapes.filter((shape) => shape.kind === "text").map((shape) => [shape.id, host.drawText(shape)])),
+    [host, shapes]
+  );
+  const closeAsked = useRef<() => boolean>(() => false);
 
   // 100% is one capture pixel to one screen pixel.
   const ratio = window.devicePixelRatio || 1;
@@ -115,12 +164,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   useEffect(() => {
     let stop: (() => void) | undefined;
     let cancelled = false;
-    void host.onCloseRequested(() => {
-      if (!dirtyRef.current) return false;
-      setPopover(null);
-      setDialog("unsaved");
-      return true;
-    }).then((unlisten) => {
+    void host.onCloseRequested(() => closeAsked.current()).then((unlisten) => {
       if (cancelled) unlisten();
       else stop = unlisten;
     });
@@ -137,12 +181,24 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     return () => observer.disconnect();
   }, []);
 
+  /** A text box as tall as what it says. */
+  function fitText(shape: Shape): Shape {
+    const height = host.drawText(shape)?.height ?? Math.round((shape.fontSize ?? 24) * 1.35);
+    return { ...shape, end: { x: shape.end.x, y: shape.start.y + height } };
+  }
+
   function restyle(patch: Partial<Style>, key?: string) {
-    const next = { ...preferences, ...patch };
+    // The highlighter keeps a colour of its own.
+    const kept = kind === "highlighter" && patch.color ? { highlight: patch.color } : patch;
+    const next = { ...preferences, ...kept };
     setPreferences(next);
     if (next.remember) localStorage.setItem(STYLE_KEY, JSON.stringify(next));
     if (!target) return;
-    const changed = timeline.shapes.map((shape) => (shape.id === target.id ? restyleShape(shape, patch) : shape));
+    const restyled = (shape: Shape) => {
+      const styled = restyleShape(shape, patch);
+      return styled.kind === "text" && !same(styled, shape) ? fitText(styled) : styled;
+    };
+    const changed = timeline.shapes.map((shape) => (shape.id === target.id ? restyled(shape) : shape));
     // A movement only starts once it changes something, so it has its own undo step.
     if (same(changed, timeline.shapes)) return;
     const continuing = key !== undefined && gesture.current === `${target.id}:${key}`;
@@ -156,8 +212,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     localStorage.setItem(STYLE_KEY, JSON.stringify(next));
   }
 
-  // Hidden shapes are left out of what is copied and saved.
-  const drawable = (all: Shape[]) => all.filter((shape) => !shape.hidden).map(toVectorShape);
+  const drawable = (all: Shape[]) => toWire(all, host.drawText);
 
   /** One change to the shapes. `continuing` joins it to the change before. */
   function change(next: Shape[], continuing = false) {
@@ -166,9 +221,43 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
 
   const replace = (next: Shape) => timeline.shapes.map((shape) => (shape.id === next.id ? next : shape));
 
+  function used(shape: Shape) {
+    if (!uses(shape.kind, "color") || shape.kind === "highlighter") return;
+    const next = [shape.color, ...recent.filter((color) => color !== shape.color)].slice(0, 8);
+    setRecent(next);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  }
+
   function add(shape: Shape) {
     change([...timeline.shapes, shape]);
     setSelectedId(shape.id);
+    used(shape);
+  }
+
+  function write(shape: Shape) {
+    editingRef.current = shape;
+    setEditing(shape);
+    setSelectedId(shape.id);
+  }
+
+  /** Put what was typed into the drawing, and return the shapes as they are then. */
+  function finishText(): Shape[] {
+    const typed = editingRef.current;
+    if (!typed) return timeline.shapes;
+    editingRef.current = null;
+    setEditing(null);
+    const exists = timeline.shapes.some((shape) => shape.id === typed.id);
+    let next = timeline.shapes;
+    if (typed.text?.trim()) {
+      const fitted = fitText(typed);
+      next = exists ? replace(fitted) : [...timeline.shapes, fitted];
+      used(fitted);
+    } else {
+      if (exists) next = timeline.shapes.filter((shape) => shape.id !== typed.id);
+      setSelectedId(null);
+    }
+    change(next);
+    return next;
   }
 
   const newId = () => `s${nextId.current++}`;
@@ -184,8 +273,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       const to = held45 ? { ...free, point: alongAngle(active.from, point) }
         : held.alt ? free : snapPoint(point, targets(active.id), reach);
       const made = tool === "select" ? null
+        : tool === "pencil" ? pencilShape([...active.points, point], preferences, capture, active.id)
         : newShape(tool, active.from, to.point, preferences, capture, active.id);
-      return { preview: made ? [...timeline.shapes, made] : timeline.shapes, guides: made ? to.guides : [] };
+      return { preview: made ? [...timeline.shapes, made] : timeline.shapes, guides: made && tool !== "pencil" ? to.guides : [] };
     }
     const { original } = active;
     if (active.mode === "move") {
@@ -210,6 +300,11 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     setPopover(null);
     gesture.current = null;
     if (!capture) return;
+    // A press away from the text being typed only finishes it.
+    if (editingRef.current) {
+      finishText();
+      return;
+    }
     const reach = REACH / scale;
     const still = { preview: timeline.shapes, guides: [] };
     const handle = target ? handleAt(target, point, reach, ROTATE_GAP / scale) : null;
@@ -217,7 +312,12 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       setDrag({ mode: "resize", handle, original: target, ...still });
       return;
     }
-    const hit = shapeAt(timeline.shapes, point, reach);
+    // Marks over an area are grabbed with Select or their own tool, so the
+    // other tools can draw inside them.
+    const grabbed = tool === "select" ? timeline.shapes : timeline.shapes.filter(
+      (shape) => shape.kind === tool || !["redact", "highlighter", "spotlight"].includes(shape.kind)
+    );
+    const hit = shapeAt(grabbed, point, reach);
     if (hit) {
       setSelectedId(hit.id);
       setDrag({ mode: "move", from: point, original: hit, ...still });
@@ -227,19 +327,38 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     if (tool === "select") return;
     // The number is used only once something is drawn with it.
     const id = `s${nextId.current}`;
-    const from = held.alt ? point : snapPoint(point, snapTargets(timeline.shapes, id, capture), reach).point;
-    setDrag({ mode: "draw", from, id, ...still });
+    const loose = held.alt || tool === "pencil" || tool === "counter";
+    const from = loose ? point : snapPoint(point, snapTargets(timeline.shapes, id, capture), reach).point;
+    setDrag({ mode: "draw", from, id, points: [point], ...still });
+  }
+
+  function move(point: Point, held: Modifiers) {
+    setDrag((current) => {
+      if (!current) return current;
+      const next = current.mode === "draw" ? { ...current, points: [...current.points, point] } : current;
+      return { ...next, ...previewAt(current, point, held) };
+    });
   }
 
   function release(point: Point, held: Modifiers) {
-    if (!drag) return;
-    const { preview } = previewAt(drag, point, held);
-    change(preview);
-    if (drag.mode === "draw" && preview.some((shape) => shape.id === drag.id)) {
-      nextId.current += 1;
-      setSelectedId(drag.id);
-    }
+    if (!drag || !capture) return;
     setDrag(null);
+    if (drag.mode === "draw" && tool === "text") {
+      // A click is enough to start typing.
+      nextId.current += 1;
+      write(textShape(drag.from, point, preferences, capture, drag.id));
+      return;
+    }
+    let { preview } = previewAt(drag, point, held);
+    const resized = drag.mode === "resize" && drag.original.kind === "text" ? drag.original.id : null;
+    if (resized) preview = preview.map((shape) => (shape.id === resized ? fitText(shape) : shape));
+    change(preview);
+    const made = drag.mode === "draw" ? preview.find((shape) => shape.id === drag.id) : undefined;
+    if (made) {
+      nextId.current += 1;
+      setSelectedId(made.id);
+      used(made);
+    }
   }
 
   /** What Enter does on the canvas: a shape in the middle, for drawing without a pointer. */
@@ -249,7 +368,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     const made = shapeInMiddle(tool, middle, preferences, capture, `s${nextId.current}`);
     if (!made) return;
     nextId.current += 1;
-    add(made);
+    if (made.kind === "text") write(made);
+    else add(made);
   }
 
   /** The keys that change the selected shape. True when one of them was pressed. */
@@ -278,7 +398,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
 
   async function copy() {
     try {
-      await host.copy(outputHash, drawable(timeline.shapes));
+      await host.copy(outputHash, drawable(finishText()));
       setStatus("Copied to the clipboard.");
     } catch (error) {
       setStatus(`Copy failed: ${message(error)}`);
@@ -286,6 +406,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   }
 
   function openSaveAs(thenClose: boolean) {
+    finishText();
     closeAfterSave.current = thenClose;
     setDefaultName(`Owl ${fileStamp(new Date()).join(" ")}`);
     setSaveError(null);
@@ -331,7 +452,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
         return;
       }
       // Fields, sliders and lists use these keys themselves.
-      const typing = event.target instanceof HTMLInputElement && event.target.type === "text";
+      const typing = event.target instanceof HTMLTextAreaElement
+        || (event.target instanceof HTMLInputElement && (event.target.type === "text" || event.target.type === "number"));
       const adjusting = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
       if (event.key === "Escape") {
         if (popover) setPopover(null);
@@ -351,6 +473,15 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     };
   });
   useEffect(() => {
+    closeAsked.current = () => {
+      const now = finishText();
+      if (same(now, savedShapes)) return false;
+      setPopover(null);
+      setDialog("unsaved");
+      return true;
+    };
+  });
+  useEffect(() => {
     const listener = (event: KeyboardEvent) => keys.current(event);
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
@@ -358,6 +489,13 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
 
   const added = timeline.shapes.filter((shape) => !savedShapes.some((old) => old.id === shape.id)).length;
   const modal = dialog !== null;
+
+  const sizeName = kind === "text" ? "Size" : kind === "redact" ? "Strength" : kind === "spotlight" ? "Dim" : "Width";
+  const sizeValue = sizeName === "Size" ? style.fontSize ?? 24
+    : sizeName === "Strength" ? style.strength ?? 70
+    : sizeName === "Dim" ? style.dim ?? 60
+    : style.width;
+  const color = target?.color ?? (tool === "highlighter" ? preferences.highlight ?? HIGHLIGHT : preferences.color);
 
   return (
     <div className="annotate">
@@ -368,9 +506,20 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             setTool(next);
             setSelectedId(null);
           }}
-          arrowStyle={(target?.kind ?? tool) === "arrow"}
-          color={style.color}
-          width={style.width}
+          styleIcon={kind === "redact" ? "redact" : kind === "text" ? "text" : kind === "arrow" ? "arrow" : "line"}
+          color={color}
+          size={sizeName === "Width" ? `${style.width} px`
+            : sizeName === "Size" ? `${sizeValue} pt`
+            : sizeName === "Dim" ? `Dim ${sizeValue}%`
+            : strengthName(sizeValue)}
+          menus={{
+            color: { name: "Color", disabled: kind !== null && !uses(kind, "color") },
+            width: { name: sizeName, disabled: sizeName === "Width" && kind !== null && !uses(kind, "width") },
+            style: {
+              name: kind === "redact" ? "Redaction" : kind === "text" ? "Text style" : "Style",
+              disabled: kind === "highlighter" || kind === "spotlight"
+            }
+          }}
           popover={popover}
           onPopover={(name) => {
             gesture.current = null;
@@ -379,15 +528,37 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
           popovers={{
             color: (
               <ColorPopover
-                color={style.color}
-                onColor={(color, key) => restyle({ color }, key)}
+                color={color}
+                recent={recent}
+                onColor={(picked, key) => restyle({ color: picked }, key)}
                 onGestureEnd={() => { gesture.current = null; }}
               />
             ),
-            width: <WidthPopover width={style.width} onWidth={(width) => { restyle({ width }); setPopover(null); }} />,
-            style: (
+            width: (
+              <SizePopover
+                label={sizeName}
+                options={SIZES[sizeName]}
+                value={sizeValue}
+                onPick={(value) => {
+                  restyle(sizeName === "Width" ? { width: value } : sizeName === "Size" ? { fontSize: value }
+                    : sizeName === "Dim" ? { dim: value } : { strength: value });
+                  setPopover(null);
+                }}
+              />
+            ),
+            style: kind === "redact" ? (
+              <RedactionPopover
+                style={style}
+                regions={shapes.filter((shape) => shape.kind === "redact" && !shape.hidden).length}
+                onStyle={restyle}
+                onGestureEnd={() => { gesture.current = null; }}
+              />
+            ) : kind === "text" ? (
+              <TextPopover style={style} onStyle={restyle} onGestureEnd={() => { gesture.current = null; }} />
+            ) : (
               <StylePopover
                 style={style}
+                arrows={kind === "arrow"}
                 remember={preferences.remember}
                 onRemember={setRemember}
                 onStyle={restyle}
@@ -409,16 +580,35 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             <Stage
               capture={capture}
               scale={scale}
-              shapes={shapes}
-              selected={selected}
+              shapes={editing ? shapes.filter((shape) => shape.id !== editing.id) : shapes}
+              selected={editing ? undefined : selected}
               guides={drag?.guides ?? []}
               drawing={tool !== "select"}
+              numbers={numbers}
+              bitmaps={bitmaps}
               onDown={press}
-              onMove={(point, held) => { if (drag) setDrag({ ...drag, ...previewAt(drag, point, held) }); }}
+              onMove={move}
               onUp={release}
               onCancel={() => setDrag(null)}
-              onEnter={drawInMiddle}
-            />
+              onEnter={() => { if (target?.kind === "text") write(target); else drawInMiddle(); }}
+              onDouble={(point) => {
+                const hit = shapeAt(timeline.shapes, point, REACH / scale);
+                if (hit?.kind === "text") {
+                  setDrag(null);
+                  write(hit);
+                }
+              }}
+            >
+              {editing && (
+                <TextEntry
+                  key={editing.id}
+                  shape={editing}
+                  scale={scale}
+                  onText={(text) => write({ ...editing, text })}
+                  onDone={() => { finishText(); }}
+                />
+              )}
+            </Stage>
           ) : loadError !== null ? (
             <div className="annotate-notice" role="alert">
               <h2>This capture can't be opened</h2>

@@ -1,8 +1,14 @@
 //! Draws one vector annotation into an image, with smoothed edges.
 use crate::codec::RawImage;
+use crate::geometry::PointI;
 use crate::image_compose::{blur_mask, rgba, set_px};
 use crate::vector_shapes::{ArrowStyle, VectorShape, VectorShapeKind};
 
+pub(crate) mod annotation_passes;
+pub use annotation_passes::draw_annotations;
+
+/// Most points one freehand stroke may carry.
+const MAX_PENCIL_POINTS: usize = 20_000;
 /// Largest coordinate or size a shape may carry, so geometry stays exact.
 const MAX_SHAPE_EXTENT: i32 = 100_000;
 /// Straight pieces a curved arrow is drawn with.
@@ -38,6 +44,9 @@ struct Geometry {
 /// blended once, so a see-through stroke has one shade where it overlaps.
 pub fn rasterize_vector(canvas: &mut RawImage, shape: &VectorShape) -> Result<(), &'static str> {
     check(shape)?;
+    if annotation_passes::paint(canvas, shape)? {
+        return Ok(());
+    }
     let geometry = geometry(shape);
     if shape.shadow {
         paint_with_shadow(canvas, shape, &geometry)?;
@@ -62,6 +71,27 @@ fn check(shape: &VectorShape) -> Result<(), &'static str> {
     if matches!(shape.kind, VectorShapeKind::Arrow { curved: true, .. }) && shape.control.is_none()
     {
         return Err("a curved arrow needs a control point");
+    }
+    match &shape.kind {
+        VectorShapeKind::Pencil { points } => {
+            let extent = -MAX_SHAPE_EXTENT..=MAX_SHAPE_EXTENT;
+            if points.is_empty() || points.len() > MAX_PENCIL_POINTS {
+                return Err("a pencil stroke needs between 1 and 20000 points");
+            }
+            if points
+                .iter()
+                .any(|p| !extent.contains(&p.x) || !extent.contains(&p.y))
+            {
+                return Err("shape is outside the supported range");
+            }
+        }
+        VectorShapeKind::Redaction { strength, .. } if !(1..=100).contains(strength) => {
+            return Err("redaction strength must be 1 to 100");
+        }
+        VectorShapeKind::Spotlight { dim } if *dim > 95 => {
+            return Err("a spotlight can dim by at most 95 percent");
+        }
+        _ => {}
     }
     let b = shape.bounds;
     let (start, end) = line_endpoints(shape);
@@ -103,6 +133,12 @@ fn geometry(shape: &VectorShape) -> Geometry {
             Body::Strokes(vec![(start, end)])
         }
         VectorShapeKind::Arrow { head_size, curved } => arrow(shape, head_size, curved),
+        VectorShapeKind::Pencil { ref points } => Body::Strokes(pencil(points)),
+        // Painted by `annotation_passes` before this is reached.
+        VectorShapeKind::Redaction { .. }
+        | VectorShapeKind::Highlight
+        | VectorShapeKind::Spotlight { .. }
+        | VectorShapeKind::Bitmap { .. } => Body::Strokes(Vec::new()),
     };
     let reach = half_stroke + 1.0;
     let painted = match &body {
@@ -122,6 +158,18 @@ fn geometry(shape: &VectorShape) -> Geometry {
         turn,
         painted,
     }
+}
+
+/// The pieces of a freehand stroke; a single point is a dot.
+fn pencil(points: &[PointI]) -> Vec<(Point, Point)> {
+    let at = |p: &PointI| (p.x as f32, p.y as f32);
+    if let [only] = points {
+        return vec![(at(only), at(only))];
+    }
+    points
+        .windows(2)
+        .map(|pair| (at(&pair[0]), at(&pair[1])))
+        .collect()
 }
 
 fn around(points: impl Iterator<Item = Point>, reach: f32) -> (f32, f32, f32, f32) {

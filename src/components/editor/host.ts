@@ -1,5 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { VectorShape } from "../../lib/annotate";
+import type { Shape, VectorShape } from "../../lib/annotate";
+import { drawText } from "../../lib/textBitmap";
+import type { TextBitmap } from "../../lib/textBitmap";
 import { copyAnnotated, keepEditorOpen, readCapturePng, saveAnnotated } from "../../lib/bridge";
 
 export type LoadedCapture = { url: string; width: number; height: number };
@@ -17,6 +19,8 @@ export type EditorHost = {
   destroy: () => Promise<void>;
   /** The user backed out of closing, so a pending Quit is called off. */
   keepOpen: () => Promise<void>;
+  /** The picture of a text shape; `null` if it cannot be drawn. */
+  drawText: (shape: Shape) => TextBitmap | null;
   /** The handler returns true to keep the window open. */
   onCloseRequested: (handler: () => boolean) => Promise<() => void>;
 };
@@ -42,6 +46,7 @@ export const tauriHost: EditorHost = {
   close: () => getCurrentWindow().close(),
   destroy: () => getCurrentWindow().destroy(),
   keepOpen: keepEditorOpen,
+  drawText,
   onCloseRequested: (handler) =>
     getCurrentWindow().onCloseRequested((event) => {
       if (handler()) event.preventDefault();

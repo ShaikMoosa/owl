@@ -4,7 +4,7 @@ use crate::codec::RawImage;
 use crate::collage::CollageLayout;
 use crate::color_style::RgbaColor;
 use crate::geometry::RectI;
-pub use crate::vector_raster::rasterize_vector;
+pub use crate::vector_raster::{draw_annotations, rasterize_vector};
 
 pub(crate) fn rgba(c: RgbaColor) -> [u8; 4] {
     [c.r, c.g, c.b, c.a]

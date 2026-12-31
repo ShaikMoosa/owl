@@ -23,7 +23,11 @@ test("shapes are sent to Rust in the shape the golden file records", () => {
     { ...shape("ellipse", undefined, undefined, "turned"), rotation: 30 },
     { ...shape("arrow", { x: 10, y: 80 }, { x: 110, y: 80 }, "curved"), arrow: "curved", control: { x: 60, y: 10 } },
     { ...shape("arrow", { x: 10, y: 80 }, { x: 110, y: 20 }, "tapered"), arrow: "tapered", shadow: true },
-    { ...shape("arrow", { x: 10, y: 80 }, { x: 110, y: 20 }, "double"), arrow: "double" }
+    { ...shape("arrow", { x: 10, y: 80 }, { x: 110, y: 20 }, "double"), arrow: "double" },
+    { ...shape("redact", undefined, undefined, "redacted"), mode: "blur", strength: 40 },
+    shape("highlighter"),
+    { ...shape("spotlight"), dim: 60 },
+    { ...shape("pencil"), points: [{ x: 10, y: 20 }, { x: 60, y: 80 }, { x: 110, y: 20 }] }
   ];
   expect(drawn.map(toVectorShape)).toEqual(golden);
 });

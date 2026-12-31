@@ -4,7 +4,7 @@
 use crate::capture_ipc::{blob_root, read_png_blocking};
 use crate::delivery;
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, decode_still, encode_still};
-use owl_core::image_compose::rasterize_vector;
+use owl_core::image_compose::draw_annotations;
 use owl_core::vector_shapes::VectorShape;
 use owl_platform_windows::{MAX_CAPTURE_PIXELS, clipboard};
 use std::collections::HashMap;
@@ -16,7 +16,8 @@ use tauri::{
     WindowEvent,
 };
 
-const MAX_SHAPES: usize = 500;
+/// A counter is sent as a circle and its digit strokes, so this is not marks.
+const MAX_SHAPES: usize = 2000;
 
 /// The captures open editors are drawing on, and why Owl should end once the
 /// last of those editors closes.
@@ -94,9 +95,7 @@ fn annotate_png(png: Vec<u8>, shapes: &[VectorShape]) -> Result<Vec<u8>, String>
         .map_err(|error| error.to_string())?;
     let mut canvas =
         RawImage::new(image.width, image.height, image.rgba).map_err(|error| error.to_string())?;
-    for shape in shapes {
-        rasterize_vector(&mut canvas, shape)?;
-    }
+    draw_annotations(&mut canvas, shapes)?;
     let mut options = EncodeOptions::new(OutputFormat::Png);
     options.max_thumbnail_edge = 0;
     encode_still(&canvas, &options)
@@ -339,9 +338,10 @@ mod tests {
         let shapes: Vec<VectorShape> =
             serde_json::from_str(include_str!("../../contracts/annotate_shapes.golden.json"))
                 .unwrap();
-        assert_eq!(shapes.len(), 9);
+        assert_eq!(shapes.len(), 13);
         // Each on its own, so one that cannot be drawn does not hide behind the rest.
-        let raw = RawImage::new(128, 96, [0, 0, 0, 255].repeat(128 * 96)).unwrap();
+        // Grey, so that darkening and tinting show too.
+        let raw = RawImage::new(128, 96, [128, 128, 128, 255].repeat(128 * 96)).unwrap();
         let mut options = EncodeOptions::new(OutputFormat::Png);
         options.max_thumbnail_edge = 0;
         let png = encode_still(&raw, &options).unwrap().bytes;

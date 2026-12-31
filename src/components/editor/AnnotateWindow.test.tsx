@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import AnnotateWindow from "./AnnotateWindow";
 import type { EditorHost } from "./host";
+import type { Shape } from "../../lib/annotate";
 
 const hash = "ab".repeat(32);
 
@@ -16,6 +17,13 @@ function fakeHost(overrides: Partial<EditorHost> = {}) {
     close: vi.fn(async () => {}),
     destroy: vi.fn(async () => {}),
     keepOpen: vi.fn(async () => {}),
+    // jsdom has no canvas, so text is a stand-in picture of its box.
+    drawText: vi.fn((shape: Shape) => ({
+      url: "data:image/png;base64,AA==",
+      png: [1],
+      width: Math.abs(shape.end.x - shape.start.x) + 1,
+      height: 32
+    })),
     onCloseRequested: vi.fn(async (handler: () => boolean) => {
       requestClose = handler;
       return () => {};
@@ -50,7 +58,7 @@ test("opens the capture and marks the tools this build lacks", async () => {
   const { host } = await open();
   expect(host.load).toHaveBeenCalledWith(hash);
   expect(screen.getByRole("button", { name: "Arrow" })).toHaveAttribute("aria-pressed", "true");
-  for (const name of ["Crop", "Text", "Pixelate", "Highlighter", "Share", "Pin", "Upload", "Drag Me"]) {
+  for (const name of ["Crop", "Combine", "Background", "Share", "Pin", "Upload", "Drag Me"]) {
     const tool = screen.getByRole("button", { name });
     expect(tool).toBeDisabled();
     expect(tool).toHaveAttribute("title", `${name} — not in this build yet`);
@@ -264,13 +272,22 @@ test("the style popover chooses the arrow and its shadow", async () => {
   expect(await exported(host)).toMatchObject([{ arrow_style: "Double" }]);
 });
 
-test("a box style change does not give boxes an arrow style", async () => {
+test("a box is not offered arrow styles", async () => {
   const { host } = await open();
   await pick("Box");
   drag([20, 30], [120, 90]);
   await pick("Style");
-  await pick("Tapered arrow");
+  expect(screen.queryByRole("button", { name: "Tapered arrow" })).toBeNull();
   expect((await exported(host))[0]).not.toHaveProperty("arrow_style");
+});
+
+test("other tools draw inside a spotlight instead of grabbing it", async () => {
+  const { host } = await open();
+  await pick("Spotlight");
+  drag([10, 10], [300, 200]);
+  await pick("Counter");
+  drag([50, 50], [50, 50]);
+  expect((await exported(host)).map((shape) => (shape as { kind: unknown }).kind)).toContain("Ellipse");
 });
 
 test("a moved shape lines up with another, unless Alt is held", async () => {
@@ -419,4 +436,159 @@ test("a hidden shape looks hidden even when selected, and cannot be changed unse
   expect(await exported(host)).toMatchObject([
     { rotation_degrees: 0, drag_start: { x: 20, y: 30 }, drag_end: { x: 120, y: 90 }, style: { stroke: { r: 245, g: 36, b: 95 } } }
   ]);
+});
+
+const click = (name: string) => userEvent.click(screen.getByRole("button", { name }));
+const kinds = (host: { copy: ReturnType<typeof vi.fn> }) => sent(host).map((shape) => shape.kind);
+const tap = (x: number, y: number) => drag([x, y], [x, y]);
+
+test("Pixelate hides an area and says how many regions are protected", async () => {
+  const { host } = await open();
+  await click("Pixelate");
+  drag([10, 10], [110, 60]);
+  await click("Redaction");
+  const panel = screen.getByRole("region", { name: "Redaction" });
+  expect(panel).toHaveTextContent("1 protected region. Original pixels are removed on export.");
+  await userEvent.click(within(panel).getByRole("button", { name: "Solid" }));
+  await copy();
+  expect(kinds(host)).toEqual([{ Redaction: { mode: "solid", strength: 70 } }]);
+  expect(screen.getByRole("button", { name: "Color" })).toBeDisabled();
+});
+
+test("the redaction strength is kept for the next one", async () => {
+  const { host } = await open();
+  await click("Pixelate");
+  drag([10, 10], [110, 60]);
+  await click("Redaction");
+  fireEvent.change(screen.getByRole("slider", { name: "Strength" }), { target: { value: "30" } });
+  drag([150, 10], [250, 60]);
+  await copy();
+  expect(kinds(host)).toEqual([
+    { Redaction: { mode: "pixelate", strength: 30 } },
+    { Redaction: { mode: "pixelate", strength: 30 } }
+  ]);
+});
+
+test("the highlighter draws in yellow and leaves the drawing colour alone", async () => {
+  const { host } = await open();
+  await click("Highlighter");
+  drag([10, 10], [110, 30]);
+  await copy();
+  expect(kinds(host)).toEqual(["Highlight"]);
+  expect(sent(host)[0].style.stroke).toMatchObject({ r: 255, g: 216, b: 77 });
+  await click("Arrow");
+  drag([10, 80], [110, 120]);
+  await copy();
+  expect(sent(host)[1].style.stroke).toMatchObject({ r: 245, g: 36, b: 95 });
+});
+
+test("the spotlight dims by the chosen amount", async () => {
+  const { host } = await open();
+  await click("Spotlight");
+  drag([10, 10], [110, 60]);
+  await click("Dim");
+  await click("80%");
+  await copy();
+  expect(kinds(host)).toEqual([{ Spotlight: { dim: 80 } }]);
+  expect(surface().querySelector("mask")).not.toBeNull();
+});
+
+test("counters number themselves and close up when one is deleted", async () => {
+  await open();
+  await click("Counter");
+  tap(50, 50);
+  tap(150, 50);
+  tap(250, 50);
+  const numbers = () => Array.from(drawn(), (mark) => mark.getAttribute("data-number"));
+  expect(numbers()).toEqual(["1", "2", "3"]);
+  await click("Select");
+  tap(150, 50);
+  fireEvent.keyDown(window, { key: "Delete" });
+  expect(numbers()).toEqual(["1", "2"]);
+});
+
+test("the pencil follows the pointer", async () => {
+  const { host } = await open();
+  await click("Pencil");
+  fireEvent.pointerDown(surface(), { button: 0, clientX: 10, clientY: 10 });
+  fireEvent.pointerMove(surface(), { clientX: 60, clientY: 10 });
+  fireEvent.pointerMove(surface(), { clientX: 60, clientY: 90 });
+  fireEvent.pointerUp(surface(), { clientX: 60, clientY: 90 });
+  await copy();
+  const [{ kind }] = sent(host) as unknown as [{ kind: { Pencil: { points: { x: number; y: number }[] } } }];
+  expect(kind.Pencil.points[0]).toEqual({ x: 10, y: 10 });
+  expect(kind.Pencil.points.at(-1)).toEqual({ x: 60, y: 90 });
+});
+
+const textBox = () => screen.queryByRole("textbox", { name: "Text" });
+
+test("text is typed on the capture, drawn as a picture and edited again", async () => {
+  const { host } = await open();
+  await click("Text");
+  tap(20, 20);
+  await userEvent.type(textBox()!, "Holiday peak 🎉");
+  fireEvent.blur(textBox()!);
+  expect(textBox()).toBeNull();
+  await copy();
+  expect(kinds(host)).toEqual([{ Bitmap: { png: [1] } }]);
+  fireEvent.doubleClick(surface(), { clientX: 25, clientY: 25 });
+  expect(textBox()).toHaveValue("Holiday peak 🎉");
+  await userEvent.clear(textBox()!);
+  fireEvent.blur(textBox()!);
+  await copy();
+  expect(sent(host)).toEqual([]);
+});
+
+test("a text box left empty leaves nothing behind", async () => {
+  const { requestClose } = await open();
+  await click("Text");
+  tap(20, 20);
+  fireEvent.keyDown(textBox()!, { key: "Escape" });
+  expect(textBox()).toBeNull();
+  expect(drawn()).toHaveLength(0);
+  expect(requestClose()).toBe(false);
+});
+
+test("closing while typing still asks to keep the words", async () => {
+  const { requestClose } = await open();
+  await click("Text");
+  tap(20, 20);
+  await userEvent.type(textBox()!, "Unsaved");
+  expect(requestClose()).toBe(true);
+  expect(drawn()).toHaveLength(1);
+});
+
+test("the colour can be typed as red, green and blue", async () => {
+  const { host } = await open();
+  drag([10, 10], [110, 60]);
+  await click("Color");
+  const red = screen.getByRole("spinbutton", { name: "Red channel" });
+  fireEvent.change(red, { target: { value: "10" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Green channel" }), { target: { value: "300" } });
+  await copy();
+  expect(sent(host)[0].style.stroke).toMatchObject({ r: 10, g: 36, b: 95 });
+});
+
+test("colours drawn with are offered again, and saved ones can be removed", async () => {
+  await open();
+  drag([10, 10], [110, 60]);
+  await click("Color");
+  const recent = screen.getByRole("group", { name: "Recent colors" });
+  expect(within(recent).getByRole("button", { name: "#F5245F" })).toBeInTheDocument();
+  const saved = screen.getByRole("group", { name: "Saved palette" });
+  fireEvent.keyDown(within(saved).getByRole("button", { name: "#0B1330" }), { key: "Delete" });
+  expect(within(saved).queryByRole("button", { name: "#0B1330" })).toBeNull();
+  expect(localStorage.getItem("owl.annotate.palette")).not.toContain("#0B1330");
+});
+
+test("controls a tool ignores are off", async () => {
+  await open();
+  const enabled = (name: string) => !screen.getByRole<HTMLButtonElement>("button", { name }).disabled;
+  await click("Highlighter");
+  expect([enabled("Color"), enabled("Width"), enabled("Style")]).toEqual([true, false, false]);
+  await click("Spotlight");
+  expect([enabled("Color"), enabled("Dim"), enabled("Style")]).toEqual([false, true, false]);
+  await click("Box");
+  await click("Style");
+  expect(screen.queryByRole("button", { name: "Curved arrow" })).toBeNull();
 });

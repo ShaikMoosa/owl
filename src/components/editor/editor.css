@@ -128,3 +128,13 @@
 .annotate .annotate-error { color: var(--red); }
 .annotate-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .annotate-push { margin-left: auto; }
+.annotate-stage svg.annotate-redactions, .annotate-stage svg.annotate-highlights { pointer-events: none; }
+.annotate-stage svg.annotate-highlights { mix-blend-mode: multiply; }
+.annotate-stage .annotate-text-entry { position: absolute; overflow: hidden; resize: none; box-sizing: content-box; margin: -1px; padding: 0; border: 1px dashed var(--accent); background: transparent; white-space: pre-wrap; overflow-wrap: break-word; field-sizing: content; }
+.annotate .annotate-segments { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--group); }
+.annotate .annotate-segments button { flex: 1; padding: 4px 10px; border-radius: 6px; font-weight: 500; }
+.annotate .annotate-segments button[aria-pressed="true"] { background: var(--window); box-shadow: 0 1px 3px #0000001f; }
+.annotate .annotate-protected { display: flex; gap: 8px; margin: 0; padding: 10px; border-radius: 8px; background: #1f9d631a; }
+.annotate .annotate-channels { display: flex; gap: 6px; }
+.annotate .annotate-channels input { width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--window); color: inherit; }
+.annotate .annotate-menu:disabled { opacity: 0.45; }
