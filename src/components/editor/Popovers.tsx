@@ -1,14 +1,13 @@
 import { useState } from "react";
 import type { PointerEvent } from "react";
 import { hexToHsv, hsvToHex } from "../../lib/annotate";
-import type { Style } from "../../lib/annotate";
+import type { ArrowStyle, Style } from "../../lib/annotate";
 import arrowCurved from "../../assets/annotate/arrow-curved.svg";
 import arrowDouble from "../../assets/annotate/arrow-double.svg";
 import arrowStraight from "../../assets/annotate/arrow-straight.svg";
 import arrowTapered from "../../assets/annotate/arrow-tapered.svg";
 import eyedropper from "../../assets/annotate/eyedropper.svg";
 import plus from "../../assets/annotate/plus.svg";
-import { Unbuilt } from "./Toolbar";
 
 export const SWATCHES = [
   { name: "Pink", color: "#F5245F" },
@@ -20,6 +19,12 @@ export const SWATCHES = [
   { name: "Purple", color: "#8252E0" }
 ];
 const WIDTHS = [2, 4, 6, 8, 12, 16];
+const ARROWS: { arrow: ArrowStyle; name: string; icon: string }[] = [
+  { arrow: "straight", name: "Straight arrow", icon: arrowStraight },
+  { arrow: "curved", name: "Curved arrow", icon: arrowCurved },
+  { arrow: "tapered", name: "Tapered arrow", icon: arrowTapered },
+  { arrow: "double", name: "Double arrow", icon: arrowDouble }
+];
 const PALETTE_KEY = "owl.annotate.palette";
 const DEFAULT_PALETTE = ["#0B1330", "#4AC6FF", "#FFB199"];
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -166,7 +171,7 @@ export function StylePopover({ style, remember, onRemember, onStyle, onGestureEn
   style: Style;
   remember: boolean;
   onRemember: (remember: boolean) => void;
-  onStyle: (patch: Partial<Style>, gesture: string) => void;
+  onStyle: (patch: Partial<Style>, gesture?: string) => void;
   onGestureEnd: () => void;
 }) {
   const slider = (label: string, key: "width" | "opacity", min: number, max: number) => (
@@ -190,16 +195,31 @@ export function StylePopover({ style, remember, onRemember, onStyle, onGestureEn
     <section className="annotate-popover annotate-style-popover" aria-label="Style">
       <h2>Style</h2>
       <div className="annotate-arrow-styles">
-        <button type="button" aria-label="Straight arrow" aria-pressed="true"><img src={arrowStraight} alt="" /></button>
-        <Unbuilt className="" name="Curved arrow" icon={arrowCurved} />
-        <Unbuilt className="" name="Tapered arrow" icon={arrowTapered} />
-        <Unbuilt className="" name="Double arrow" icon={arrowDouble} />
+        {ARROWS.map((item) => (
+          <button
+            key={item.arrow}
+            type="button"
+            aria-label={item.name}
+            title={item.name}
+            aria-pressed={(style.arrow ?? "straight") === item.arrow}
+            onClick={() => onStyle({ arrow: item.arrow })}
+          >
+            <img src={item.icon} alt="" />
+          </button>
+        ))}
       </div>
       {slider("Width", "width", 1, 24)}
       {slider("Opacity", "opacity", 10, 100)}
       <div className="annotate-row">
         <span>Draw shadow</span>
-        <Unbuilt className="annotate-switch" name="Draw shadow" />
+        <button
+          type="button"
+          role="switch"
+          className="annotate-switch"
+          aria-label="Draw shadow"
+          aria-checked={style.shadow === true}
+          onClick={() => onStyle({ shadow: !style.shadow })}
+        />
       </div>
       <div className="annotate-row">
         <span>Remember style</span>

@@ -339,12 +339,16 @@ mod tests {
         let shapes: Vec<VectorShape> =
             serde_json::from_str(include_str!("../../contracts/annotate_shapes.golden.json"))
                 .unwrap();
-        assert_eq!(shapes.len(), 5);
+        assert_eq!(shapes.len(), 9);
+        // Each on its own, so one that cannot be drawn does not hide behind the rest.
         let raw = RawImage::new(128, 96, [0, 0, 0, 255].repeat(128 * 96)).unwrap();
         let mut options = EncodeOptions::new(OutputFormat::Png);
         options.max_thumbnail_edge = 0;
         let png = encode_still(&raw, &options).unwrap().bytes;
-        assert_ne!(annotate_png(png.clone(), &shapes).unwrap(), png);
+        for shape in &shapes {
+            let one = std::slice::from_ref(shape);
+            assert_ne!(annotate_png(png.clone(), one).unwrap(), png, "{}", shape.id);
+        }
     }
 
     #[test]

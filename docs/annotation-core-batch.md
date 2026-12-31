@@ -13,9 +13,25 @@ render_plan filtering hidden layers. 100-layer test. Original source blob is
 only referenced by id and never edited. UI/canvas gestures/rendering remain follow-up.
 
 The Annotate editor window (`SMO-382`, `SMO-383`) draws boxes, ellipses, lines
-and arrows with `image_compose::rasterize_vector`. It keeps its shapes and undo
-history in the window; moving them into `AnnotationDocument` belongs with saved
-projects (ANN-11).
+and arrows with `vector_raster::rasterize_vector`: rotated boxes and ellipses,
+curved, tapered and double arrows, and drop shadows. The images in
+`crates/owl-core/tests/golden` pin what each draws; `OWL_BLESS=1` records them
+again after an intended change. The editor keeps its shapes, their order and
+which are hidden, and the undo history in the window; moving them into
+`AnnotationDocument` belongs with saved projects (ANN-11). Hidden shapes are not
+copied or saved.
+
+| Keys | What they do |
+|---|---|
+| `Enter` on the canvas | Draw with the current tool |
+| Arrows, `Shift`+arrows | Move 1 or 10 px |
+| `Ctrl`+arrows | Resize |
+| `R`, `Shift+R` | Turn 15° |
+| `Ctrl+]`, `Ctrl+[` (with `Shift`) | Forward, backward (to the front, to the back) |
+| `Alt`+up/down in Layers | Move that layer |
+| `Ctrl+D`, `Delete` | Duplicate, delete |
+| `Alt` while dragging | No snapping |
+| `Shift` while dragging | Lines at 45° steps; turning at 15° steps |
 
 An open editor holds the capture's bytes in memory, so Copy and Save as still work
 after the capture is deleted from History. The stored file is still removed.
