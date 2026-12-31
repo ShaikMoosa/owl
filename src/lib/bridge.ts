@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import snapshot from "../../contracts/actions.golden.json";
 import type { ActionDescriptor, ActionSnapshot } from "../contracts/actionTypes";
+import type { VectorShape } from "./annotate";
 
 const browserSnapshot = snapshot as ActionSnapshot;
 
@@ -122,6 +123,30 @@ export async function saveCapture(outputHash: string, date: string, time: string
 export async function readCapturePng(outputHash: string): Promise<ArrayBuffer> {
   if (!isTauriRuntime()) throw new Error("display capture requires the Owl desktop runtime");
   return invoke<ArrayBuffer>("read_capture_png", { outputHash });
+}
+
+/** Open the Annotate window on a stored capture. */
+export async function openEditor(outputHash: string): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("annotating requires the Owl desktop runtime");
+  return invoke<void>("open_editor", { outputHash });
+}
+
+/** The user backed out of closing an editor, so a pending Quit is called off. */
+export async function keepEditorOpen(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("keep_open");
+}
+
+/** Put a capture with these shapes drawn on it on the clipboard. */
+export async function copyAnnotated(outputHash: string, shapes: VectorShape[]): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("copy requires the Owl desktop runtime");
+  return invoke<void>("copy_annotated", { outputHash, shapes });
+}
+
+/** Save a capture with these shapes drawn on it; resolves to the new file's path. */
+export async function saveAnnotated(outputHash: string, shapes: VectorShape[], name: string): Promise<string> {
+  if (!isTauriRuntime()) throw new Error("save requires the Owl desktop runtime");
+  return invoke<string>("save_annotated", { outputHash, shapes, name });
 }
 
 /** A rectangle in the frozen image's physical pixels. */

@@ -61,7 +61,7 @@ fn capture_asset_blocking(
     Ok(asset)
 }
 
-fn read_png_blocking(root: PathBuf, output_hash: String) -> Result<Vec<u8>, String> {
+pub(crate) fn read_png_blocking(root: PathBuf, output_hash: String) -> Result<Vec<u8>, String> {
     let bytes = open_store(root)?
         .read_verified(&output_hash)
         .map_err(|error| error.to_string())?;

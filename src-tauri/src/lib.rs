@@ -25,6 +25,7 @@ mod area;
 mod capture_ipc;
 mod capture_service;
 mod delivery;
+mod editor;
 mod history_commands;
 mod media_ipc;
 
@@ -228,6 +229,9 @@ fn show_window(app: AppHandle) {
 }
 
 fn show_main<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(editors) = app.try_state::<editor::Editors>() {
+        editors.reopen();
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -245,7 +249,7 @@ fn handle_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
     match id {
         "tray.show" => show_main(app),
         "tray.hide" | "overlay.hide" => hide_main(app),
-        "app.quit" => app.exit(0),
+        "app.quit" => editor::quit(app),
         action_id if find(action_id).is_some() => {
             let _ = app.emit("owl://action", action_id.to_string());
         }
@@ -352,7 +356,9 @@ pub fn run() {
                 .build(),
         )
         .manage(area::AreaSession::default())
+        .manage(editor::Editors::default())
         .on_window_event(|window, event| {
+            editor::on_window_event(window, event);
             // Closing the overlay any other way must still bring Owl back.
             if window.label() == area::AREA_WINDOW && matches!(event, tauri::WindowEvent::Destroyed)
             {
@@ -389,6 +395,10 @@ pub fn run() {
             export_settings,
             reset_settings,
             resolve_deep_link,
+            editor::open_editor,
+            editor::copy_annotated,
+            editor::save_annotated,
+            editor::keep_open,
             media_ipc::transform_png,
             media_ipc::compose_background_png,
             media_ipc::compose_collage_png

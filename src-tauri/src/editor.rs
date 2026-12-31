@@ -1,0 +1,403 @@
+//! The Annotate editor window (SMO-382, SMO-383): opening it, and drawing its
+//! shapes into a copy of the capture for Copy and Save as. The stored capture
+//! is only ever read.
+use crate::capture_ipc::{blob_root, read_png_blocking};
+use crate::delivery;
+use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, decode_still, encode_still};
+use owl_core::image_compose::rasterize_vector;
+use owl_core::vector_shapes::VectorShape;
+use owl_platform_windows::{MAX_CAPTURE_PIXELS, clipboard};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tauri::{
+    AppHandle, Manager, Runtime, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
+    WindowEvent,
+};
+
+const MAX_SHAPES: usize = 500;
+
+/// The captures open editors are drawing on, and why Owl should end once the
+/// last of those editors closes.
+#[derive(Default)]
+pub struct Editors {
+    /// By window label.
+    captures: Mutex<HashMap<String, Arc<[u8]>>>,
+    quitting: AtomicBool,
+    main_closed: AtomicBool,
+}
+
+impl Editors {
+    fn captures(&self) -> MutexGuard<'_, HashMap<String, Arc<[u8]>>> {
+        self.captures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn hold(&self, label: &str, png: Vec<u8>) {
+        self.captures().insert(label.into(), png.into());
+    }
+
+    fn held(&self, label: &str) -> Option<Arc<[u8]>> {
+        self.captures().get(label).cloned()
+    }
+
+    fn release(&self, label: &str) {
+        self.captures().remove(label);
+    }
+
+    fn request_quit(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+    }
+
+    fn keep_open(&self) {
+        self.quitting.store(false, Ordering::SeqCst);
+    }
+
+    fn close_main(&self) {
+        self.main_closed.store(true, Ordering::SeqCst);
+    }
+
+    /// Owl's window is wanted again.
+    pub fn reopen(&self) {
+        self.keep_open();
+        self.main_closed.store(false, Ordering::SeqCst);
+    }
+
+    /// Asked when the last editor has gone.
+    fn should_exit(&self, main_visible: bool) -> bool {
+        self.quitting.load(Ordering::SeqCst)
+            || (self.main_closed.load(Ordering::SeqCst) && !main_visible)
+    }
+}
+
+/// The bytes an editor opened, or the stored ones if it holds none.
+fn capture_png(
+    held: Option<Arc<[u8]>>,
+    root: PathBuf,
+    output_hash: String,
+) -> Result<Vec<u8>, String> {
+    match held {
+        Some(png) => Ok(png.to_vec()),
+        None => read_png_blocking(root, output_hash),
+    }
+}
+
+/// The capture with `shapes` drawn over it, bottom-most first.
+fn annotate_png(png: Vec<u8>, shapes: &[VectorShape]) -> Result<Vec<u8>, String> {
+    if shapes.len() > MAX_SHAPES {
+        return Err(format!("a capture can hold at most {MAX_SHAPES} shapes"));
+    }
+    if shapes.is_empty() {
+        return Ok(png);
+    }
+    let image = decode_still(&png, OutputFormat::Png, MAX_CAPTURE_PIXELS)
+        .map_err(|error| error.to_string())?;
+    let mut canvas =
+        RawImage::new(image.width, image.height, image.rgba).map_err(|error| error.to_string())?;
+    for shape in shapes {
+        rasterize_vector(&mut canvas, shape)?;
+    }
+    let mut options = EncodeOptions::new(OutputFormat::Png);
+    options.max_thumbnail_edge = 0;
+    encode_still(&canvas, &options)
+        .map(|encoded| encoded.bytes)
+        .map_err(|error| error.to_string())
+}
+
+/// One editor per capture. The hash also goes into the page address, so only
+/// a plain hash is accepted.
+fn window_label(output_hash: &str) -> Result<String, String> {
+    if output_hash.is_empty()
+        || output_hash.len() > 128
+        || !output_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("that is not a capture".into());
+    }
+    Ok(format!("editor-{output_hash}"))
+}
+
+fn is_editor(label: &str) -> bool {
+    label.starts_with("editor-")
+}
+
+fn any_open<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.webview_windows().keys().any(|label| is_editor(label))
+}
+
+/// Quit Owl. An editor with unsaved drawings asks first, and Owl ends when the
+/// last editor has closed.
+pub fn quit<R: Runtime>(app: &AppHandle<R>) {
+    if !any_open(app) {
+        app.exit(0);
+        return;
+    }
+    app.state::<Editors>().request_quit();
+    for (label, window) in app.webview_windows() {
+        if is_editor(&label) {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            let _ = window.close();
+        }
+    }
+}
+
+pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    let app = window.app_handle();
+    match event {
+        // With an editor open, closing Owl's window would not end the app, so
+        // it is hidden and Owl ends when the last editor closes.
+        WindowEvent::CloseRequested { api, .. } if window.label() == "main" && any_open(app) => {
+            api.prevent_close();
+            app.state::<Editors>().close_main();
+            let _ = window.hide();
+        }
+        WindowEvent::Destroyed if is_editor(window.label()) => {
+            let editors = app.state::<Editors>();
+            editors.release(window.label());
+            let others = app
+                .webview_windows()
+                .keys()
+                .any(|label| is_editor(label) && label != window.label());
+            if others {
+                return;
+            }
+            let main_visible = app
+                .get_webview_window("main")
+                .is_some_and(|main| main.is_visible().unwrap_or(true));
+            if editors.should_exit(main_visible) {
+                app.exit(0);
+            } else {
+                editors.reopen();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The user backed out of closing an editor, so Owl is no longer quitting.
+#[tauri::command]
+pub fn keep_open(editors: State<'_, Editors>) {
+    editors.keep_open();
+}
+
+/// Open the editor on a capture, or bring its open editor forward.
+#[tauri::command]
+pub async fn open_editor(app: AppHandle, output_hash: String) -> Result<(), String> {
+    let label = window_label(&output_hash)?;
+    if let Some(window) = app.get_webview_window(&label) {
+        return window
+            .unminimize()
+            .and_then(|()| window.set_focus())
+            .map_err(|error| error.to_string());
+    }
+    let editors = app.state::<Editors>();
+    editors.keep_open();
+    // Kept for Copy and Save as, which must still work after the capture is
+    // deleted from History. If it can't be read, the editor says so itself.
+    let root = blob_root(&app)?;
+    let hash = output_hash.clone();
+    let read = tauri::async_runtime::spawn_blocking(move || read_png_blocking(root, hash))
+        .await
+        .map_err(|error| format!("could not open the editor: {error}"))?;
+    if let Ok(png) = read {
+        editors.hold(&label, png);
+    }
+    let page = format!("index.html#annotate={output_hash}");
+    let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(page.into()))
+        .title("Owl Annotate")
+        .inner_size(1240.0, 780.0)
+        .min_inner_size(960.0, 600.0)
+        .prevent_overflow()
+        .center()
+        // The design draws its own title bar.
+        .decorations(false)
+        .build();
+    match built {
+        Ok(_) => Ok(()),
+        // A second request for the same capture arrived while the first was
+        // still reading it: the one editor, and what it holds, serves both.
+        Err(_) if app.get_webview_window(&label).is_some() => Ok(()),
+        Err(error) => {
+            editors.release(&label);
+            Err(format!("could not open the editor: {error}"))
+        }
+    }
+}
+
+/// Put the annotated capture on the clipboard.
+#[tauri::command]
+pub async fn copy_annotated(
+    app: AppHandle,
+    window: WebviewWindow,
+    output_hash: String,
+    shapes: Vec<VectorShape>,
+) -> Result<(), String> {
+    let root = blob_root(&app)?;
+    let held = app.state::<Editors>().held(&window_label(&output_hash)?);
+    #[cfg(windows)]
+    let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = window;
+        0
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let png = annotate_png(capture_png(held, root, output_hash)?, &shapes)?;
+        let payload = delivery::clipboard_payload(png)?;
+        clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("copy task failed: {error}"))?
+}
+
+/// Save the annotated capture as a new PNG in Pictures/Owl and return its path.
+#[tauri::command]
+pub async fn save_annotated(
+    app: AppHandle,
+    output_hash: String,
+    shapes: Vec<VectorShape>,
+    name: String,
+) -> Result<String, String> {
+    let root = blob_root(&app)?;
+    let directory = app
+        .path()
+        .picture_dir()
+        .map_err(|error| format!("could not locate the Pictures folder: {error}"))?
+        .join("Owl");
+    let held = app.state::<Editors>().held(&window_label(&output_hash)?);
+    tauri::async_runtime::spawn_blocking(move || {
+        let png = annotate_png(capture_png(held, root, output_hash)?, &shapes)?;
+        delivery::save_named_png(&directory, name, &png).map(|path| path.display().to_string())
+    })
+    .await
+    .map_err(|error| format!("save task failed: {error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owl_core::codec::{EncodeOptions, RawImage, encode_still};
+    use owl_core::color_style::{AnnotationStyle, RgbaColor};
+    use owl_core::geometry::PointI;
+    use owl_core::vector_shapes::{VectorShapeKind, from_drag};
+
+    fn black_png() -> Vec<u8> {
+        let raw = RawImage::new(16, 16, [0, 0, 0, 255].repeat(256)).unwrap();
+        let mut options = EncodeOptions::new(OutputFormat::Png);
+        options.max_thumbnail_edge = 0;
+        encode_still(&raw, &options).unwrap().bytes
+    }
+
+    fn white_box() -> VectorShape {
+        let white = RgbaColor {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 255,
+        };
+        from_drag(
+            "box",
+            VectorShapeKind::Rectangle { corner_radius: 0 },
+            PointI::new(2, 2),
+            PointI::new(12, 12),
+            AnnotationStyle {
+                stroke: white,
+                fill: None,
+                stroke_width: 1,
+                opacity: 100,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn shapes_are_drawn_into_a_copy_of_the_capture() {
+        let original = black_png();
+        let annotated = annotate_png(original.clone(), &[white_box()]).unwrap();
+        let image = decode_still(&annotated, OutputFormat::Png, MAX_CAPTURE_PIXELS).unwrap();
+        assert_eq!((image.width, image.height), (16, 16));
+        assert_eq!(&image.rgba[(2 * 16 + 2) * 4..][..4], &[255, 255, 255, 255]);
+        assert_eq!(&image.rgba[..4], &[0, 0, 0, 255]);
+        assert_eq!(original, black_png());
+    }
+
+    #[test]
+    fn a_capture_without_shapes_is_passed_through_untouched() {
+        assert_eq!(annotate_png(black_png(), &[]).unwrap(), black_png());
+    }
+
+    #[test]
+    fn an_unreasonable_number_of_shapes_is_refused() {
+        let shapes = vec![white_box(); MAX_SHAPES + 1];
+        assert!(annotate_png(black_png(), &shapes).is_err());
+    }
+
+    /// The same file pins what the editor sends (`src/lib/annotate.test.ts`).
+    #[test]
+    fn what_the_editor_sends_can_be_drawn() {
+        let shapes: Vec<VectorShape> =
+            serde_json::from_str(include_str!("../../contracts/annotate_shapes.golden.json"))
+                .unwrap();
+        assert_eq!(shapes.len(), 5);
+        let raw = RawImage::new(128, 96, [0, 0, 0, 255].repeat(128 * 96)).unwrap();
+        let mut options = EncodeOptions::new(OutputFormat::Png);
+        options.max_thumbnail_edge = 0;
+        let png = encode_still(&raw, &options).unwrap().bytes;
+        assert_ne!(annotate_png(png.clone(), &shapes).unwrap(), png);
+    }
+
+    #[test]
+    fn an_open_editor_keeps_its_capture_after_history_deletes_it() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        let emptied = tempfile::tempdir_in(base).unwrap();
+        let read = |editors: &Editors| {
+            capture_png(
+                editors.held("editor-ab"),
+                emptied.path().into(),
+                "ab".repeat(32),
+            )
+        };
+        let editors = Editors::default();
+        editors.hold("editor-ab", black_png());
+        assert_eq!(read(&editors).unwrap(), black_png());
+        editors.release("editor-ab");
+        assert!(read(&editors).is_err());
+    }
+
+    #[test]
+    fn owl_outlives_its_last_editor_unless_it_was_quitting_or_closed() {
+        let editors = Editors::default();
+        assert!(
+            !editors.should_exit(false),
+            "hidden to the tray is not closed"
+        );
+        editors.close_main();
+        assert!(editors.should_exit(false));
+        assert!(!editors.should_exit(true), "the window came back");
+        editors.reopen();
+        assert!(!editors.should_exit(false));
+        editors.request_quit();
+        assert!(editors.should_exit(true));
+        editors.keep_open();
+        assert!(!editors.should_exit(true));
+    }
+
+    #[test]
+    fn editor_windows_are_told_apart_from_the_others() {
+        assert!(is_editor(&window_label("ab12").unwrap()));
+        assert!(!is_editor("main"));
+        assert!(!is_editor("area"));
+    }
+
+    #[test]
+    fn each_capture_gets_its_own_editor_window() {
+        let first = window_label(&"a1".repeat(32)).unwrap();
+        let second = window_label(&"b2".repeat(32)).unwrap();
+        assert!(first.starts_with("editor-"));
+        assert_ne!(first, second);
+        assert!(window_label("../settings.json").is_err());
+        assert!(window_label("").is_err());
+    }
+}

@@ -12,6 +12,15 @@ mark_saved, locked source protection, failed-command no-mutation and
 render_plan filtering hidden layers. 100-layer test. Original source blob is
 only referenced by id and never edited. UI/canvas gestures/rendering remain follow-up.
 
+The Annotate editor window (`SMO-382`, `SMO-383`) draws boxes, ellipses, lines
+and arrows with `image_compose::rasterize_vector`. It keeps its shapes and undo
+history in the window; moving them into `AnnotationDocument` belongs with saved
+projects (ANN-11).
+
+An open editor holds the capture's bytes in memory, so Copy and Save as still work
+after the capture is deleted from History. The stored file is still removed.
+Quit, or closing Owl's window, waits for open editors: one with unsaved shapes asks first.
+
 ## `owl-core::color_style`
 
 RgbaColor parses/validates #RRGGBB and #RRGGBBAA, roundtrips lowercase hex.

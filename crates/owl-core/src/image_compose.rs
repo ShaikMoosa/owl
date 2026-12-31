@@ -367,180 +367,155 @@ fn set_px(canvas: &mut RawImage, x: i32, y: i32, color: &[u8; 4]) {
     let data = &mut canvas.rgba_mut()[idx..idx + 4];
     blend_over(data, color);
 }
-fn line(canvas: &mut RawImage, x0: i32, y0: i32, x1: i32, y1: i32, color: &[u8; 4], width: u16) {
-    let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
-    let (mut x, mut y) = (x0, y0);
-    let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
-    let mut err = dx + dy;
-    let r = width.clamp(1, 16) as i32;
-    loop {
-        for oy in -(r / 2)..=r / 2 {
-            for ox in -(r / 2)..=r / 2 {
-                set_px(canvas, x + ox, y + oy, color);
-            }
-        }
-        if x == x1 && y == y1 {
-            break;
-        }
-        let e2 = 2 * err;
-        if e2 >= dy {
-            err += dy;
-            x += sx;
-        }
-        if e2 <= dx {
-            err += dx;
-            y += sy;
-        }
+/// Largest coordinate or size a shape may carry, so geometry stays exact.
+const MAX_SHAPE_EXTENT: i32 = 100_000;
+
+type Point = (f32, f32);
+
+fn segment_distance(p: Point, a: Point, b: Point) -> f32 {
+    let (abx, aby) = (b.0 - a.0, b.1 - a.1);
+    let length = abx * abx + aby * aby;
+    let t = if length > 0.0 {
+        (((p.0 - a.0) * abx + (p.1 - a.1) * aby) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p.0 - a.0 - abx * t).hypot(p.1 - a.1 - aby * t)
+}
+
+/// Signed distance from the ellipse edge, negative inside (close approximation).
+fn ellipse_distance(p: Point, centre: Point, radii: Point) -> f32 {
+    let (x, y) = (p.0 - centre.0, p.1 - centre.1);
+    let k0 = (x / radii.0).hypot(y / radii.1);
+    let k1 = (x / (radii.0 * radii.0)).hypot(y / (radii.1 * radii.1));
+    if k1 < 1e-6 {
+        return -radii.0.min(radii.1);
+    }
+    k0 * (k0 - 1.0) / k1
+}
+
+/// Blend `color` over one pixel in proportion to how much of it is covered.
+fn cover(canvas: &mut RawImage, x: i32, y: i32, color: [u8; 4], coverage: f32) {
+    let alpha = (f32::from(color[3]) * coverage.clamp(0.0, 1.0)) as u8;
+    if alpha > 0 {
+        set_px(canvas, x, y, &[color[0], color[1], color[2], alpha]);
     }
 }
+
+/// Draw a box, ellipse, line or straight arrow with smoothed edges. Each pixel
+/// is blended once, so a see-through stroke has one shade where it overlaps.
 pub fn rasterize_vector(canvas: &mut RawImage, shape: &VectorShape) -> Result<(), &'static str> {
     if shape.rotation_degrees != 0 {
         return Err("rotated rasterization is not yet supported");
     }
+    shape
+        .style
+        .validate()
+        .map_err(|_| "invalid stroke/opacity")?;
     let b = shape.bounds;
+    let (start, end) = line_endpoints(shape);
+    let extent = -MAX_SHAPE_EXTENT..=MAX_SHAPE_EXTENT;
+    if b.width <= 0
+        || b.height <= 0
+        || ![b.x, b.y, b.width, b.height, start.0, start.1, end.0, end.1]
+            .iter()
+            .all(|value| extent.contains(value))
+    {
+        return Err("shape is outside the supported range");
+    }
+    if matches!(shape.kind, VectorShapeKind::Arrow { curved: true, .. }) {
+        return Err("curved arrow rasterization is not implemented");
+    }
     let mut stroke = rgba(shape.style.stroke);
     stroke[3] = ((u16::from(stroke[3]) * u16::from(shape.style.opacity)) / 100) as u8;
-    let mut fill = shape.style.fill.map(rgba);
-    if let Some(color) = &mut fill {
+    let fill = shape.style.fill.map(|color| {
+        let mut color = rgba(color);
         color[3] = ((u16::from(color[3]) * u16::from(shape.style.opacity)) / 100) as u8;
-    }
-    match &shape.kind {
-        VectorShapeKind::Rectangle { corner_radius: 0 } => {
-            if let Some(c) = &fill {
-                for y in b.y..b.bottom() {
-                    for x in b.x..b.right() {
-                        set_px(canvas, x, y, c);
-                    }
-                }
-            }
-            line(
-                canvas,
-                b.x,
-                b.y,
-                b.right() - 1,
-                b.y,
-                &stroke,
-                shape.style.stroke_width,
-            );
-            line(
-                canvas,
-                b.x,
-                b.bottom() - 1,
-                b.right() - 1,
-                b.bottom() - 1,
-                &stroke,
-                shape.style.stroke_width,
-            );
-            line(
-                canvas,
-                b.x,
-                b.y,
-                b.x,
-                b.bottom() - 1,
-                &stroke,
-                shape.style.stroke_width,
-            );
-            line(
-                canvas,
-                b.right() - 1,
-                b.y,
-                b.right() - 1,
-                b.bottom() - 1,
-                &stroke,
-                shape.style.stroke_width,
-            );
-        }
-        VectorShapeKind::Ellipse => {
-            let (cx, cy) = (
-                b.x as f32 + b.width as f32 / 2.0,
-                b.y as f32 + b.height as f32 / 2.0,
-            );
-            let (rx, ry) = (
-                (b.width as f32 / 2.0).max(1.0),
-                (b.height as f32 / 2.0).max(1.0),
-            );
-            let band = (shape.style.stroke_width as f32 / (rx.min(ry).max(1.0))).max(0.05);
-            let band = band.min(0.2);
-            for y in b.y..b.bottom() {
-                for x in b.x..b.right() {
-                    let d =
-                        ((x as f32 + 0.5 - cx) / rx).powi(2) + ((y as f32 + 0.5 - cy) / ry).powi(2);
-                    if d > 1.0 + band {
-                        continue;
-                    }
-                    if let Some(c) = &fill {
-                        if d < 1.0 - band {
-                            set_px(canvas, x, y, c);
-                        }
-                    }
-                    if d >= 1.0 - band {
-                        set_px(canvas, x, y, &stroke);
-                    }
-                }
-            }
-        }
-        VectorShapeKind::Line => {
-            let (start, end) = line_endpoints(shape);
-            line(
-                canvas,
-                start.0,
-                start.1,
-                end.0,
-                end.1,
-                &stroke,
-                shape.style.stroke_width,
-            );
-        }
-        VectorShapeKind::Arrow { head_size, curved } => {
-            if *curved {
-                return Err("curved arrow rasterization is not implemented");
-            }
-            let (start, end) = line_endpoints(shape);
-            line(
-                canvas,
-                start.0,
-                start.1,
-                end.0,
-                end.1,
-                &stroke,
-                shape.style.stroke_width,
-            );
-            let dx = f64::from(end.0 - start.0);
-            let dy = f64::from(end.1 - start.1);
-            let length = (dx * dx + dy * dy).sqrt().max(1.0);
+        color
+    });
+    let half = f32::from(shape.style.stroke_width) / 2.0;
+
+    // Pixel (x, y) is the point (x, y); the box spans its first and last pixel.
+    let (left, top) = (b.x as f32, b.y as f32);
+    let (right, bottom) = ((b.right() - 1) as f32, (b.bottom() - 1) as f32);
+    let centre = ((left + right) / 2.0, (top + bottom) / 2.0);
+    let radii = (
+        ((right - left) / 2.0).max(1.0),
+        ((bottom - top) / 2.0).max(1.0),
+    );
+    let tail = (start.0 as f32, start.1 as f32);
+    let tip = (end.0 as f32, end.1 as f32);
+    let mut segments: Vec<(Point, Point)> = Vec::new();
+    let mut reach = half + 1.0;
+    match shape.kind {
+        VectorShapeKind::Line => segments.push((tail, tip)),
+        VectorShapeKind::Arrow { head_size, .. } => {
+            let (dx, dy) = (tip.0 - tail.0, tip.1 - tail.1);
+            let length = dx.hypot(dy).max(1.0);
             let (ux, uy) = (dx / length, dy / length);
-            let h = f64::from((*head_size).max(4));
-            let (back_x, back_y) = (f64::from(end.0) - ux * h, f64::from(end.1) - uy * h);
-            let wing = h * 0.55;
-            let tip_a = (
-                (back_x - uy * wing).round() as i32,
-                (back_y + ux * wing).round() as i32,
-            );
-            let tip_b = (
-                (back_x + uy * wing).round() as i32,
-                (back_y - ux * wing).round() as i32,
-            );
-            line(
-                canvas,
-                end.0,
-                end.1,
-                tip_a.0,
-                tip_a.1,
-                &stroke,
-                shape.style.stroke_width,
-            );
-            line(
-                canvas,
-                end.0,
-                end.1,
-                tip_b.0,
-                tip_b.1,
-                &stroke,
-                shape.style.stroke_width,
-            );
+            let head = f32::from(head_size.max(4));
+            let (back_x, back_y) = (tip.0 - ux * head, tip.1 - uy * head);
+            let wing = head * 0.8;
+            segments.push((tail, tip));
+            segments.push((tip, (back_x - uy * wing, back_y + ux * wing)));
+            segments.push((tip, (back_x + uy * wing, back_y - ux * wing)));
+            reach += head * 1.3;
         }
-        VectorShapeKind::Rectangle { .. } => {
-            return Err("rounded rectangle rasterization is not implemented");
+        _ => {}
+    }
+
+    let limit = |value: f32, size: u32| (value as i64).clamp(0, i64::from(size)) as i32;
+    let x_from = limit(
+        (left.min(tail.0).min(tip.0) - reach).floor(),
+        canvas.width(),
+    );
+    let x_to = limit(
+        (right.max(tail.0).max(tip.0) + reach).ceil() + 1.0,
+        canvas.width(),
+    );
+    let y_from = limit(
+        (top.min(tail.1).min(tip.1) - reach).floor(),
+        canvas.height(),
+    );
+    let y_to = limit(
+        (bottom.max(tail.1).max(tip.1) + reach).ceil() + 1.0,
+        canvas.height(),
+    );
+
+    for y in y_from..y_to {
+        for x in x_from..x_to {
+            let p = (x as f32, y as f32);
+            let (inside, edge) = match shape.kind {
+                VectorShapeKind::Rectangle { corner_radius } => {
+                    let (width, height) = ((right - left) / 2.0, (bottom - top) / 2.0);
+                    let radius = f32::from(corner_radius).min(width).min(height);
+                    let dx = (p.0 - centre.0).abs() - (width - radius);
+                    let dy = (p.1 - centre.1).abs() - (height - radius);
+                    // Square corners stay sharp: the larger axis distance.
+                    let signed = if radius > 0.0 {
+                        dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius
+                    } else {
+                        dx.max(dy)
+                    };
+                    // A fill takes in the box's first and last pixels whole.
+                    (1.0 - signed, signed.abs())
+                }
+                VectorShapeKind::Ellipse => {
+                    let signed = ellipse_distance(p, centre, radii);
+                    (0.5 - signed, signed.abs())
+                }
+                _ => (
+                    0.0,
+                    segments
+                        .iter()
+                        .map(|&(a, z)| segment_distance(p, a, z))
+                        .fold(f32::MAX, f32::min),
+                ),
+            };
+            if let Some(color) = fill {
+                cover(canvas, x, y, color, inside);
+            }
+            cover(canvas, x, y, stroke, half + 0.5 - edge);
         }
     }
     Ok(())
@@ -550,7 +525,10 @@ fn line_endpoints(shape: &VectorShape) -> ((i32, i32), (i32, i32)) {
         (Some(start), Some(end)) => ((start.x, start.y), (end.x, end.y)),
         _ => {
             let b = shape.bounds;
-            ((b.x, b.bottom() - 1), (b.right() - 1, b.y))
+            (
+                (b.x, b.y.saturating_add(b.height).saturating_sub(1)),
+                (b.x.saturating_add(b.width).saturating_sub(1), b.y),
+            )
         }
     }
 }
@@ -712,6 +690,120 @@ mod tests {
         };
         assert!(rasterize_vector(&mut canvas, &rot).is_err());
         let _ = RectI::new(0, 0, 1, 1);
+    }
+    fn white_stroke(width: u16, opacity: u8) -> AnnotationStyle {
+        AnnotationStyle {
+            stroke: RgbaColor {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255,
+            },
+            fill: None,
+            stroke_width: width,
+            opacity,
+        }
+    }
+    fn red_at(img: &RawImage, x: usize, y: usize) -> u8 {
+        img.rgba()[(y * img.width() as usize + x) * 4]
+    }
+    fn drawn(kind: VectorShapeKind, to: (i32, i32), style: AnnotationStyle) -> RawImage {
+        let shape = from_drag(
+            "s",
+            kind,
+            PointI::new(10, 10),
+            PointI::new(to.0, to.1),
+            style,
+        )
+        .unwrap();
+        let mut canvas = raw(64, 64, [0, 0, 0, 255]);
+        rasterize_vector(&mut canvas, &shape).unwrap();
+        canvas
+    }
+    #[test]
+    fn slanted_edges_are_smoothed() {
+        let canvas = drawn(VectorShapeKind::Line, (50, 27), white_stroke(3, 100));
+        assert!(
+            canvas
+                .rgba()
+                .chunks_exact(4)
+                .any(|p| p[0] > 0 && p[0] < 255)
+        );
+    }
+    #[test]
+    fn a_see_through_arrow_is_the_same_shade_where_its_strokes_overlap() {
+        let arrow = VectorShapeKind::Arrow {
+            head_size: 12,
+            curved: false,
+        };
+        let canvas = drawn(arrow, (50, 40), white_stroke(6, 50));
+        assert_eq!(canvas.rgba().chunks_exact(4).map(|p| p[0]).max(), Some(127));
+    }
+    #[test]
+    fn strokes_wider_than_sixteen_pixels_keep_their_width() {
+        let canvas = drawn(VectorShapeKind::Line, (50, 10), white_stroke(40, 100));
+        assert_eq!(red_at(&canvas, 30, 28), 255);
+    }
+    #[test]
+    fn a_shape_from_outside_the_app_is_checked_before_drawing() {
+        let shape = from_drag(
+            "s",
+            VectorShapeKind::Line,
+            PointI::new(0, 0),
+            PointI::new(5, 5),
+            white_stroke(2, 100),
+        )
+        .unwrap();
+        let mut canvas = raw(8, 8, [0, 0, 0, 255]);
+        let huge = VectorShape {
+            bounds: RectI::new(0, 0, i32::MAX, i32::MAX),
+            ..shape.clone()
+        };
+        assert!(rasterize_vector(&mut canvas, &huge).is_err());
+        let no_width = VectorShape {
+            style: white_stroke(0, 100),
+            ..shape
+        };
+        assert!(rasterize_vector(&mut canvas, &no_width).is_err());
+    }
+    #[test]
+    fn a_rounded_box_leaves_its_corners_clear() {
+        let canvas = drawn(
+            VectorShapeKind::Rectangle { corner_radius: 12 },
+            (50, 50),
+            white_stroke(2, 100),
+        );
+        assert_eq!(red_at(&canvas, 10, 10), 0);
+        assert_eq!(red_at(&canvas, 30, 10), 255);
+        assert_eq!(red_at(&canvas, 10, 30), 255);
+    }
+    #[test]
+    fn a_filled_box_covers_exactly_its_pixels_in_one_shade() {
+        let mut style = white_stroke(1, 50);
+        style.fill = Some(style.stroke);
+        style.stroke.a = 0;
+        let canvas = drawn(
+            VectorShapeKind::Rectangle { corner_radius: 0 },
+            (19, 14),
+            style,
+        );
+        let shades: Vec<u8> = canvas
+            .rgba()
+            .chunks_exact(4)
+            .map(|p| p[0])
+            .filter(|&red| red > 0)
+            .collect();
+        assert_eq!(shades, vec![127; 10 * 5]);
+    }
+    #[test]
+    fn arrow_head_wings_are_broad() {
+        let arrow = VectorShapeKind::Arrow {
+            head_size: 20,
+            curved: false,
+        };
+        let canvas = drawn(arrow, (50, 10), white_stroke(2, 100));
+        assert_eq!(red_at(&canvas, 30, 26), 255);
+        assert_eq!(red_at(&canvas, 30, 4), 0);
     }
     #[test]
     fn collage_fills_each_cell_with_its_image() {

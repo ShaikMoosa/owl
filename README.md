@@ -33,6 +33,9 @@ Your captures stay on your computer.
 - **Options** to include the mouse cursor or hide desktop icons.
 - **Copy** to the clipboard, or **save** as PNG to `Pictures\Owl`.
 - **History** to browse, preview, pin and delete earlier captures.
+- **Draw** on a capture: press **Annotate** on it to add boxes, ellipses, lines
+  and arrows, then copy it or save a new PNG. The original is never changed.
+  _(On `main`; not in the v0.1.1 installer.)_
 - **Polish** any PNG on the **Annotate** screen: backgrounds and gradients,
   padding, rounded corners, drop shadow, aspect ratios, flip and rotate,
   reusable style presets and 2 to 9 image collages.
@@ -40,8 +43,9 @@ Your captures stay on your computer.
 ### Not built yet
 
 Window, scrolling and timed capture, screen recording (Studio), text
-recognition, drawing tools such as arrows and text, a settings screen, automatic
-updates and cloud sharing.
+recognition, the other drawing tools (text, pixelate, spotlight, counter, pencil,
+highlighter, crop), saved editable projects, a settings screen, automatic updates
+and cloud sharing.
 
 ## Screenshots
 

@@ -20,6 +20,7 @@ function fakeApi(overrides: Partial<HistoryApi> = {}): HistoryApi {
     reset: vi.fn(async () => "kept.db"),
     copy: vi.fn(async () => {}),
     save: vi.fn(async () => "C:/Pictures/Owl/Owl.png"),
+    annotate: vi.fn(async () => {}),
     ...overrides
   };
 }
@@ -74,6 +75,15 @@ describe("HistoryView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     await waitFor(() => expect(cards()).toHaveLength(1));
     expect(api.remove).toHaveBeenCalledWith("new");
+  });
+
+  it("opens the selected capture in the Annotate editor", async () => {
+    const api = fakeApi();
+    render(<HistoryView api={api} />);
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    fireEvent.click(cards()[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Annotate" }));
+    expect(api.annotate).toHaveBeenCalledWith("o-old");
   });
 
   it("pins the selected capture", async () => {
