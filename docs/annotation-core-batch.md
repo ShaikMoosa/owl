@@ -21,6 +21,20 @@ which are hidden, and the undo history in the window; moving them into
 `AnnotationDocument` belongs with saved projects (ANN-11). Hidden shapes are not
 copied or saved.
 
+Redaction, highlighter, spotlight, pencil, counter and text (`SMO-390`,
+`SMO-384`) are drawn by `vector_raster::draw_annotations` in this order:
+redactions, highlights, the spotlight dimming, then everything else in layer
+order. A redaction never reads the pixels under it: pixelate and blur paint greys
+chosen by position, and solid paints black (ADR 0004). The OCR recovery tests
+that ADR asks for are not written yet. Text is drawn by the webview and sent to
+Rust as a PNG, so the preview and the export show the same letters. Counters are
+numbered in the order they were made.
+
+Cropping, flipping, turning and resizing (`SMO-386`) are kept apart from the
+shapes, as a frame that `image_transform::apply_frame` applies to the drawn
+image: crop, flip, turn clockwise, resize. Flipping therefore mirrors the text
+and numbers too. Undo covers the frame as well as the shapes.
+
 | Keys | What they do |
 |---|---|
 | `Enter` on the canvas | Draw with the current tool |

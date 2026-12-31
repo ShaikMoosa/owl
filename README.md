@@ -29,15 +29,22 @@ Your captures stay on your computer.
 ## Features
 
 - **Capture** the whole display or a selected area, from the app, the tray or a
-  system-wide shortcut.
+  system-wide shortcut. **Previous area** takes the last area again.
+  _(Previous area is on `main`; not in the v0.1.1 installer.)_
 - **Options** to include the mouse cursor or hide desktop icons.
 - **Copy** to the clipboard, or **save** as PNG to `Pictures\Owl`.
-- **History** to browse, preview, pin and delete earlier captures.
-- **Draw** on a capture: press **Annotate** on it to add boxes, ellipses, lines
-  and straight, curved, tapered or double arrows, with shadows. Turn, line up,
-  layer, duplicate and hide what you drew, with the mouse or the keyboard, then
-  copy it or save a new PNG. The original is never changed.
-  _(On `main`; not in the v0.1.1 installer.)_
+- **History** to browse, preview, pin and delete earlier captures, and to search
+  them by date, time or size. _(Search is on `main`; not in the v0.1.1
+  installer.)_
+- **Draw** on a capture: press **Annotate** on it to add boxes, ellipses, lines,
+  straight, curved, tapered or double arrows, text, numbered counters, pencil
+  strokes, highlights and spotlights. Turn, line up, layer, duplicate and hide
+  what you drew, with the mouse or the keyboard.
+- **Redact** with pixelate, blur or a solid block. The covered pixels are left
+  out of what you copy or save, not just hidden.
+- **Crop, resize, rotate and flip**, then copy the result or save a new PNG. The
+  original is never changed. _(Drawing, redaction and cropping are on `main`;
+  not in the v0.1.1 installer.)_
 - **Polish** any PNG on the **Annotate** screen: backgrounds and gradients,
   padding, rounded corners, drop shadow, aspect ratios, flip and rotate,
   reusable style presets and 2 to 9 image collages.
@@ -45,9 +52,9 @@ Your captures stay on your computer.
 ### Not built yet
 
 Window, scrolling and timed capture, screen recording (Studio), text
-recognition, the other drawing tools (text, pixelate, spotlight, counter, pencil,
-highlighter, crop), saved editable projects, a settings screen, automatic updates
-and cloud sharing.
+recognition, automatic detection of things to redact, combining and backgrounds
+inside the drawing editor, saved editable projects, a settings screen, automatic
+updates and cloud sharing.
 
 ## Screenshots
 
@@ -84,6 +91,7 @@ Open **Owl** from the Start menu. It lives in the system tray.
 |---|---|---|
 | Capture fullscreen | `Ctrl+Shift+3` | Capture screen, tray |
 | Capture area (`Esc` cancels) | `Ctrl+Shift+4` | Capture screen, tray |
+| Capture previous area | none | Capture screen (Area mode), tray |
 | Open capture history | none | Sidebar, tray |
 
 Shortcuts are fixed in this version. If another program already uses one, Owl
