@@ -738,3 +738,30 @@ test("a locked crop can be made larger by a side handle and from the keyboard", 
   fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true, shiftKey: true });
   expect(screen.getByTestId("crop-size")).toHaveTextContent("240 × 240");
 });
+
+test("a crop handle is grabbed by the square as it is drawn, without jumping", async () => {
+  await open();
+  await click("Crop");
+  const size = () => screen.getByTestId("crop-size");
+  // On a whole capture the corner square is drawn inside the corner.
+  tap(395, 295);
+  expect(size()).toHaveTextContent("400 × 300");
+  drag([395, 295], [295, 195]);
+  expect(size()).toHaveTextContent("300 × 200");
+});
+
+test("a channel value typed digit by digit is one step to undo", async () => {
+  const { host } = await open();
+  await click("Box");
+  drag([10, 10], [100, 100]);
+  const green = async () => { await copy(); return sent(host)[0].style.stroke.g; };
+  const before = await green();
+  await click("Color");
+  const field = screen.getByRole("spinbutton", { name: "Green channel" });
+  await userEvent.clear(field);
+  await userEvent.type(field, "255");
+  fireEvent.blur(field);
+  expect(await green()).toBe(255);
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(await green()).toBe(before);
+});

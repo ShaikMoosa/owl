@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  alongAngle, commit, cropEdges, cropShape, duplicateShape, emptyTimeline, extentOf, growShape, handleAt, HIGHLIGHT, isStraight, moveShape, newShape,
+  alongAngle, commit, CROP_HANDLE, cropHandlesOf, cropShape, duplicateShape, emptyTimeline, extentOf, growShape, handleAt, HIGHLIGHT, isStraight, moveShape, newShape,
   orderShape, pencilShape, placeShape, redo, resizeShape, restyleShape, shapeAt, shapeInMiddle, textShape, toWire, turnShape, undo, uses
 } from "../../lib/annotate";
 import type { Handle, Point, Shape, Style, Tool } from "../../lib/annotate";
@@ -84,7 +84,7 @@ function loadPreferences(): Preferences {
 type Cropping = {
   rect: Rect;
   aspect: string;
-  drag: { handle: Handle | null; from: Point; rect: Rect } | null;
+  drag: { handle: Handle | null; offset: Point; from: Point; rect: Rect } | null;
 };
 type Preview = { preview: Shape[]; guides: Guide[] };
 type Drag = Preview & (
@@ -390,16 +390,31 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     applyFrame(next);
   }
 
+  /** The crop handle under the pointer: its drawn square first, then near its point. */
+  function cropGrab(rect: Rect, point: Point) {
+    if (!capture) return undefined;
+    const handles = cropHandlesOf(rect, capture, 1 / scale);
+    const half = CROP_HANDLE / scale;
+    return handles.find(({ centre }) => Math.abs(centre.x - point.x) <= half && Math.abs(centre.y - point.y) <= half)
+      ?? handles.find((item) => Math.hypot(item.point.x - point.x, item.point.y - point.y) <= REACH / scale);
+  }
+
+  /** Where the dragged crop handle is now: it keeps its distance from the pointer. */
+  const carried = (point: Point, offset: Point) => ({ x: point.x + offset.x, y: point.y + offset.y });
+
   function press(point: Point, held: Modifiers) {
     setPopover(null);
     gesture.current = null;
     if (!capture) return;
     if (framing) return;
     if (cropping) {
-      const handle = handleAt(cropEdges(cropping.rect), point, REACH / scale);
+      const grabbed = cropGrab(cropping.rect, point);
       const { x, y, width, height } = cropping.rect;
       const inside = point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
-      if (handle || inside) setCropping({ ...cropping, drag: { handle, from: point, rect: cropping.rect } });
+      const offset = grabbed ? { x: grabbed.point.x - point.x, y: grabbed.point.y - point.y } : { x: 0, y: 0 };
+      if (grabbed || inside) {
+        setCropping({ ...cropping, drag: { handle: grabbed?.handle ?? null, offset, from: point, rect: cropping.rect } });
+      }
       return;
     }
     // A press away from the text being typed only finishes it.
@@ -437,7 +452,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   function move(point: Point, held: Modifiers) {
     if (cropping) {
       setCropping((current) => current?.drag
-        ? { ...current, rect: dragCrop(current.drag.rect, current.drag.handle, current.drag.from, point, current.aspect) }
+        ? {
+          ...current,
+          rect: dragCrop(current.drag.rect, current.drag.handle, current.drag.from, carried(point, current.drag.offset), current.aspect)
+        }
         : current);
       return;
     }
@@ -453,7 +471,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       setCropping((current) => current?.drag
         ? {
           ...current,
-          rect: dragCrop(current.drag.rect, current.drag.handle, current.drag.from, point, current.aspect),
+          rect: dragCrop(current.drag.rect, current.drag.handle, current.drag.from, carried(point, current.drag.offset), current.aspect),
           drag: null
         }
         : current);

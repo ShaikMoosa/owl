@@ -453,6 +453,21 @@ export function cropEdges({ x, y, width, height }: Rect): Shape {
   return { ...cropShape({ x, y, width, height }), start: { x: x - 0.5, y: y - 0.5 }, end: { x: x + width - 0.5, y: y + height - 0.5 } };
 }
 
+/** Half the side of a crop handle's square, in screen pixels. */
+export const CROP_HANDLE = 5;
+
+/**
+ * The crop handles: the point each one moves, and the middle of its square,
+ * which is kept whole on the capture. `px` is a screen pixel in capture pixels.
+ */
+export function cropHandlesOf(crop: { x: number; y: number; width: number; height: number }, image: Size, px: number) {
+  const half = CROP_HANDLE * px;
+  const kept = (at: number, side: number) => Math.min(Math.max(at, half - 0.5), side - 0.5 - half);
+  return handlesOf(cropEdges(crop)).map(({ handle, point }) => ({
+    handle, point, centre: { x: kept(point.x, image.width), y: kept(point.y, image.height) }
+  }));
+}
+
 const COPY_OFFSET = 12;
 
 export function duplicateShape(shape: Shape, id: string, image: Size): Shape {

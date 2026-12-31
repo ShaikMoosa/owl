@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { boundsOf, cropEdges, drawOrder, extentOf, handlesOf, isStraight } from "../../lib/annotate";
+import { boundsOf, CROP_HANDLE, cropHandlesOf, drawOrder, extentOf, handlesOf, isStraight } from "../../lib/annotate";
 import type { Point, Shape } from "../../lib/annotate";
 import { regionOf, toSource, turnedSize } from "../../lib/frame";
 import type { Frame, Rect } from "../../lib/frame";
@@ -73,7 +73,7 @@ export default function Stage({
   );
 
   const flip = `scale(${frame.flipH ? -1 : 1}, ${frame.flipV ? -1 : 1})`;
-  const cropHandles = crop ? handlesOf(cropEdges(crop)) : [];
+  const cropHandles = crop ? cropHandlesOf(crop, capture, px) : [];
 
   return (
     <div
@@ -145,11 +145,9 @@ export default function Stage({
                 d={`M-0.5 -0.5h${capture.width}v${capture.height}h${-capture.width}z M${crop.x - 0.5} ${crop.y - 0.5}h${crop.width}v${crop.height}h${-crop.width}z`} />
               <rect fill="none" stroke="#FFF" strokeWidth={2 * px} x={crop.x - 0.5} y={crop.y - 0.5} width={crop.width} height={crop.height} />
               {cropHandles.map((item) => (
-                // Kept inside the capture, so a handle on its edge is whole.
                 <rect key={item.handle} data-handle={item.handle} fill="#FFF" stroke="#2F6BF2" strokeWidth={px}
-                  x={Math.min(Math.max(item.point.x - 5 * px, -0.5), capture.width - 0.5 - 10 * px)}
-                  y={Math.min(Math.max(item.point.y - 5 * px, -0.5), capture.height - 0.5 - 10 * px)}
-                  width={10 * px} height={10 * px} />
+                  x={item.centre.x - CROP_HANDLE * px} y={item.centre.y - CROP_HANDLE * px}
+                  width={2 * CROP_HANDLE * px} height={2 * CROP_HANDLE * px} />
               ))}
             </g>
           )}

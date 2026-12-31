@@ -86,7 +86,8 @@ export function ColorPopover({ color, recent, onColor, onGestureEnd }: {
     }
     setChannel(null);
     const next = { ...rgb, [key]: number };
-    onColor(`#${[next.r, next.g, next.b].map((c) => c.toString(16).padStart(2, "0")).join("")}`.toUpperCase());
+    // The digits of one value are one change, until the field is left.
+    onColor(`#${[next.r, next.g, next.b].map((c) => c.toString(16).padStart(2, "0")).join("")}`.toUpperCase(), "color");
   }
 
   const swatch = (value: string, name: string, remove?: () => void) => (
@@ -181,7 +182,7 @@ export function ColorPopover({ color, recent, onColor, onGestureEnd }: {
             title={item.name}
             value={channel?.key === item.key ? channel.value : rgb[item.key]}
             onChange={(event) => setChannelValue(item.key, event.target.value)}
-            onBlur={() => setChannel(null)}
+            onBlur={() => { setChannel(null); onGestureEnd(); }}
           />
         ))}
       </div>
