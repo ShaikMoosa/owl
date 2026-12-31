@@ -8,6 +8,9 @@ import type { Point, Size } from "./annotate";
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Frame = { crop?: Rect; flipH?: boolean; flipV?: boolean; angle: number; size?: Size };
 
+/** `owl-core`'s `MAX_FRAMED_PIXELS`: the most an exported picture may hold. */
+export const MAX_FRAMED_PIXELS = 100_000_000;
+
 export const NO_FRAME: Frame = { angle: 0 };
 
 /** The part of the capture that is kept. */
@@ -25,6 +28,11 @@ export function turnedSize(frame: Frame, capture: Size): Size {
 }
 
 export const outputSize = (frame: Frame, capture: Size) => frame.size ?? turnedSize(frame, capture);
+
+/** A free turn makes its full square before any resize, so both are counted. */
+export const tooLarge = (frame: Frame, capture: Size) =>
+  [turnedSize(frame, capture), outputSize(frame, capture)]
+    .some(({ width, height }) => width * height > MAX_FRAMED_PIXELS);
 
 /** The capture point shown `dx, dy` capture pixels from the middle of the picture. */
 export function toSource(dx: number, dy: number, frame: Frame, capture: Size): Point {
@@ -49,6 +57,32 @@ export function applyAspect(rect: Rect, ratio: number): Rect {
   return {
     x: rect.x + Math.round((rect.width - width) / 2),
     y: rect.y + Math.round((rect.height - height) / 2),
+    width,
+    height
+  };
+}
+
+/** The top and bottom handles, and the right edge for the keyboard. */
+export type Side = "n" | "s" | "e";
+
+/**
+ * `rect` after one side was dragged, brought back to `ratio`: the other sides
+ * move about their middle, and all of it stays on the capture.
+ */
+export function fromSide(rect: Rect, side: Side, ratio: number, image: Size): Rect {
+  const across = side === "e";
+  const wanted = across ? { width: rect.width, height: rect.width / ratio } : { width: rect.height * ratio, height: rect.height };
+  // The dragged side's direction has only the room beyond the opposite side.
+  const roomX = side === "e" ? image.width - rect.x : image.width;
+  const roomY = side === "s" ? image.height - rect.y : side === "n" ? rect.y + rect.height : image.height;
+  const scale = Math.min(1, roomX / wanted.width, roomY / wanted.height);
+  const width = Math.max(1, Math.round(wanted.width * scale));
+  const height = Math.max(1, Math.round(wanted.height * scale));
+  const middled = (start: number, was: number, now: number, limit: number) =>
+    Math.min(Math.max(Math.round(start + (was - now) / 2), 0), limit - now);
+  return {
+    x: side === "e" ? rect.x : middled(rect.x, rect.width, width, image.width),
+    y: side === "s" ? rect.y : side === "n" ? rect.y + rect.height - height : middled(rect.y, rect.height, height, image.height),
     width,
     height
   };

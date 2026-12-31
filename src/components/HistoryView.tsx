@@ -4,7 +4,7 @@ import { Pin, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  copyCapture, deleteHistory, historyThumbnail, listHistory, onCaptured, openEditor, pinHistory, readCapturePng,
+  copyCapture, deleteHistory, historyThumbnail, listHistory, openEditor, pinHistory, readCapturePng,
   resetHistory, saveCapture
 } from "../lib/bridge";
 import type { HistoryEntry } from "../lib/bridge";
@@ -34,7 +34,6 @@ export type HistoryApi = {
   copy: typeof copyCapture;
   save: typeof saveCapture;
   annotate: typeof openEditor;
-  onCaptured: typeof onCaptured;
 };
 
 const nativeApi: HistoryApi = {
@@ -46,8 +45,7 @@ const nativeApi: HistoryApi = {
   reset: resetHistory,
   copy: copyCapture,
   save: saveCapture,
-  annotate: openEditor,
-  onCaptured
+  annotate: openEditor
 };
 
 type Failure = { message: string; damaged: boolean };
@@ -152,22 +150,6 @@ export default function HistoryView({
   const firstLoad = useRef(load);
   useEffect(() => {
     void firstLoad.current();
-  }, []);
-  const captured = useRef({ api, load });
-  useEffect(() => {
-    captured.current = { api, load };
-  });
-  useEffect(() => {
-    let stop: (() => void) | undefined;
-    let cancelled = false;
-    void captured.current.api.onCaptured(() => void captured.current.load()).then((unlisten) => {
-      if (cancelled) unlisten();
-      else stop = unlisten;
-    });
-    return () => {
-      cancelled = true;
-      stop?.();
-    };
   }, []);
 
   const query = filter.query.trim();

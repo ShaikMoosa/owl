@@ -4,8 +4,9 @@ import {
   orderShape, pencilShape, placeShape, redo, resizeShape, restyleShape, shapeAt, shapeInMiddle, textShape, toWire, turnShape, undo, uses
 } from "../../lib/annotate";
 import type { Handle, Point, Shape, Style, Tool } from "../../lib/annotate";
-import { applyAspect, NO_FRAME, regionOf, turnedSize } from "../../lib/frame";
+import { applyAspect, fromSide, NO_FRAME, regionOf, turnedSize } from "../../lib/frame";
 import type { Frame, Rect } from "../../lib/frame";
+import { remembered } from "../../lib/textBitmap";
 import { fileStamp } from "../../lib/fileStamp";
 import { strengthName } from "../../lib/redaction";
 import { snapExtent, snapPoint, snapTargets } from "../../lib/snap";
@@ -141,9 +142,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   // What the toolbar is acting on: the selection, or else the tool in hand.
   const kind = target?.kind ?? (tool === "select" ? null : tool);
   const numbers = useMemo(() => counterNumbers(shapes), [shapes]);
+  const drawText = useMemo(() => remembered(host.drawText), [host]);
   const bitmaps = useMemo(
-    () => new Map(shapes.filter((shape) => shape.kind === "text").map((shape) => [shape.id, host.drawText(shape)])),
-    [host, shapes]
+    () => new Map(shapes.filter((shape) => shape.kind === "text").map((shape) => [shape.id, drawText(shape)])),
+    [drawText, shapes]
   );
   const closeAsked = useRef<() => boolean>(() => false);
 
@@ -152,8 +154,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   // 100% is one capture pixel to one screen pixel.
   const ratio = window.devicePixelRatio || 1;
   const picture = capture && turnedSize(shownFrame, capture);
+  // The crop bar lies over the foot of the canvas, clear of the bottom handle.
+  const below = cropping && !framing ? 144 : 80;
   const fit = picture && room.width > 0
-    ? Math.min(1, ((room.width - 80) * ratio) / picture.width, ((room.height - 80) * ratio) / picture.height)
+    ? Math.min(1, ((room.width - 80) * ratio) / picture.width, ((room.height - below) * ratio) / picture.height)
     : 1;
   const scale = (zoom === "fit" ? Math.max(fit, 0.05) : zoom) / ratio;
 
@@ -197,7 +201,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
 
   /** A text box as tall as what it says. */
   function fitText(shape: Shape): Shape {
-    const height = host.drawText(shape)?.height ?? Math.round((shape.fontSize ?? 24) * 1.35);
+    const height = drawText(shape)?.height ?? Math.round((shape.fontSize ?? 24) * 1.35);
     return { ...shape, end: { x: shape.end.x, y: shape.start.y + height } };
   }
 
@@ -212,7 +216,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       const styled = restyleShape(shape, patch);
       return styled.kind === "text" && !same(styled, shape) ? fitText(styled) : styled;
     };
-    const changed = timeline.shapes.map((shape) => (shape.id === target.id ? restyled(shape) : shape));
+    // There is one dimming for the whole picture, so every spotlight takes it.
+    const meant = (shape: Shape) => shape.id === target.id || (patch.dim !== undefined && shape.kind === "spotlight");
+    const changed = timeline.shapes.map((shape) => (meant(shape) ? restyled(shape) : shape));
     // A movement only starts once it changes something, so it has its own undo step.
     if (same(changed, timeline.shapes)) return;
     const continuing = key !== undefined && gesture.current === `${target.id}:${key}`;
@@ -226,7 +232,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     localStorage.setItem(STYLE_KEY, JSON.stringify(next));
   }
 
-  const drawable = (all: Shape[]) => toWire(all, host.drawText);
+  const drawable = (all: Shape[]) => toWire(all, drawText);
 
   /** One change to the shapes. `continuing` joins it to the change before. */
   function change(next: Shape[], continuing = false) {
@@ -352,6 +358,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     };
     const ratio = handle && ratioOf(aspect);
     if (!ratio) return rect;
+    if (handle === "n" || handle === "s") return fromSide(rect, handle, ratio, capture);
     const fitted = applyAspect(rect, ratio);
     // The side across from the handle stays where it is.
     return {
@@ -494,7 +501,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       const by = event.shiftKey ? 10 : 1;
       const [dx, dy] = [nudge[0] * by, nudge[1] * by];
       // A held key is one step to undo.
-      change(replace(command ? growShape(shape, dx, dy, capture) : moveShape(shape, dx, dy, capture)), event.repeat);
+      let next = command ? growShape(shape, dx, dy, capture) : moveShape(shape, dx, dy, capture);
+      // A new width wraps text differently.
+      if (command && next.kind === "text") next = fitText(next);
+      change(replace(next), event.repeat);
     } else if (command && bracket) {
       const order = bracket > 0 ? (event.shiftKey ? "front" : "forward") : event.shiftKey ? "back" : "backward";
       change(orderShape(timeline.shapes, shape.id, order));
@@ -579,9 +589,14 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
           const by = event.shiftKey ? 10 : 1;
           const { x, y, width, height } = cropping.rect;
           const [dx, dy] = [nudge[0] * by, nudge[1] * by];
-          const rect = command
-            ? dragCrop(cropping.rect, "se", { x: 0, y: 0 }, { x: x + width - 0.5 + dx, y: y + height - 0.5 + dy }, cropping.aspect)
-            : dragCrop(cropping.rect, null, { x: 0, y: 0 }, { x: dx, y: dy }, cropping.aspect);
+          const ratio = ratioOf(cropping.aspect);
+          let rect: Rect;
+          if (!command) rect = dragCrop(cropping.rect, null, { x: 0, y: 0 }, { x: dx, y: dy }, cropping.aspect);
+          // Each arrow changes one side, so a locked ratio follows that one.
+          else if (ratio) {
+            const grown = { x, y, width: Math.max(1, width + dx), height: Math.max(1, height + dy) };
+            rect = fromSide(grown, dx ? "e" : "s", ratio, capture);
+          } else rect = dragCrop(cropping.rect, "se", { x: 0, y: 0 }, { x: x + width - 0.5 + dx, y: y + height - 0.5 + dy }, cropping.aspect);
           setCropping({ ...cropping, rect });
         } else return;
         event.preventDefault();
@@ -625,7 +640,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   const sizeName = kind === "text" ? "Size" : kind === "redact" ? "Strength" : kind === "spotlight" ? "Dim" : "Width";
   const sizeValue = sizeName === "Size" ? style.fontSize ?? 24
     : sizeName === "Strength" ? style.strength ?? 70
-    : sizeName === "Dim" ? style.dim ?? 60
+    // A selected spotlight shows the dimming in effect, which is the last one's.
+    : sizeName === "Dim" ? (target && shapes.filter((shape) => shape.kind === "spotlight" && !shape.hidden).at(-1)?.dim)
+      || (style.dim ?? 60)
     : style.width;
   const color = target?.color ?? (tool === "highlighter" ? preferences.highlight ?? HIGHLIGHT : preferences.color);
 

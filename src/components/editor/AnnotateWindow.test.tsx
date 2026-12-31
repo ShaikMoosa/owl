@@ -667,3 +667,74 @@ test("a solid redaction offers no strength", async () => {
   await pick("Solid");
   expect(screen.getByRole("button", { name: "Strength" })).toBeDisabled();
 });
+
+test("changing the dim changes it for every spotlight, not only the top one", async () => {
+  const { host } = await open();
+  await click("Spotlight");
+  drag([10, 10], [100, 100]);
+  drag([150, 150], [250, 250]);
+  // Pick up the first one, which the second lies over in the layers.
+  tap(50, 50);
+  await click("Dim");
+  await click("80%");
+  expect((await exported(host)).map((shape) => (shape as unknown as { kind: unknown }).kind))
+    .toEqual([{ Spotlight: { dim: 80 } }, { Spotlight: { dim: 80 } }]);
+});
+
+test("a size too large to export cannot be applied", async () => {
+  await open();
+  await click("Crop");
+  await click("Resize & rotate");
+  const panel = screen.getByRole("region", { name: "Resize and rotate" });
+  fireEvent.change(within(panel).getByRole("spinbutton", { name: "Width" }), { target: { value: "16000" } });
+  expect(within(panel).getByRole("alert")).toHaveTextContent("too large");
+  expect(within(panel).getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
+test("text narrowed from the keyboard gets a box as tall as it now is", async () => {
+  // Narrow text wraps, so it is taller.
+  await open({
+    drawText: vi.fn((shape: Shape) => {
+      const width = shape.end.x - shape.start.x + 1;
+      return { url: "data:image/png;base64,AA==", png: [1], width, height: width < 200 ? 64 : 32 };
+    })
+  });
+  await click("Text");
+  drag([20, 20], [225, 20]);
+  fireEvent.change(textBox()!, { target: { value: "Holiday peak" } });
+  fireEvent.blur(textBox()!);
+  const outline = () => surface().querySelector('rect[stroke="#2F6BF2"]');
+  expect(outline()).toHaveAttribute("height", "32");
+  fireEvent.keyDown(window, { key: "ArrowLeft", ctrlKey: true, shiftKey: true });
+  expect(outline()).toHaveAttribute("height", "64");
+});
+
+test("moving things about does not draw the text again", async () => {
+  const { host } = await open();
+  await click("Text");
+  drag([20, 20], [225, 20]);
+  fireEvent.change(textBox()!, { target: { value: "Holiday peak" } });
+  fireEvent.blur(textBox()!);
+  await click("Box");
+  drag([20, 100], [90, 160]);
+  host.drawText.mockClear();
+  drag([20, 130], [60, 180]);
+  await click("Select");
+  drag([100, 30], [130, 60]);
+  await copy();
+  expect(host.drawText).not.toHaveBeenCalled();
+});
+
+test("a locked crop can be made larger by a side handle and from the keyboard", async () => {
+  await open();
+  await click("Crop");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Aspect ratio" }), "1:1");
+  // In from the bottom right corner, leaving room to grow.
+  drag([350, 300], [250, 200]);
+  expect(screen.getByTestId("crop-size")).toHaveTextContent("200 × 200");
+  // The handle in the middle of the bottom side.
+  drag([150, 200], [150, 230]);
+  expect(screen.getByTestId("crop-size")).toHaveTextContent("230 × 230");
+  fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true, shiftKey: true });
+  expect(screen.getByTestId("crop-size")).toHaveTextContent("240 × 240");
+});

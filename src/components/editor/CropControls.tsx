@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FlipHorizontal2, FlipVertical2, RotateCcw, RotateCw } from "lucide-react";
 import type { Size } from "../../lib/annotate";
-import { outputSize, turnedSize, turnOf } from "../../lib/frame";
+import { outputSize, tooLarge, turnedSize, turnOf } from "../../lib/frame";
 import type { Frame, Rect } from "../../lib/frame";
 
 export const ASPECTS = [
@@ -45,6 +45,7 @@ export function FramePopover({ frame, capture, onFrame, onReset, onApply }: {
 }) {
   const [lock, setLock] = useState(true);
   const size = outputSize(frame, capture);
+  const refused = tooLarge(frame, capture);
 
   function setSide(side: "width" | "height", text: string) {
     const value = Math.round(Number(text));
@@ -103,9 +104,10 @@ export function FramePopover({ frame, capture, onFrame, onReset, onApply }: {
         {action("Flip vertical", FlipHorizontal2, () => flip("flipV"))}
         {action("Rotate left", RotateCcw, () => turn({ angle: turnOf(frame.angle - 90) }))}
       </div>
+      {refused && <p className="annotate-caption" role="alert">This picture is too large to export. Choose a smaller size.</p>}
       <div className="annotate-frame-actions">
         <button type="button" className="annotate-button" onClick={onReset}>Reset</button>
-        <button type="button" className="annotate-button annotate-primary" onClick={onApply}>Apply</button>
+        <button type="button" className="annotate-button annotate-primary" disabled={refused} onClick={onApply}>Apply</button>
       </div>
     </section>
   );

@@ -1,4 +1,4 @@
-import { applyAspect, NO_FRAME, regionOf, toSource, turnedSize } from "./frame";
+import { applyAspect, fromSide, NO_FRAME, regionOf, toSource, turnedSize } from "./frame";
 
 const capture = { width: 400, height: 300 };
 
@@ -31,4 +31,12 @@ test("an aspect ratio is fitted inside what was chosen", () => {
   const rect = { x: 0, y: 0, width: 400, height: 300 };
   expect(applyAspect(rect, 1)).toEqual({ x: 50, y: 0, width: 300, height: 300 });
   expect(applyAspect(rect, 16 / 9)).toEqual({ x: 0, y: 38, width: 400, height: 225 });
+});
+
+test("dragging one side of a locked crop changes the other one about its middle", () => {
+  const image = { width: 400, height: 300 };
+  expect(fromSide({ x: 100, y: 100, width: 150, height: 100 }, "e", 1, image)).toEqual({ x: 100, y: 75, width: 150, height: 150 });
+  expect(fromSide({ x: 100, y: 100, width: 100, height: 150 }, "s", 1, image)).toEqual({ x: 75, y: 100, width: 150, height: 150 });
+  // No taller than the capture, so no wider either.
+  expect(fromSide({ x: 0, y: 100, width: 400, height: 100 }, "e", 1, image)).toEqual({ x: 0, y: 0, width: 300, height: 300 });
 });

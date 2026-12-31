@@ -21,7 +21,6 @@ function fakeApi(overrides: Partial<HistoryApi> = {}): HistoryApi {
     copy: vi.fn(async () => {}),
     save: vi.fn(async () => "C:/Pictures/Owl/Owl.png"),
     annotate: vi.fn(async () => {}),
-    onCaptured: vi.fn(async () => () => {}),
     ...overrides
   };
 }
@@ -164,20 +163,5 @@ describe("History search and filters", () => {
     expect(screen.getByText("No videos. Screen recording is not in this build yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Screenshots" }));
     expect(cards()).toHaveLength(2);
-  });
-
-  it("lists a capture taken while it is open", async () => {
-    let captured: () => void = () => {};
-    const list = vi.fn(async () => [entry("new", 3 * DAY), entry("old", DAY, true)]);
-    await loaded(fakeApi({
-      list,
-      onCaptured: vi.fn(async (handler: () => void) => {
-        captured = handler;
-        return () => {};
-      })
-    }));
-    list.mockResolvedValue([entry("newest", 4 * DAY), entry("new", 3 * DAY), entry("old", DAY, true)]);
-    captured();
-    await waitFor(() => expect(cards()).toHaveLength(3));
   });
 });

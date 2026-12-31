@@ -69,3 +69,26 @@ export function drawText(shape: Shape): TextBitmap | null {
   const png = Array.from(atob(url.slice(url.indexOf(",") + 1)), (byte) => byte.charCodeAt(0));
   return { url, png, width: canvas.width, height: canvas.height };
 }
+
+/** How many drawn texts are kept. */
+const KEPT = 64;
+
+/**
+ * `draw`, remembering its pictures, so that moving things about does not draw
+ * the text again. The key holds everything `drawText` reads from a shape.
+ */
+export function remembered(draw: (shape: Shape) => TextBitmap | null): (shape: Shape) => TextBitmap | null {
+  const drawn = new Map<string, TextBitmap>();
+  return (shape) => {
+    const key = JSON.stringify([
+      shape.text, Math.abs(shape.end.x - shape.start.x), shape.fontSize, shape.font, shape.align, shape.color
+    ]);
+    const kept = drawn.get(key);
+    if (kept) return kept;
+    const bitmap = draw(shape);
+    if (!bitmap) return null;
+    drawn.set(key, bitmap);
+    if (drawn.size > KEPT) drawn.delete(drawn.keys().next().value!);
+    return bitmap;
+  };
+}
