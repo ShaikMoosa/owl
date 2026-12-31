@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  AppWindow, Camera, Clock, Crop, Lock, Monitor, Pencil, ScanText, ScrollText, Timer, Video
+  AppWindow, Camera, Clock, Crop, Lock, Monitor, Pencil, ScanText, ScrollText, Settings, Timer, Video
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,7 @@ import ImageWorkbench from "./components/ImageWorkbench";
 import HistoryView from "./components/HistoryView";
 import { EVERYTHING } from "./lib/historyFilter";
 import LiveCapture from "./components/LiveCapture";
+import ShortcutSettings from "./components/ShortcutSettings";
 import { onAction, showWindow } from "./lib/bridge";
 import type { CaptureMode } from "./components/LiveCapture";
 
@@ -26,13 +27,14 @@ export const MODES: Mode[] = [
   { id: "record.video", label: "Record", icon: Video, ready: false }
 ];
 
-type View = "capture" | "history" | "annotate";
+type View = "capture" | "history" | "annotate" | "settings";
 
 const DESTINATIONS: { view: View | null; label: string; icon: LucideIcon }[] = [
   { view: "capture", label: "Capture", icon: Camera },
   { view: "history", label: "History", icon: Clock },
   { view: "annotate", label: "Annotate", icon: Pencil },
-  { view: null, label: "Studio", icon: Video }
+  { view: null, label: "Studio", icon: Video },
+  { view: "settings", label: "Settings", icon: Settings }
 ];
 
 export default function App({ subscribe = onAction }: { subscribe?: typeof onAction } = {}) {
@@ -98,6 +100,7 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
         {view === "history" && (
           <HistoryView pinnedOnly={pinnedOnly} onPinnedOnly={setPinnedOnly} filter={historyFilter} onFilter={setHistoryFilter} />
         )}
+        {view === "settings" && <ShortcutSettings />}
         {/* Stays mounted so the shortcut works from any view. */}
         <div hidden={view !== "capture"}>
           <div className="mx-auto flex max-w-5xl flex-col gap-4">

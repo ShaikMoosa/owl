@@ -21,6 +21,12 @@ describe("Owl shell", () => {
     expect(screen.queryByText(/Foundation preview/i)).not.toBeInTheDocument();
   });
 
+  it("opens the shortcut settings", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Shortcuts", level: 1 })).toBeInTheDocument();
+  });
+
   it("opens History and returns to Capture", async () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "History" }));

@@ -14,7 +14,7 @@ use owl_core::shortcuts::{
 };
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
@@ -28,6 +28,7 @@ mod delivery;
 mod editor;
 mod history_commands;
 mod media_ipc;
+mod shortcut_settings;
 
 struct TauriHotkeys(AppHandle);
 
@@ -55,6 +56,8 @@ fn os_shortcut(accelerator: &Accelerator) -> Result<Shortcut, String> {
 }
 
 type Shortcuts = Mutex<ShortcutManager<TauriHotkeys>>;
+
+const TRAY_ID: &str = "owl-main-tray";
 
 #[tauri::command]
 fn list_actions() -> Vec<ActionDescriptor> {
@@ -112,20 +115,6 @@ fn shortcut_conflicts(state: tauri::State<'_, Shortcuts>) -> Vec<ShortcutConflic
         .unwrap_or_default()
 }
 
-/// Replace all registered shortcuts. Conflicts are human-readable and roll
-/// back to the previous working set.
-#[tauri::command]
-fn apply_shortcuts(
-    state: tauri::State<'_, Shortcuts>,
-    bindings: Vec<ShortcutBinding>,
-) -> Result<(), String> {
-    state
-        .lock()
-        .map_err(|_| "shortcut state unavailable")?
-        .apply(&bindings)
-        .map_err(|error| error.to_string())
-}
-
 #[tauri::command]
 fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
     let manager = app.autolaunch();
@@ -152,6 +141,7 @@ fn save_settings(
     settings: Settings,
 ) -> Result<LoadOutcome, String> {
     store.save(&settings).map_err(|error| error.to_string())?;
+    shortcut_settings::reapply(&app)?;
     let _ = app.emit("owl://settings-changed", &settings);
     Ok(store.load_or_recover())
 }
@@ -165,6 +155,7 @@ fn import_settings(
     let settings = store
         .import_json(json.as_bytes())
         .map_err(|error| error.to_string())?;
+    shortcut_settings::reapply(&app)?;
     let _ = app.emit("owl://settings-changed", &settings);
     Ok(store.load_or_recover())
 }
@@ -182,6 +173,7 @@ fn reset_settings(
     store: tauri::State<'_, SettingsStore>,
 ) -> Result<LoadOutcome, String> {
     let settings = store.reset().map_err(|error| error.to_string())?;
+    shortcut_settings::reapply(&app)?;
     let _ = app.emit("owl://settings-changed", &settings);
     Ok(store.load_or_recover())
 }
@@ -213,12 +205,15 @@ fn on_shortcut<R: Runtime>(app: &AppHandle<R>, shortcut: &Shortcut, event: Short
     let Ok(manager) = state.lock() else {
         return;
     };
-    if let Some((action_id, _)) = manager
+    let action_id = manager
         .active()
         .iter()
         .find(|(_, accelerator)| os_shortcut(accelerator).as_ref() == Ok(shortcut))
-    {
-        let _ = app.emit("owl://action", action_id.clone());
+        .map(|(action_id, _)| action_id.clone());
+    drop(manager);
+    // The same route as the tray, so Hide and Quit work from a shortcut too.
+    if let Some(action_id) = action_id {
+        handle_menu(app, &action_id);
     }
 }
 
@@ -271,41 +266,35 @@ fn in_this_build(id: &str) -> bool {
     )
 }
 
-/// The shortcuts Owl claims from the system. An unfinished action must not
-/// take its keys away from other apps.
-fn startup_bindings() -> Vec<ShortcutBinding> {
-    default_bindings()
-        .into_iter()
-        .filter(|binding| in_this_build(&binding.action_id))
-        .collect()
-}
-
 /// Tray label. The tray works without a focused window, so it only shows
 /// shortcuts that are registered system-wide.
-fn menu_label(id: &str) -> String {
+fn menu_label(id: &str, shortcut: Option<&Accelerator>) -> String {
     let Some(action) = find(id) else {
         return id.to_string();
     };
     if !in_this_build(id) {
         return format!("{} (not in this build)", action.label);
     }
-    match default_bindings()
-        .into_iter()
-        .find(|binding| binding.action_id == id)
-        .and_then(|binding| binding.accelerator)
-    {
+    match shortcut {
         Some(accelerator) => format!("{}\t{}", action.label, accelerator),
         None => action.label.to_string(),
     }
 }
 
-fn menu_item<R: Runtime>(app: &AppHandle<R>, id: &str) -> tauri::Result<MenuItem<R>> {
-    MenuItemBuilder::with_id(id, menu_label(id))
+fn menu_item<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    active: &BTreeMap<String, Accelerator>,
+) -> tauri::Result<MenuItem<R>> {
+    MenuItemBuilder::with_id(id, menu_label(id, active.get(id)))
         .enabled(in_this_build(id))
         .build(app)
 }
 
-fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+fn build_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    active: &BTreeMap<String, Accelerator>,
+) -> tauri::Result<Menu<R>> {
     let menu_builder = MenuBuilder::new(app)
         .item(&MenuItemBuilder::with_id("tray.show", "Open Owl").build(app)?)
         .item(&MenuItemBuilder::with_id("tray.hide", "Hide Owl").build(app)?)
@@ -317,12 +306,12 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             ActionCategory::Capture | ActionCategory::Recording | ActionCategory::Preferences
         )
     }) {
-        let item = menu_item(app, action.id)?;
+        let item = menu_item(app, action.id, active)?;
         menu_builder = menu_builder.item(&item);
     }
-    let history = menu_item(app, "history.open")?;
-    let hide_overlays = menu_item(app, "overlay.hide")?;
-    let quit = menu_item(app, "app.quit")?;
+    let history = menu_item(app, "history.open", active)?;
+    let hide_overlays = menu_item(app, "overlay.hide", active)?;
+    let quit = menu_item(app, "app.quit", active)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = menu_builder
         .item(&history)
@@ -330,7 +319,15 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .item(&separator)
         .item(&quit)
         .build()?;
-    let mut tray = TrayIconBuilder::with_id("owl-main-tray")
+    Ok(menu)
+}
+
+fn build_tray<R: Runtime>(
+    app: &AppHandle<R>,
+    active: &BTreeMap<String, Accelerator>,
+) -> tauri::Result<()> {
+    let menu = build_menu(app, active)?;
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .tooltip("Owl — Desktop Capture OS")
         .show_menu_on_left_click(false)
@@ -394,7 +391,10 @@ pub fn run() {
             shortcut_defaults,
             active_shortcuts,
             shortcut_conflicts,
-            apply_shortcuts,
+            shortcut_settings::shortcut_list,
+            shortcut_settings::set_shortcut,
+            shortcut_settings::reset_shortcuts,
+            shortcut_settings::record_shortcut,
             set_autostart_enabled,
             load_settings,
             save_settings,
@@ -416,7 +416,9 @@ pub fn run() {
                 hide_main(handle);
             }
             let settings_path = app.path().app_config_dir()?.join("settings.json");
-            app.manage(SettingsStore::new(settings_path));
+            let settings = SettingsStore::new(settings_path);
+            let saved = settings.load_or_recover().settings.shortcuts;
+            app.manage(settings);
             #[cfg(all(debug_assertions, any(windows, target_os = "linux")))]
             if let Err(error) = app.deep_link().register_all() {
                 eprintln!("OWL_DEEPLINK_WARNING could not register development scheme: {error}");
@@ -434,7 +436,7 @@ pub fn run() {
             }
             // A shortcut conflict must never prevent Owl from starting.
             let mut shortcuts = ShortcutManager::new(TauriHotkeys(handle.clone()));
-            if let Err(error) = shortcuts.apply_available(&startup_bindings()) {
+            if let Err(error) = shortcuts.apply_available(&shortcut_settings::registered(&saved)) {
                 eprintln!("OWL_SHORTCUT_WARNING {error}");
             }
             for conflict in shortcuts.conflicts() {
@@ -443,8 +445,8 @@ pub fn run() {
                     conflict.accelerator, conflict.action_id, conflict.reason
                 );
             }
+            build_tray(handle, shortcuts.active())?;
             app.manage(Mutex::new(shortcuts));
-            build_tray(handle)?;
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -459,12 +461,13 @@ mod tests {
     #[test]
     fn tray_labels_only_advertise_system_wide_shortcuts() {
         assert_eq!(
-            menu_label("settings.open"),
+            menu_label("settings.open", None),
             "Open Owl settings (not in this build)"
         );
-        assert!(menu_label("capture.area").ends_with("\tCtrl+Shift+4"));
+        let keys: Accelerator = "Ctrl+Shift+4".parse().unwrap();
+        assert!(menu_label("capture.area", Some(&keys)).ends_with("\tCtrl+Shift+4"));
         // History has no default shortcut in the design.
-        assert_eq!(menu_label("history.open"), "Open capture history");
+        assert_eq!(menu_label("history.open", None), "Open capture history");
     }
 
     #[test]
@@ -486,14 +489,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            menu_label("capture.window"),
+            menu_label("capture.window", None),
             "Capture window (not in this build)"
         );
     }
 
     #[test]
     fn only_working_actions_claim_system_wide_shortcuts() {
-        let claimed: Vec<_> = startup_bindings()
+        let claimed: Vec<_> = shortcut_settings::registered(&[])
             .into_iter()
             .map(|binding| binding.action_id)
             .collect();

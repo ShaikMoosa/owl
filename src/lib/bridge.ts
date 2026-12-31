@@ -236,6 +236,38 @@ export async function resetHistory(): Promise<string> {
   return invoke<string>("history_reset");
 }
 
+export type ShortcutRow = {
+  actionId: string;
+  label: string;
+  group: string;
+  /** The keys, whether or not the shortcut is switched on. */
+  shortcut: string | null;
+  enabled: boolean;
+  /** Differs from what Owl ships with. */
+  changed: boolean;
+  conflict: string | null;
+};
+
+export async function listShortcuts(): Promise<ShortcutRow[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ShortcutRow[]>("shortcut_list");
+}
+
+export async function setShortcut(actionId: string, accelerator: string | null, enabled: boolean): Promise<ShortcutRow[]> {
+  return invoke<ShortcutRow[]>("set_shortcut", { actionId, accelerator, enabled });
+}
+
+/** One action back to its default, or all of them for `null`. */
+export async function resetShortcuts(actionId: string | null): Promise<ShortcutRow[]> {
+  return invoke<ShortcutRow[]>("reset_shortcuts", { actionId });
+}
+
+/** While recording, Owl lets go of its own shortcuts so they reach the page. */
+export async function recordShortcut(recording: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("record_shortcut", { recording });
+}
+
 /** Actions requested from outside the window: global shortcuts and the tray. */
 export async function onAction(handler: (actionId: string) => void): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
