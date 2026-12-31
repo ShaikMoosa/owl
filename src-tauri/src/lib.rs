@@ -262,7 +262,12 @@ fn handle_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
 fn in_this_build(id: &str) -> bool {
     matches!(
         id,
-        "capture.area" | "capture.fullscreen" | "history.open" | "overlay.hide" | "app.quit"
+        "capture.area"
+            | "capture.previous_area"
+            | "capture.fullscreen"
+            | "history.open"
+            | "overlay.hide"
+            | "app.quit"
     )
 }
 
@@ -376,6 +381,8 @@ pub fn run() {
             capture_ipc::copy_capture,
             capture_ipc::save_capture,
             area::begin_area_capture,
+            area::capture_previous_area,
+            area::area_notice,
             area::area_backdrop,
             area::finish_area_capture,
             show_window,
@@ -471,6 +478,7 @@ mod tests {
             working,
             [
                 "capture.area",
+                "capture.previous_area",
                 "capture.fullscreen",
                 "history.open",
                 "overlay.hide",

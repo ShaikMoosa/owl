@@ -161,6 +161,18 @@ export async function beginAreaCapture(includeCursor: boolean, hideDesktopIcons:
   return invoke<void>("begin_area_capture", { includeCursor, hideDesktopIcons });
 }
 
+/** Capture the last area again; the overlay opens if it cannot be. */
+export async function capturePreviousArea(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("area capture requires the Owl desktop runtime");
+  return invoke<void>("capture_previous_area", { includeCursor, hideDesktopIcons });
+}
+
+/** Why the overlay opened in place of the previous area; `null` otherwise. */
+export async function areaNotice(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("area_notice");
+}
+
 export async function areaBackdrop(): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("area_backdrop");
 }

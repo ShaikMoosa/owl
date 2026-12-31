@@ -6,13 +6,17 @@ use crate::history_commands::{Library, warn_unrecorded};
 use crate::show_main;
 use owl_core::capture_state::{CaptureAsset, CaptureMachine};
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
-use owl_core::geometry::PointI;
+use owl_core::geometry::{MonitorGeometry, MonitorLayout, PointI, RectI};
+use owl_core::previous_area::{
+    FallbackReason, PreviousAreaResolution, PreviousAreaStore, SavedArea,
+};
 #[cfg(windows)]
 use owl_platform_windows::disable_window_transitions;
 use owl_platform_windows::{
     CaptureOptions, CapturedImage, capture_display_with_options, list_monitors,
 };
 use serde::Deserialize;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -26,10 +30,18 @@ pub const AREA_WINDOW: &str = "area";
 /// Time for the main window to leave the screen before it is frozen.
 const HIDE_SETTLE: Duration = Duration::from_millis(200);
 
+/// The display under the overlay, as it was frozen.
+struct Frozen {
+    monitor: MonitorGeometry,
+    image: CapturedImage,
+}
+
 /// The frozen display while the overlay is open.
 #[derive(Default)]
 pub struct AreaSession {
-    frozen: Mutex<Option<CapturedImage>>,
+    frozen: Mutex<Option<Frozen>>,
+    /// Why the overlay is open, when it was not what was asked for.
+    notice: Mutex<Option<&'static str>>,
     starting: AtomicBool,
 }
 
@@ -97,31 +109,100 @@ pub fn abandon(app: &AppHandle) {
     }
 }
 
-/// Freeze the display under the cursor and open the selection overlay on it.
-#[tauri::command]
-pub async fn begin_area_capture(
-    app: AppHandle,
-    include_cursor: Option<bool>,
-    hide_desktop_icons: Option<bool>,
-) -> Result<(), String> {
-    let session = app.state::<AreaSession>();
-    let Some(_claim) = session.claim_start() else {
-        return Ok(());
-    };
-    if app.get_webview_window(AREA_WINDOW).is_some() {
-        return Ok(());
+fn saved_area(monitor: &MonitorGeometry, selection: Selection) -> SavedArea {
+    SavedArea {
+        monitor_id: monitor.id.clone(),
+        physical: RectI::new(
+            monitor.bounds.x + selection.x as i32,
+            monitor.bounds.y + selection.y as i32,
+            selection.width as i32,
+            selection.height as i32,
+        ),
     }
+}
+
+fn load_area(path: &Path) -> Option<SavedArea> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn save_area(path: &Path, area: &SavedArea) -> Result<(), String> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    }
+    let json = serde_json::to_vec(area).map_err(|error| error.to_string())?;
+    std::fs::write(path, json).map_err(|error| error.to_string())
+}
+
+fn area_file(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|folder| folder.join("previous-area.json"))
+        .map_err(|error| error.to_string())
+}
+
+/// What "Capture previous area" does with today's displays.
+enum Plan {
+    /// Take these pixels of this display, without an overlay.
+    Recapture {
+        monitor: MonitorGeometry,
+        selection: Selection,
+    },
+    /// Open the overlay, saying why if an area was chosen before.
+    Overlay(Option<&'static str>),
+}
+
+fn plan_previous(saved: Option<SavedArea>, monitors: Vec<MonitorGeometry>) -> Plan {
+    let mut store = PreviousAreaStore::new();
+    if let Some(saved) = saved {
+        store.restore(saved);
+    }
+    let layout = MonitorLayout { monitors };
+    match store.resolve(&layout) {
+        PreviousAreaResolution::None => Plan::Overlay(None),
+        PreviousAreaResolution::FallbackToArea { reason, .. } => {
+            Plan::Overlay(Some(match reason {
+                FallbackReason::DisplayDisconnected => {
+                    "Your last area was on a display that is no longer connected"
+                }
+                FallbackReason::BoundsChanged => "Your last area no longer fits on that display",
+            }))
+        }
+        PreviousAreaResolution::Recapture {
+            monitor_id,
+            physical_rect,
+            ..
+        } => match layout.monitors.into_iter().find(|m| m.id == monitor_id) {
+            Some(monitor) => {
+                // The frozen image starts at the display's own corner.
+                let selection = Selection {
+                    x: (physical_rect.x - monitor.bounds.x) as u32,
+                    y: (physical_rect.y - monitor.bounds.y) as u32,
+                    width: physical_rect.width as u32,
+                    height: physical_rect.height as u32,
+                };
+                Plan::Recapture { monitor, selection }
+            }
+            None => Plan::Overlay(None),
+        },
+    }
+}
+
+fn monitor_under_cursor(app: &AppHandle) -> Result<MonitorGeometry, String> {
     let cursor = app.cursor_position().map_err(|error| error.to_string())?;
     let cursor = PointI::new(cursor.x as i32, cursor.y as i32);
-    let monitor = list_monitors()
+    list_monitors()
         .map_err(|error| error.to_string())?
         .into_iter()
         .find(|monitor| monitor.bounds.contains(cursor))
-        .ok_or("no display is under the cursor")?;
-    let options = CaptureOptions {
-        include_cursor: include_cursor.unwrap_or(false),
-        hide_desktop_icons: hide_desktop_icons.unwrap_or(false),
-    };
+        .ok_or_else(|| "no display is under the cursor".into())
+}
+
+/// Take Owl off the screen and capture a display.
+async fn freeze(
+    app: &AppHandle,
+    display_id: String,
+    options: CaptureOptions,
+) -> Result<CapturedImage, String> {
     if let Some(window) = app.get_webview_window("main") {
         // Without this Owl is still fading out when the display is frozen. If
         // it fails the capture still works, so the error is only logged.
@@ -137,26 +218,105 @@ pub async fn begin_area_capture(
         }
         let _ = window.hide();
     }
-    let display_id = monitor.id.clone();
-    let frozen = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         std::thread::sleep(HIDE_SETTLE);
         capture_display_with_options(Some(&display_id), options).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| format!("display capture task failed: {error}"))
-    .and_then(|result| result);
+    .and_then(|result| result)
+}
+
+/// Freeze the display under the cursor and open the selection overlay on it.
+async fn select_area(
+    app: &AppHandle,
+    options: CaptureOptions,
+    notice: Option<&'static str>,
+) -> Result<(), String> {
+    let session = app.state::<AreaSession>();
+    let monitor = monitor_under_cursor(app)?;
+    let frozen = freeze(app, monitor.id.clone(), options).await;
+    let bounds = monitor.bounds;
     let opened = frozen.and_then(|image| {
         *session
             .frozen
             .lock()
-            .map_err(|_| "area state unavailable")? = Some(image);
-        open_overlay(&app, monitor.bounds).map_err(|error| error.to_string())
+            .map_err(|_| "area state unavailable")? = Some(Frozen { monitor, image });
+        *session
+            .notice
+            .lock()
+            .map_err(|_| "area state unavailable")? = notice;
+        open_overlay(app, bounds).map_err(|error| error.to_string())
     });
     if opened.is_err() {
-        abandon(&app);
-        show_main(&app);
+        abandon(app);
+        show_main(app);
     }
     opened
+}
+
+fn capture_options(
+    include_cursor: Option<bool>,
+    hide_desktop_icons: Option<bool>,
+) -> CaptureOptions {
+    CaptureOptions {
+        include_cursor: include_cursor.unwrap_or(false),
+        hide_desktop_icons: hide_desktop_icons.unwrap_or(false),
+    }
+}
+
+#[tauri::command]
+pub async fn begin_area_capture(
+    app: AppHandle,
+    include_cursor: Option<bool>,
+    hide_desktop_icons: Option<bool>,
+) -> Result<(), String> {
+    let session = app.state::<AreaSession>();
+    let Some(_claim) = session.claim_start() else {
+        return Ok(());
+    };
+    if app.get_webview_window(AREA_WINDOW).is_some() {
+        return Ok(());
+    }
+    select_area(
+        &app,
+        capture_options(include_cursor, hide_desktop_icons),
+        None,
+    )
+    .await
+}
+
+/// Capture the last chosen area again, or open the overlay if it cannot be.
+#[tauri::command]
+pub async fn capture_previous_area(
+    app: AppHandle,
+    include_cursor: Option<bool>,
+    hide_desktop_icons: Option<bool>,
+) -> Result<(), String> {
+    let session = app.state::<AreaSession>();
+    let Some(_claim) = session.claim_start() else {
+        return Ok(());
+    };
+    if app.get_webview_window(AREA_WINDOW).is_some() {
+        return Ok(());
+    }
+    let options = capture_options(include_cursor, hide_desktop_icons);
+    let saved = load_area(&area_file(&app)?);
+    let monitors = list_monitors().map_err(|error| error.to_string())?;
+    match plan_previous(saved, monitors) {
+        Plan::Overlay(notice) => select_area(&app, options, notice).await,
+        Plan::Recapture { monitor, selection } => {
+            let frozen = freeze(&app, monitor.id, options).await;
+            show_main(&app);
+            publish(&app, frozen?, selection).await
+        }
+    }
+}
+
+/// Why the overlay opened in place of the previous area, if it did.
+#[tauri::command]
+pub fn area_notice(session: State<'_, AreaSession>) -> Option<&'static str> {
+    session.notice.lock().ok().and_then(|notice| *notice)
 }
 
 fn open_overlay(app: &AppHandle, bounds: owl_core::geometry::RectI) -> tauri::Result<()> {
@@ -184,7 +344,10 @@ pub async fn area_backdrop(session: State<'_, AreaSession>) -> Result<Response, 
             .frozen
             .lock()
             .map_err(|_| "area state unavailable")?;
-        let image = frozen.as_ref().ok_or("no area capture is in progress")?;
+        let image = &frozen
+            .as_ref()
+            .ok_or("no area capture is in progress")?
+            .image;
         (image.width, image.height, image.rgba.clone())
     };
     let png = tauri::async_runtime::spawn_blocking(move || {
@@ -234,9 +397,32 @@ pub async fn finish_area_capture(
         let _ = window.destroy();
     }
     show_main(&app);
-    let (Some(image), Some(selection)) = (frozen, selection) else {
+    let (Some(Frozen { monitor, image }), Some(selection)) = (frozen, selection) else {
         return Ok(());
     };
+    // Kept for "Capture previous area". Losing it costs only a drag, so a
+    // failure to write it does not stop the capture.
+    let chosen = crop(&image, selection).map(|cut| Selection {
+        width: cut.width,
+        height: cut.height,
+        ..selection
+    });
+    if let Ok(chosen) = chosen {
+        if let Err(error) =
+            area_file(&app).and_then(|path| save_area(&path, &saved_area(&monitor, chosen)))
+        {
+            eprintln!("OWL_CAPTURE_WARNING could not remember the area: {error}");
+        }
+    }
+    publish(&app, image, selection).await
+}
+
+/// Publish the selected pixels and tell the main window.
+async fn publish(
+    app: &AppHandle,
+    image: CapturedImage,
+    selection: Selection,
+) -> Result<(), String> {
     let handle = app.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         publish_selection(&handle, crop(&image, selection)?)
@@ -253,6 +439,7 @@ pub async fn finish_area_capture(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owl_core::geometry::Dpi;
 
     /// 3x2 image whose red channel is the pixel index.
     fn image() -> CapturedImage {
@@ -320,6 +507,84 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn temp_folder() -> tempfile::TempDir {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-area");
+        std::fs::create_dir_all(&base).unwrap();
+        tempfile::tempdir_in(base).unwrap()
+    }
+
+    fn display(id: &str, x: i32, width: i32) -> MonitorGeometry {
+        MonitorGeometry {
+            id: id.into(),
+            device_name: id.into(),
+            bounds: RectI::new(x, 0, width, 1080),
+            work_area: RectI::new(x, 0, width, 1040),
+            dpi: Dpi::new(96, 96),
+            refresh_hz: None,
+            primary: x == 0,
+        }
+    }
+
+    /// Chosen on a display to the left of the main one.
+    fn chosen() -> SavedArea {
+        saved_area(
+            &display("win:left", -1920, 1920),
+            Selection {
+                x: 1000,
+                y: 100,
+                width: 640,
+                height: 360,
+            },
+        )
+    }
+
+    #[test]
+    fn the_chosen_area_comes_back_as_the_same_pixels_of_that_display() {
+        let dir = temp_folder();
+        let path = dir.path().join("previous-area.json");
+        assert_eq!(load_area(&path), None);
+        save_area(&path, &chosen()).unwrap();
+        let loaded = load_area(&path);
+        assert_eq!(loaded, Some(chosen()));
+        let monitors = vec![
+            display("win:main", 0, 2560),
+            display("win:left", -1920, 1920),
+        ];
+        let Plan::Recapture { monitor, selection } = plan_previous(loaded, monitors) else {
+            panic!("expected a recapture");
+        };
+        assert_eq!(monitor.id, "win:left");
+        assert_eq!(
+            (selection.x, selection.y, selection.width, selection.height),
+            (1000, 100, 640, 360)
+        );
+    }
+
+    #[test]
+    fn a_missing_or_smaller_display_asks_for_a_new_area() {
+        let gone = plan_previous(Some(chosen()), vec![display("win:main", 0, 2560)]);
+        assert!(matches!(
+            gone,
+            Plan::Overlay(Some(
+                "Your last area was on a display that is no longer connected"
+            ))
+        ));
+        let smaller = plan_previous(Some(chosen()), vec![display("win:left", -800, 800)]);
+        assert!(matches!(
+            smaller,
+            Plan::Overlay(Some("Your last area no longer fits on that display"))
+        ));
+        assert!(matches!(plan_previous(None, vec![]), Plan::Overlay(None)));
+    }
+
+    #[test]
+    fn a_damaged_file_is_as_if_nothing_was_chosen() {
+        let dir = temp_folder();
+        let path = dir.path().join("previous-area.json");
+        std::fs::write(&path, b"{not json").unwrap();
+        assert_eq!(load_area(&path), None);
     }
 
     #[test]

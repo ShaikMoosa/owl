@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { areaBackdrop, finishAreaCapture } from "../lib/bridge";
+import { areaBackdrop, areaNotice, finishAreaCapture } from "../lib/bridge";
 import { toImageRect } from "../lib/selection";
 
 type Point = { x: number; y: number };
@@ -7,6 +7,8 @@ type Point = { x: number; y: number };
 /** Fullscreen selection surface drawn over the frozen display. */
 export default function AreaOverlay() {
   const [backdrop, setBackdrop] = useState<string | null>(null);
+  // Why this opened, when it was asked to repeat the previous area.
+  const [notice, setNotice] = useState<string | null>(null);
   const [from, setFrom] = useState<Point | null>(null);
   const [to, setTo] = useState<Point | null>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -14,6 +16,8 @@ export default function AreaOverlay() {
 
   useEffect(() => {
     let url: string | null = null;
+    // Without the reason the overlay still works.
+    void areaNotice().then(setNotice, () => {});
     void areaBackdrop()
       .then((bytes) => {
         url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
@@ -87,6 +91,13 @@ export default function AreaOverlay() {
         </div>
       ) : (
         <div className="pointer-events-none absolute inset-0 bg-black/30" />
+      )}
+      {notice && !from && (
+        <div role="status"
+          className="pointer-events-none absolute top-8 left-1/2 -translate-x-1/2 rounded-xl bg-black/80 px-4 py-3 text-center text-white">
+          <p className="text-sm font-medium">{notice}</p>
+          <p className="text-xs opacity-75">Drag to choose a new area, or press Esc to cancel.</p>
+        </div>
       )}
     </div>
   );

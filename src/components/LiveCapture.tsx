@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
+import { captureAsset, beginAreaCapture, capturePreviousArea, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
 import { fileStamp } from "../lib/fileStamp";
@@ -74,11 +74,11 @@ export default function LiveCapture({
     return run(() => captureAsset(undefined, includeCursor, hideDesktopIcons), { fromOutside });
   }
 
-  async function selectArea() {
+  async function selectArea(start = beginAreaCapture) {
     setHistoryWarning(null);
     try {
-      // The result arrives as an event once the overlay has closed.
-      await beginAreaCapture(includeCursor, hideDesktopIcons);
+      // The result arrives as an event once the pixels are taken.
+      await start(includeCursor, hideDesktopIcons);
     } catch (error) {
       setMessage(`Capture failed: ${errorMessage(error)}`);
       await reveal().catch(() => {});
@@ -147,12 +147,13 @@ export default function LiveCapture({
   }
 
   // The subscription is made once, so it reaches the latest options through a ref.
-  const requested = useRef<(kind: CaptureMode) => void>(() => {});
+  const requested = useRef<(kind: CaptureMode | "previous") => void>(() => {});
   const areaDone = useRef<(produce: () => Promise<CaptureAsset>) => void>(() => {});
   useEffect(() => {
     requested.current = (kind) => {
       onRequested?.();
-      void (kind === "area" ? selectArea() : capture(true));
+      if (kind === "fullscreen") void capture(true);
+      else void selectArea(kind === "previous" ? capturePreviousArea : beginAreaCapture);
     };
     areaDone.current = (produce) => {
       onRequested?.();
@@ -181,6 +182,7 @@ export default function LiveCapture({
     void subscribe((actionId) => {
       if (actionId === "capture.fullscreen") requested.current("fullscreen");
       if (actionId === "capture.area") requested.current("area");
+      if (actionId === "capture.previous_area") requested.current("previous");
     }).then((unlisten) => {
       if (cancelled) unlisten();
       else stop = unlisten;
@@ -225,7 +227,14 @@ export default function LiveCapture({
             {option.label}
           </label>
         ))}
-        <Button className="ml-auto" size="lg" disabled={busy} onClick={() => void (mode === "area" ? selectArea() : capture())}>
+        {mode === "area" && (
+          <Button className="ml-auto" size="lg" variant="outline" disabled={busy}
+            onClick={() => void selectArea(capturePreviousArea)}>
+            Previous area
+          </Button>
+        )}
+        <Button className={mode === "area" ? undefined : "ml-auto"} size="lg" disabled={busy}
+          onClick={() => void (mode === "area" ? selectArea() : capture())}>
           <Camera /> {mode === "area" ? "Capture area" : "Capture fullscreen"}
         </Button>
       </div>
