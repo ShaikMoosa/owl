@@ -36,6 +36,13 @@ struct Frozen {
     image: CapturedImage,
 }
 
+/// What the selection is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Capture,
+    Text,
+}
+
 /// The frozen display while the overlay is open.
 #[derive(Default)]
 pub struct AreaSession {
@@ -43,6 +50,8 @@ pub struct AreaSession {
     /// Why the overlay is open, when it was not what was asked for.
     notice: Mutex<Option<&'static str>>,
     starting: AtomicBool,
+    /// Owl was not on screen when text was asked for, so it stays that way.
+    stay_hidden: AtomicBool,
 }
 
 /// Held while an overlay is being opened; released on drop.
@@ -59,6 +68,19 @@ impl AreaSession {
     /// second start in that gap has to be refused here.
     pub fn claim_start(&self) -> Option<StartClaim<'_>> {
         (!self.starting.swap(true, Ordering::SeqCst)).then(|| StartClaim(&self.starting))
+    }
+
+    /// The selected pixels of the frozen display, which stays in place.
+    pub fn cut(&self, selection: Selection) -> Result<CapturedImage, String> {
+        let frozen = self.frozen.lock().map_err(|_| "area state unavailable")?;
+        let frozen = frozen.as_ref().ok_or("no area capture is in progress")?;
+        crop(&frozen.image, selection)
+    }
+
+    fn bring_back(&self, app: &AppHandle) {
+        if !self.stay_hidden.swap(false, Ordering::SeqCst) {
+            show_main(app);
+        }
     }
 }
 
@@ -103,7 +125,7 @@ pub fn abandon(app: &AppHandle) {
     if let Some(session) = app.try_state::<AreaSession>() {
         if let Ok(mut frozen) = session.frozen.lock() {
             if frozen.take().is_some() {
-                show_main(app);
+                session.bring_back(app);
             }
         }
     }
@@ -232,8 +254,15 @@ async fn select_area(
     app: &AppHandle,
     options: CaptureOptions,
     notice: Option<&'static str>,
+    purpose: Purpose,
 ) -> Result<(), String> {
     let session = app.state::<AreaSession>();
+    let on_screen = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_visible().unwrap_or(true));
+    session
+        .stay_hidden
+        .store(purpose == Purpose::Text && !on_screen, Ordering::SeqCst);
     let monitor = monitor_under_cursor(app)?;
     let frozen = freeze(app, monitor.id.clone(), options).await;
     let bounds = monitor.bounds;
@@ -246,10 +275,11 @@ async fn select_area(
             .notice
             .lock()
             .map_err(|_| "area state unavailable")? = notice;
-        open_overlay(app, bounds).map_err(|error| error.to_string())
+        open_overlay(app, bounds, purpose).map_err(|error| error.to_string())
     });
     if opened.is_err() {
         abandon(app);
+        session.stay_hidden.store(false, Ordering::SeqCst);
         show_main(app);
     }
     opened
@@ -282,8 +312,27 @@ pub async fn begin_area_capture(
         &app,
         capture_options(include_cursor, hide_desktop_icons),
         None,
+        Purpose::Capture,
     )
     .await
+}
+
+/// Open the overlay to choose text to copy, not an area to keep.
+#[tauri::command]
+pub async fn begin_text_capture(
+    app: AppHandle,
+    include_cursor: Option<bool>,
+    hide_desktop_icons: Option<bool>,
+) -> Result<(), String> {
+    let session = app.state::<AreaSession>();
+    let Some(_claim) = session.claim_start() else {
+        return Ok(());
+    };
+    if app.get_webview_window(AREA_WINDOW).is_some() {
+        return Ok(());
+    }
+    let options = capture_options(include_cursor, hide_desktop_icons);
+    select_area(&app, options, None, Purpose::Text).await
 }
 
 /// Capture the last chosen area again, or open the overlay if it cannot be.
@@ -304,7 +353,7 @@ pub async fn capture_previous_area(
     let saved = load_area(&area_file(&app)?);
     let monitors = list_monitors().map_err(|error| error.to_string())?;
     match plan_previous(saved, monitors) {
-        Plan::Overlay(notice) => select_area(&app, options, notice).await,
+        Plan::Overlay(notice) => select_area(&app, options, notice, Purpose::Capture).await,
         Plan::Recapture { monitor, selection } => {
             let frozen = freeze(&app, monitor.id, options).await;
             show_main(&app);
@@ -319,16 +368,23 @@ pub fn area_notice(session: State<'_, AreaSession>) -> Option<&'static str> {
     session.notice.lock().ok().and_then(|notice| *notice)
 }
 
-fn open_overlay(app: &AppHandle, bounds: owl_core::geometry::RectI) -> tauri::Result<()> {
-    let window =
-        WebviewWindowBuilder::new(app, AREA_WINDOW, WebviewUrl::App("index.html#area".into()))
-            .title("Owl area selection")
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .visible(false)
-            .build()?;
+fn open_overlay(
+    app: &AppHandle,
+    bounds: owl_core::geometry::RectI,
+    purpose: Purpose,
+) -> tauri::Result<()> {
+    let page = match purpose {
+        Purpose::Capture => "index.html#area",
+        Purpose::Text => "index.html#area-text",
+    };
+    let window = WebviewWindowBuilder::new(app, AREA_WINDOW, WebviewUrl::App(page.into()))
+        .title("Owl area selection")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()?;
     window.set_position(PhysicalPosition::new(bounds.x, bounds.y))?;
     window.set_size(PhysicalSize::new(bounds.width, bounds.height))?;
     window.set_fullscreen(true)?;
@@ -363,7 +419,7 @@ pub async fn area_backdrop(session: State<'_, AreaSession>) -> Result<Response, 
     Ok(Response::new(png))
 }
 
-fn publish_selection(
+pub(crate) fn publish_selection(
     app: &AppHandle,
     image: CapturedImage,
 ) -> Result<CaptureAsset, CaptureFailure> {
@@ -387,8 +443,8 @@ pub async fn finish_area_capture(
     app: AppHandle,
     selection: Option<Selection>,
 ) -> Result<(), String> {
-    let frozen = app
-        .state::<AreaSession>()
+    let session = app.state::<AreaSession>();
+    let frozen = session
         .frozen
         .lock()
         .map_err(|_| "area state unavailable")?
@@ -396,7 +452,7 @@ pub async fn finish_area_capture(
     if let Some(window) = app.get_webview_window(AREA_WINDOW) {
         let _ = window.destroy();
     }
-    show_main(&app);
+    session.bring_back(&app);
     let (Some(Frozen { monitor, image }), Some(selection)) = (frozen, selection) else {
         return Ok(());
     };

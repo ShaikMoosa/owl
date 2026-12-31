@@ -28,6 +28,7 @@ pub mod history_store;
 pub mod image_compose;
 pub mod image_transform;
 pub mod media_quality;
+pub mod ocr;
 pub mod overlay_behavior;
 pub mod pinned;
 pub mod previous_area;

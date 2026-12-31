@@ -3,6 +3,7 @@
 //! Secrets are intentionally not fields in this file. They belong behind the
 //! `CredentialStore` boundary backed by the OS credential vault.
 
+use crate::shortcuts::ShortcutBinding;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -38,6 +39,8 @@ pub struct Settings {
     pub quick_access: QuickAccessSettings,
     pub history: HistorySettings,
     pub advanced: AdvancedSettings,
+    /// Shortcuts the user changed, laid over the defaults.
+    pub shortcuts: Vec<ShortcutBinding>,
 }
 
 impl Default for Settings {
@@ -49,6 +52,7 @@ impl Default for Settings {
             quick_access: QuickAccessSettings::default(),
             history: HistorySettings::default(),
             advanced: AdvancedSettings::default(),
+            shortcuts: Vec::new(),
         }
     }
 }

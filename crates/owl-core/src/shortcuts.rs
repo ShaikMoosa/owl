@@ -167,6 +167,105 @@ impl ShortcutBinding {
             enabled: true,
         }
     }
+
+    /// The user wants no shortcut for this action.
+    pub fn disabled(action_id: impl Into<String>) -> Self {
+        Self {
+            action_id: action_id.into(),
+            accelerator: None,
+            enabled: false,
+        }
+    }
+
+    fn keys(&self) -> Option<Accelerator> {
+        self.accelerator
+            .as_deref()
+            .filter(|_| self.enabled)?
+            .parse()
+            .ok()
+    }
+}
+
+/// The system-wide defaults with the user's saved changes laid over them.
+pub fn effective_bindings(saved: &[ShortcutBinding]) -> Vec<ShortcutBinding> {
+    // Entries the app could not have written are dropped, so one of them
+    // cannot stop every other shortcut from registering.
+    let mut taken: HashSet<Accelerator> = HashSet::new();
+    let mut listed: HashSet<&str> = HashSet::new();
+    let saved: Vec<&ShortcutBinding> = saved
+        .iter()
+        .filter(|binding| find(&binding.action_id).is_some())
+        // Only the first usable entry of an action counts.
+        .filter(|binding| {
+            if listed.contains(binding.action_id.as_str()) {
+                return false;
+            }
+            let usable = match binding.keys() {
+                Some(keys) => taken.insert(keys),
+                None => !binding.enabled || binding.accelerator.is_none(),
+            };
+            if usable {
+                listed.insert(&binding.action_id);
+            }
+            usable
+        })
+        .collect();
+    let mut bindings = default_bindings();
+    // A saved choice wins over a default that claims the same keys.
+    bindings.retain(|binding| {
+        !saved.iter().any(|own| own.action_id == binding.action_id)
+            && binding.keys().is_none_or(|keys| !taken.contains(&keys))
+    });
+    bindings.extend(saved.into_iter().cloned());
+    bindings
+}
+
+/// Shortcuts that Windows or nearly every app already uses.
+const RESERVED: [(&str, &str); 15] = [
+    ("Win+Shift+S", "Windows Snipping Tool"),
+    ("Win+L", "the Windows lock screen"),
+    ("Win+D", "showing the desktop"),
+    ("Win+E", "File Explorer"),
+    ("Win+R", "the Run box"),
+    ("Alt+Tab", "switching windows"),
+    ("Alt+F4", "closing windows"),
+    ("Ctrl+Alt+Delete", "the Windows security screen"),
+    ("Ctrl+C", "copy in every app"),
+    ("Ctrl+V", "paste in every app"),
+    ("Ctrl+X", "cut in every app"),
+    ("Ctrl+Z", "undo in every app"),
+    ("Ctrl+A", "select all in every app"),
+    ("Ctrl+S", "save in every app"),
+    ("Ctrl+P", "print in every app"),
+];
+
+/// `keys` as the shortcut of `action_id`, or why it cannot be. `others` are the
+/// shortcuts in use now.
+pub fn check_shortcut(
+    action_id: &str,
+    keys: &str,
+    others: &[ShortcutBinding],
+) -> Result<Accelerator, String> {
+    let accelerator = keys
+        .parse::<Accelerator>()
+        .ok()
+        .filter(|a| a.modifiers.ctrl || a.modifiers.alt || a.modifiers.meta)
+        .ok_or("Use Ctrl, Alt or Win with one other key.")?;
+    let used_by = |who: &str| format!("Already used by {who}. Pick another combination.");
+    // Parsed, so that the order the modifiers are written in does not matter.
+    let reserved = RESERVED
+        .iter()
+        .find(|(keys, _)| keys.parse() == Ok(accelerator.clone()));
+    if let Some((_, who)) = reserved {
+        return Err(used_by(who));
+    }
+    let holder = others.iter().find(|binding| {
+        binding.action_id != action_id && binding.keys().as_ref() == Some(&accelerator)
+    });
+    if let Some(action) = holder.and_then(|binding| find(&binding.action_id)) {
+        return Err(used_by(action.label));
+    }
+    Ok(accelerator)
 }
 
 /// The system-wide defaults, derived from the canonical action registry.
@@ -321,6 +420,27 @@ impl<B: HotkeyBackend> ShortcutManager<B> {
         Ok(())
     }
 
+    /// Register `next` in place of `previous`. If the system refuses the
+    /// shortcut of `action_id`, `previous` is registered again.
+    pub fn change(
+        &mut self,
+        action_id: &str,
+        previous: &[ShortcutBinding],
+        next: &[ShortcutBinding],
+    ) -> Result<(), ShortcutError> {
+        self.apply_available(next)?;
+        let Some(refused) = self.conflicts.iter().find(|c| c.action_id == action_id) else {
+            return Ok(());
+        };
+        let error = ShortcutError::Backend {
+            action_id: action_id.into(),
+            accelerator: refused.accelerator.clone(),
+            reason: refused.reason.clone(),
+        };
+        self.apply_available(previous)?;
+        Err(error)
+    }
+
     pub fn reset_defaults(&mut self) -> Result<(), ShortcutError> {
         self.apply(&default_bindings())
     }
@@ -388,6 +508,117 @@ mod tests {
             );
         }
         assert!(bindings.iter().any(|b| b.action_id == "capture.area"));
+    }
+
+    fn keys_of<'a>(bindings: &'a [ShortcutBinding], id: &str) -> Option<&'a str> {
+        let binding = bindings.iter().find(|b| b.action_id == id)?;
+        binding.accelerator.as_deref().filter(|_| binding.enabled)
+    }
+
+    #[test]
+    fn saved_shortcuts_are_laid_over_the_defaults() {
+        let saved = [
+            ShortcutBinding::enabled("capture.previous_area", "Ctrl+Shift+P"),
+            ShortcutBinding::disabled("capture.area"),
+            ShortcutBinding::enabled("no.such.action", "Ctrl+Shift+Q"),
+        ];
+        let bindings = effective_bindings(&saved);
+        assert_eq!(
+            keys_of(&bindings, "capture.previous_area"),
+            Some("Ctrl+Shift+P")
+        );
+        assert_eq!(keys_of(&bindings, "capture.area"), None);
+        assert_eq!(
+            keys_of(&bindings, "capture.fullscreen"),
+            Some("Ctrl+Shift+3")
+        );
+        assert_eq!(keys_of(&bindings, "no.such.action"), None);
+        validate_bindings(&bindings).unwrap();
+    }
+
+    #[test]
+    fn a_saved_shortcut_wins_over_a_default_with_the_same_keys() {
+        let saved = [ShortcutBinding::enabled("history.open", "Ctrl+Shift+4")];
+        let bindings = effective_bindings(&saved);
+        assert_eq!(keys_of(&bindings, "history.open"), Some("Ctrl+Shift+4"));
+        assert_eq!(keys_of(&bindings, "capture.area"), None);
+        validate_bindings(&bindings).unwrap();
+    }
+
+    #[test]
+    fn a_hand_edited_file_cannot_cost_the_other_shortcuts() {
+        let saved = [
+            ShortcutBinding::enabled("history.open", "Ctrl+Shift+H"),
+            ShortcutBinding::enabled("capture.previous_area", "shift+ctrl+h"),
+            ShortcutBinding::enabled("capture.area", "not keys"),
+        ];
+        let bindings = effective_bindings(&saved);
+        validate_bindings(&bindings).unwrap();
+        assert_eq!(keys_of(&bindings, "history.open"), Some("Ctrl+Shift+H"));
+        assert_eq!(keys_of(&bindings, "capture.previous_area"), None);
+        assert_eq!(keys_of(&bindings, "capture.area"), Some("Ctrl+Shift+4"));
+    }
+
+    #[test]
+    fn an_action_listed_twice_keeps_its_first_entry() {
+        let saved = [
+            ShortcutBinding::enabled("history.open", "Ctrl+Shift+H"),
+            ShortcutBinding::enabled("history.open", "Ctrl+Shift+J"),
+            ShortcutBinding::disabled("capture.area"),
+            ShortcutBinding::enabled("capture.area", "Ctrl+Shift+K"),
+        ];
+        let bindings = effective_bindings(&saved);
+        validate_bindings(&bindings).unwrap();
+        assert_eq!(keys_of(&bindings, "history.open"), Some("Ctrl+Shift+H"));
+        assert_eq!(keys_of(&bindings, "capture.area"), None);
+    }
+
+    #[test]
+    fn a_shortcut_is_refused_with_the_reason() {
+        let others = effective_bindings(&[]);
+        let check = |keys| check_shortcut("capture.previous_area", keys, &others);
+        assert_eq!(check("ctrl+shift+p").unwrap().to_string(), "Ctrl+Shift+P");
+        for keys in ["P", "Shift+P", "Ctrl+Nope"] {
+            assert_eq!(
+                check(keys).unwrap_err(),
+                "Use Ctrl, Alt or Win with one other key.",
+                "{keys}"
+            );
+        }
+        assert_eq!(
+            check("Win+Shift+S").unwrap_err(),
+            "Already used by Windows Snipping Tool. Pick another combination."
+        );
+        assert_eq!(
+            check("Ctrl+C").unwrap_err(),
+            "Already used by copy in every app. Pick another combination."
+        );
+        assert_eq!(
+            check("Shift+Ctrl+4").unwrap_err(),
+            "Already used by Capture area. Pick another combination."
+        );
+        // An action may keep its own keys.
+        assert!(check_shortcut("capture.area", "Ctrl+Shift+4", &others).is_ok());
+    }
+
+    #[test]
+    fn a_change_the_system_refuses_leaves_the_old_shortcuts_working() {
+        let fake = FakeBackend::default();
+        let occupied = fake.occupied.clone();
+        let mut manager = ShortcutManager::new(fake);
+        let previous = effective_bindings(&[]);
+        manager.apply_available(&previous).unwrap();
+        occupied.borrow_mut().insert("Ctrl+Alt+K".parse().unwrap());
+        let next = effective_bindings(&[ShortcutBinding::enabled("capture.area", "Ctrl+Alt+K")]);
+        assert!(matches!(
+            manager.change("capture.area", &previous, &next),
+            Err(ShortcutError::Backend { .. })
+        ));
+        assert_eq!(manager.active()["capture.area"].to_string(), "Ctrl+Shift+4");
+
+        let next = effective_bindings(&[ShortcutBinding::enabled("capture.area", "Ctrl+Alt+J")]);
+        manager.change("capture.area", &previous, &next).unwrap();
+        assert_eq!(manager.active()["capture.area"].to_string(), "Ctrl+Alt+J");
     }
 
     #[test]

@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
-import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture, capturePreviousArea, openEditor } from "../lib/bridge";
+import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture, capturePreviousArea, openEditor, beginTextCapture, readCaptureText } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), capturePreviousArea: vi.fn(), openEditor: vi.fn(), showWindow: vi.fn(async () => {}) }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), capturePreviousArea: vi.fn(), openEditor: vi.fn(), beginTextCapture: vi.fn(), readCaptureText: vi.fn(), copyText: vi.fn(), showWindow: vi.fn(async () => {}) }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -220,5 +220,35 @@ describe("LiveCapture previous area", () => {
     render(<LiveCapture subscribe={subscribe} />);
     await act(async () => ask("capture.previous_area"));
     expect(screen.getByText("Capture failed: no display is under the cursor")).toBeInTheDocument();
+  });
+
+  it("captures text from the button, or by shortcut without changing the screen shown", async () => {
+    let act_: (id: string) => void = () => {};
+    const subscribe = vi.fn(async (handler: (id: string) => void) => {
+      act_ = handler;
+      return () => {};
+    });
+    const onRequested = vi.fn();
+    render(<LiveCapture mode="text" subscribe={subscribe} onRequested={onRequested} />);
+    fireEvent.click(screen.getByRole("button", { name: "Capture text" }));
+    expect(beginTextCapture).toHaveBeenCalledTimes(1);
+    act(() => act_("capture.text"));
+    expect(beginTextCapture).toHaveBeenCalledTimes(2);
+    expect(onRequested).not.toHaveBeenCalled();
+  });
+
+  it("copies the text of a finished capture", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:test");
+    vi.mocked(readCaptureText).mockResolvedValue({
+      text: "Priya Nair", lines: [{ text: "Priya Nair", bounds: { x: 0, y: 0, width: 9, height: 9 }, confidence: null }],
+      language: "en-GB", links: [], copyError: null
+    });
+    render(<LiveCapture verifyImage={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Capture fullscreen" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+    expect(await screen.findByText("Text copied to clipboard")).toBeInTheDocument();
+    expect(readCaptureText).toHaveBeenCalledWith("out");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Text copied to clipboard")).not.toBeInTheDocument();
   });
 });

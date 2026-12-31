@@ -11,7 +11,7 @@ describe("Owl shell", () => {
       if (mode.ready) expect(button).toBeEnabled();
       else expect(button).toBeDisabled();
     }
-    expect(MODES.filter((mode) => mode.ready).map((mode) => mode.label)).toEqual(["Area", "Fullscreen"]);
+    expect(MODES.filter((mode) => mode.ready).map((mode) => mode.label)).toEqual(["Area", "Fullscreen", "Text"]);
   });
 
   it("disables unfinished destinations instead of pretending they open", () => {
@@ -19,6 +19,12 @@ describe("Owl shell", () => {
     expect(screen.getByRole("button", { name: /^Studio/ })).toBeDisabled();
     expect(screen.queryByText(/Cloud/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Foundation preview/i)).not.toBeInTheDocument();
+  });
+
+  it("opens the shortcut settings", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Shortcuts", level: 1 })).toBeInTheDocument();
   });
 
   it("opens History and returns to Capture", async () => {

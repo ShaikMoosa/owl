@@ -1,7 +1,7 @@
 //! Deterministic still-image encoding and derivative thumbnails.
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageFormat, ImageReader, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -248,7 +248,16 @@ pub fn decode_still(
     if u64::from(width) * u64::from(height) > max_pixels {
         return Err(CodecError::PixelLimit { limit: max_pixels });
     }
-    let image = image::load_from_memory_with_format(bytes, format.image_format())?;
+    let mut decoder = ImageReader::with_format(std::io::Cursor::new(bytes), format.image_format())
+        .into_decoder()?;
+    // A camera may store a photo sideways and say how to turn it. A note that
+    // cannot be read leaves the pixels as stored.
+    let orientation = decoder.orientation().ok();
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    if let Some(orientation) = orientation {
+        image.apply_orientation(orientation);
+    }
+    let (width, height) = (image.width(), image.height());
     let rgba = image.to_rgba8().into_raw();
     let has_alpha = rgba.chunks_exact(4).any(|pixel| pixel[3] < 255);
     Ok(DecodedStill {
@@ -262,6 +271,41 @@ pub fn decode_still(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_photo_marked_as_turned_is_decoded_upright() {
+        // Stored 16 wide with red on the left; marked "turn a quarter clockwise".
+        let stored: Vec<u8> = (0..8 * 16)
+            .flat_map(|i| {
+                if i % 16 < 8 {
+                    [220, 20, 20, 255]
+                } else {
+                    [20, 20, 220, 255]
+                }
+            })
+            .collect();
+        let raw = RawImage::new(16, 8, stored).unwrap();
+        let jpeg = encode_still(&raw, &EncodeOptions::new(OutputFormat::Jpeg))
+            .unwrap()
+            .bytes;
+        // An Exif block holding only the orientation tag (6), put after the file's start.
+        let tiff = [
+            b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0,
+            0,
+        ];
+        let mut marked = jpeg[..2].to_vec();
+        marked.extend([0xFF, 0xE1, 0, (2 + 6 + tiff.len()) as u8]);
+        marked.extend(b"Exif\0\0");
+        marked.extend(tiff);
+        marked.extend(&jpeg[2..]);
+
+        let still = decode_still(&marked, OutputFormat::Jpeg, 1_000).unwrap();
+
+        assert_eq!((still.width, still.height), (8, 16));
+        let red_at = |x: usize, y: usize| still.rgba[(y * 8 + x) * 4] > 150;
+        assert!(red_at(4, 3), "the left side is now on top");
+        assert!(!red_at(4, 12));
+    }
 
     fn sample(alpha: u8) -> RawImage {
         let pixels = vec![

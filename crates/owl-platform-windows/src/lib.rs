@@ -6,6 +6,7 @@
 pub mod capture;
 pub mod clipboard;
 mod monitors;
+pub mod ocr;
 mod windows;
 
 #[cfg(windows)]
@@ -15,6 +16,7 @@ pub use capture::{
     capture_display_with_options, convert_bgra_top_down,
 };
 pub use monitors::list_monitors;
+pub use ocr::WindowsOcr;
 use thiserror::Error;
 pub use windows::{
     WindowCandidate, WindowGeometry, capturable_windows, is_capturable_window, list_windows,

@@ -6,11 +6,14 @@ use crate::delivery;
 use crate::history_commands::{Library, warn_unrecorded};
 use owl_core::blob_store::BlobStore;
 use owl_core::capture_state::{CaptureAsset, CaptureMachine, RawCapture};
-use owl_platform_windows::{CaptureOptions, capture_display_with_options, clipboard};
+use owl_core::codec::{OutputFormat, decode_still};
+use owl_platform_windows::{
+    CaptureOptions, CapturedImage, MAX_CAPTURE_PIXELS, capture_display_with_options, clipboard,
+};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tauri::ipc::Response;
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager};
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -69,6 +72,47 @@ pub(crate) fn read_png_blocking(root: PathBuf, output_hash: String) -> Result<Ve
         return Err("the requested capture is not a PNG".into());
     }
     Ok(bytes)
+}
+
+/// A larger file is refused before it is decoded.
+const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
+
+/// The pixels of a file the user chose, told apart by what it holds, not its name.
+fn imported_image(bytes: &[u8]) -> Result<CapturedImage, String> {
+    let format = if bytes.starts_with(&PNG_SIGNATURE) {
+        OutputFormat::Png
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        OutputFormat::Jpeg
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        OutputFormat::Webp
+    } else {
+        return Err("Owl can open PNG, JPEG and WebP images.".into());
+    };
+    let still = decode_still(bytes, format, MAX_CAPTURE_PIXELS)
+        .map_err(|error| format!("The image could not be opened: {error}"))?;
+    Ok(CapturedImage {
+        width: still.width,
+        height: still.height,
+        rgba: still.rgba,
+    })
+}
+
+/// Bring an image the user opened, dropped or pasted into Owl, like a capture.
+#[tauri::command]
+pub async fn import_image(app: AppHandle, request: Request<'_>) -> Result<CaptureAsset, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("no image was sent".into());
+    };
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err("The image file is larger than 64 MB.".into());
+    }
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::area::publish_selection(&app, imported_image(&bytes)?)
+            .map_err(|failure| failure.message)
+    })
+    .await
+    .map_err(|error| format!("opening the image failed: {error}"))?
 }
 
 /// Capture the cursor display (or an explicit Owl monitor id) into the store.
@@ -170,6 +214,7 @@ pub async fn read_capture_png(app: AppHandle, output_hash: String) -> Result<Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
 
     fn temp_root() -> tempfile::TempDir {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
@@ -199,6 +244,33 @@ mod tests {
         assert!(
             read_png_blocking(root.path().to_path_buf(), "../../settings.json".into()).is_err()
         );
+    }
+
+    fn picture(format: OutputFormat) -> Vec<u8> {
+        let raw = RawImage::new(3, 2, [200, 90, 20, 255].repeat(6)).unwrap();
+        encode_still(&raw, &EncodeOptions::new(format))
+            .unwrap()
+            .bytes
+    }
+
+    #[test]
+    fn png_jpeg_and_webp_pictures_can_be_opened() {
+        for format in [OutputFormat::Png, OutputFormat::Jpeg, OutputFormat::Webp] {
+            let image = imported_image(&picture(format)).unwrap();
+            assert_eq!((image.width, image.height, image.rgba.len()), (3, 2, 24));
+        }
+    }
+
+    #[test]
+    fn other_files_are_refused_by_what_they_hold() {
+        for bytes in [&b"GIF89a......"[..], b"just text", b"", b"RIFF....WAVE"] {
+            assert_eq!(
+                imported_image(bytes).unwrap_err(),
+                "Owl can open PNG, JPEG and WebP images."
+            );
+        }
+        // A picture cut short is reported, not opened.
+        assert!(imported_image(&picture(OutputFormat::Png)[..20]).is_err());
     }
 
     #[test]

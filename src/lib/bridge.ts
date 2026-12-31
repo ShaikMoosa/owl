@@ -185,6 +185,41 @@ export async function finishAreaCapture(selection: Selection | null): Promise<vo
   return invoke<void>("finish_area_capture", { selection });
 }
 
+export type TextLine = { text: string; bounds: Selection; confidence: number | null };
+export type TextResult = {
+  text: string;
+  lines: TextLine[];
+  language: string;
+  links: string[];
+  copyError: string | null;
+};
+
+/** Freeze the display and choose an area whose text is to be copied. */
+export async function beginTextCapture(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("text capture requires the Owl desktop runtime");
+  return invoke<void>("begin_text_capture", { includeCursor, hideDesktopIcons });
+}
+
+/** Read an area of the frozen display and copy it; the overlay stays open. */
+export async function readAreaText(selection: Selection): Promise<TextResult> {
+  return invoke<TextResult>("read_area_text", { selection });
+}
+
+/** Read a saved capture and copy its text. */
+export async function readCaptureText(outputHash: string): Promise<TextResult> {
+  return invoke<TextResult>("read_capture_text", { outputHash });
+}
+
+export async function copyText(text: string): Promise<void> {
+  return invoke<void>("copy_text", { text });
+}
+
+/** Bring an image file into Owl, so it can be annotated like a capture. */
+export async function importImage(bytes: ArrayBuffer): Promise<CaptureAsset> {
+  if (!isTauriRuntime()) throw new Error("opening images requires the Owl desktop runtime");
+  return invoke<CaptureAsset>("import_image", bytes);
+}
+
 /** Bring the Owl window forward. */
 export async function showWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
@@ -234,6 +269,38 @@ export async function deleteHistory(assetId: string): Promise<void> {
 /** Set a damaged history database aside; resolves to the kept copy's path. */
 export async function resetHistory(): Promise<string> {
   return invoke<string>("history_reset");
+}
+
+export type ShortcutRow = {
+  actionId: string;
+  label: string;
+  group: string;
+  /** The keys, whether or not the shortcut is switched on. */
+  shortcut: string | null;
+  enabled: boolean;
+  /** Differs from what Owl ships with. */
+  changed: boolean;
+  conflict: string | null;
+};
+
+export async function listShortcuts(): Promise<ShortcutRow[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ShortcutRow[]>("shortcut_list");
+}
+
+export async function setShortcut(actionId: string, accelerator: string | null, enabled: boolean): Promise<ShortcutRow[]> {
+  return invoke<ShortcutRow[]>("set_shortcut", { actionId, accelerator, enabled });
+}
+
+/** One action back to its default, or all of them for `null`. */
+export async function resetShortcuts(actionId: string | null): Promise<ShortcutRow[]> {
+  return invoke<ShortcutRow[]>("reset_shortcuts", { actionId });
+}
+
+/** While recording, Owl lets go of its own shortcuts so they reach the page. */
+export async function recordShortcut(recording: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("record_shortcut", { recording });
 }
 
 /** Actions requested from outside the window: global shortcuts and the tray. */
