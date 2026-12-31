@@ -29,8 +29,16 @@ Your captures stay on your computer.
 ## Features
 
 - **Capture** the whole display or a selected area, from the app, the tray or a
-  system-wide shortcut. **Previous area** takes the last area again.
-  _(Previous area is on `main`; not in the v0.1.1 installer.)_
+  system-wide shortcut. **Previous area** takes the last area again. Adjust an
+  area before capturing it, with a magnifier, handles, typed sizes, an aspect
+  lock or the keyboard. _(Previous area and adjusting are not in the v0.1.1
+  installer.)_
+- **Capture Text:** drag over text and it is copied, using the recognition built
+  into Windows, on your computer. **Copy text** does the same for a finished
+  capture. _(Not in the v0.1.1 installer.)_
+- **Change shortcuts** in **Settings**. _(Not in the v0.1.1 installer.)_
+- **Annotate any image:** open, drop or paste a PNG, JPEG or WebP on the
+  **Annotate** screen. _(Not in the v0.1.1 installer.)_
 - **Options** to include the mouse cursor or hide desktop icons.
 - **Copy** to the clipboard, or **save** as PNG to `Pictures\Owl`. The drawing
   editor also saves JPEG and WebP. _(JPEG and WebP are on `main`; not in the
@@ -53,9 +61,9 @@ Your captures stay on your computer.
 
 ### Not built yet
 
-Window, scrolling and timed capture, screen recording (Studio), text
-recognition, automatic detection of things to redact, combining and backgrounds
-inside the drawing editor, saved editable projects, a settings screen, automatic
+Window, scrolling and timed capture, screen recording (Studio), automatic
+detection of things to redact, combining and backgrounds inside the drawing
+editor, saved editable projects, settings other than shortcuts, automatic
 updates and cloud sharing.
 
 ## Screenshots
@@ -92,12 +100,22 @@ Open **Owl** from the Start menu. It lives in the system tray.
 | Action | Shortcut | Also available from |
 |---|---|---|
 | Capture fullscreen | `Ctrl+Shift+3` | Capture screen, tray |
-| Capture area (`Esc` cancels) | `Ctrl+Shift+4` | Capture screen, tray |
+| Capture area | `Ctrl+Shift+4` | Capture screen, tray |
+| Capture text | `Ctrl+Shift+T` | Capture screen (Text mode), tray |
 | Capture previous area | none | Capture screen (Area mode), tray |
 | Open capture history | none | Sidebar, tray |
 
-Shortcuts are fixed in this version. If another program already uses one, Owl
-starts without it, so use the app or tray instead.
+After dragging an area, press `Enter` or double-click to capture it, or `Esc` to
+cancel. The arrow keys move it, `Ctrl` with them resizes it, and `Shift` moves in
+steps of 10. Capture text reads as soon as you release.
+
+Change or switch off any shortcut in **Settings**. While Owl runs, a shortcut it
+holds does not reach other programs: `Ctrl+Shift+T` reopens a closed tab in most
+browsers, so change it if you use that. If another program already holds a
+shortcut, Owl starts without it and **Settings** says so.
+
+Capture text reads the languages installed in Windows. See
+[the benchmark](docs/ocr-benchmark.md) for how well it does.
 
 ## Privacy
 

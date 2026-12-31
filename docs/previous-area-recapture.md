@@ -31,4 +31,5 @@ invalid input and multiple-display selection.
 Owl's config folder: the display id and a rectangle, nothing else. **Capture
 previous area** (tray, or the button in Area mode) takes those pixels again. When
 it cannot, the selection overlay opens and says why; with nothing remembered it
-opens without a message. The action has no default shortcut.
+opens without a message. The action has no default shortcut; one can be set in
+Settings.
