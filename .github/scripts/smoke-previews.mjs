@@ -173,7 +173,13 @@ try {
       overlay.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
     await mouse("mousePressed", 200, 200, 1);
     await mouse("mouseMoved", 500, 400, 1);
-    await mouse("mouseReleased", 500, 400, 0).catch(() => {}); // the overlay closes itself
+    await mouse("mouseReleased", 500, 400, 0);
+    // The area stays to be adjusted until Enter confirms it.
+    await until("the area to be offered",
+      () => overlay.run(`document.body.innerText.includes("Press Enter to capture")`), 10_000);
+    await overlay.send("Input.dispatchKeyEvent",
+      { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+      .catch(() => {}); // the overlay closes itself
     report.areaMessage = await captureStatus(/^(Captured the selected|Capture saved|Capture failed)/);
     report.areaPreview = await settled(main, 'img[alt="Latest desktop capture"]');
   }
