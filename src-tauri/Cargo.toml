@@ -24,3 +24,11 @@ owl-platform-windows = { path = "../crates/owl-platform-windows" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# Windows' own OCR, for the redaction recovery tests.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62.2", features = [
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+] }

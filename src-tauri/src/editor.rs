@@ -283,6 +283,9 @@ pub async fn save_annotated(
     .map_err(|error| format!("save task failed: {error}"))?
 }
 
+#[cfg(all(test, windows))]
+mod recovery_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

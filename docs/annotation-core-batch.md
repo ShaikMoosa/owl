@@ -25,10 +25,18 @@ Redaction, highlighter, spotlight, pencil, counter and text (`SMO-390`,
 `SMO-384`) are drawn by `vector_raster::draw_annotations` in this order:
 redactions, highlights, the spotlight dimming, then everything else in layer
 order. A redaction never reads the pixels under it: pixelate and blur paint greys
-chosen by position, and solid paints black (ADR 0004). The OCR recovery tests
-that ADR asks for are not written yet. Text is drawn by the webview and sent to
-Rust as a PNG, so the preview and the export show the same letters. Counters are
-numbered in the order they were made.
+chosen by position, and solid paints black (ADR 0004). Text is drawn by the
+webview and sent to Rust as a PNG, so the preview and the export show the same
+letters. Counters are numbered in the order they were made.
+
+The recovery tests ADR 0004 asks for are in
+`src-tauri/src/editor/recovery_tests.rs` and run in the Windows desktop job. They
+export two pictures of made-up secrets through the editor's export function, in
+every mode and framing. Windows' own OCR reads each export, after its resize,
+turn and flips are undone, and must find no secret; without a redaction the same
+steps must find them all. The two pictures, which differ only under the
+redaction, must also export the same bytes. That second check is the stronger
+one: OCR misses some weak mosaics that would still depend on what they cover.
 
 Cropping, flipping, turning and resizing (`SMO-386`) are kept apart from the
 shapes, as a frame that `image_transform::apply_frame` applies to the drawn
