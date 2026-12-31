@@ -63,14 +63,24 @@ export function newShape(
 }
 
 /** A shape of a modest size around `centre`, for drawing without a pointer. */
-export function shapeInMiddle(kind: ShapeKind, centre: Point, style: Style, image: Size, id: string): Shape {
-  const [halfWidth, halfHeight] = [image.width / 8, image.height / 10];
+export function shapeInMiddle(kind: ShapeKind, centre: Point, style: Style, image: Size, id: string): Shape | null {
+  // On a tiny capture, still big enough to count as a shape.
+  const halfWidth = Math.max(image.width / 8, MIN_DRAG);
+  const halfHeight = Math.max(image.height / 10, MIN_DRAG);
   return newShape(
     kind,
     { x: centre.x - halfWidth, y: centre.y - halfHeight },
     { x: centre.x + halfWidth, y: centre.y + halfHeight },
     style, image, id
-  )!;
+  );
+}
+
+/** `shape` in a new style. Plain values are left off, so a pick that changes nothing leaves it equal. */
+export function restyleShape(shape: Shape, patch: Partial<Style>): Shape {
+  const next = { ...shape, ...patch };
+  if (next.kind !== "arrow" || next.arrow === "straight") delete next.arrow;
+  if (!next.shadow) delete next.shadow;
+  return next;
 }
 
 export const arrowHeadSize = (width: number) => Math.max(12, Math.round(width * 3.5));
@@ -221,7 +231,8 @@ export function shapeAt(shapes: Shape[], point: Point, tolerance: number): Shape
 }
 
 export function moveShape(shape: Shape, dx: number, dy: number, image: Size): Shape {
-  const b = boundsOf(shape);
+  // What shows, so a turned box stops where its corners do.
+  const b = extentOf(shape);
   // A shape already past an edge may stay there, but goes no further out.
   const within = (by: number, low: number, high: number) =>
     Math.round(Math.min(Math.max(by, Math.min(low, 0)), Math.max(high, 0)));
@@ -337,7 +348,7 @@ export function growShape(shape: Shape, dx: number, dy: number, image: Size): Sh
 const COPY_OFFSET = 12;
 
 export function duplicateShape(shape: Shape, id: string, image: Size): Shape {
-  const b = boundsOf(shape);
+  const b = extentOf(shape);
   // Off to the lower right, or the other way where there is no room.
   const dx = b.x + b.width + COPY_OFFSET < image.width ? COPY_OFFSET : -COPY_OFFSET;
   const dy = b.y + b.height + COPY_OFFSET < image.height ? COPY_OFFSET : -COPY_OFFSET;

@@ -380,3 +380,43 @@ test("Shift holds a line to steps of 45 degrees, drawing or dragging an end", as
   shifted([120, 130], [96, 50]);
   expect((await exported(host))[0].drag_end).toEqual({ x: 98, y: 52 });
 });
+
+test("Enter on a capture too small for a shape draws nothing", async () => {
+  await open({ load: vi.fn(async () => ({ url: "blob:capture", width: 1, height: 1 })) });
+  canvas().focus();
+  await press("{Enter}");
+  expect(drawn()).toHaveLength(0);
+  expect(screen.getByRole("group", { name: "Canvas" })).toBeInTheDocument();
+});
+
+test("a style that changes nothing leaves nothing to save or undo", async () => {
+  const { requestClose } = await open();
+  drag([20, 30], [220, 30]);
+  await userEvent.click(screen.getByRole("button", { name: "Save as\u2026" }));
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+  await screen.findByText(/^Saved to/);
+  await pick("Style");
+  await pick("Straight arrow");
+  expect(requestClose()).toBe(false);
+  // Nor does switching the shadow on and off again.
+  const shadow = screen.getByRole("switch", { name: "Draw shadow" });
+  await userEvent.click(shadow);
+  await userEvent.click(shadow);
+  expect(requestClose()).toBe(false);
+});
+
+test("a hidden shape looks hidden even when selected, and cannot be changed unseen", async () => {
+  const { host } = await open();
+  await pick("Box");
+  drag([20, 30], [120, 90]);
+  await pick("Layers");
+  await pick("Hide Box 1");
+  expect(layer("Box 1").closest("li")).toHaveClass("is-selected", "is-hidden");
+  await press("{ArrowRight}{Control>}{ArrowDown}{/Control}r{Control>}d{/Control}{Delete}");
+  await pick("Color");
+  await pick("Blue");
+  await pick("Show Box 1");
+  expect(await exported(host)).toMatchObject([
+    { rotation_degrees: 0, drag_start: { x: 20, y: 30 }, drag_end: { x: 120, y: 90 }, style: { stroke: { r: 245, g: 36, b: 95 } } }
+  ]);
+});

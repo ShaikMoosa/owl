@@ -56,8 +56,9 @@ export default function LayersPanel({ shapes, selectedId, onSelect, onToggle, on
       <ul ref={list} aria-labelledby="annotate-layers-title">
         {top.map((shape) => {
           const name = layerName(shape);
+          const state = [shape.id === selectedId && "is-selected", shape.hidden && "is-hidden"];
           return (
-            <li key={shape.id} className={shape.id === selectedId ? "is-selected" : shape.hidden ? "is-hidden" : undefined}>
+            <li key={shape.id} className={state.filter(Boolean).join(" ")}>
               <button
                 type="button"
                 className="annotate-layer-name"

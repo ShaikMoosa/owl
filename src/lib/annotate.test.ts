@@ -1,7 +1,7 @@
 import golden from "../../contracts/annotate_shapes.golden.json";
 import {
   arrowHeadPoints, commit, emptyTimeline, handleAt, handlesOf, hexToHsv, hsvToHex, moveShape,
-  duplicateShape, growShape, newShape, orderShape, placeShape, redo, resizeShape, shapeAt,
+  duplicateShape, extentOf, growShape, newShape, orderShape, placeShape, redo, resizeShape, shapeAt,
   shapeInMiddle, toVectorShape, turnShape, undo
 } from "./annotate";
 import type { Shape, ShapeKind } from "./annotate";
@@ -191,7 +191,7 @@ test("a copy sits a little way off, and stays on the capture", () => {
 });
 
 test("the keyboard can make, grow and shrink a shape", () => {
-  const made = shapeInMiddle("box", { x: 100, y: 50 }, style, image, "k");
+  const made = shapeInMiddle("box", { x: 100, y: 50 }, style, image, "k")!;
   expect(made).toMatchObject({ start: { x: 75, y: 40 }, end: { x: 125, y: 60 } });
   expect(growShape(made, 10, -5, image)).toMatchObject({ start: { x: 75, y: 40 }, end: { x: 135, y: 55 } });
   expect(growShape(made, -500, 0, image).end.x).toBe(76);
@@ -223,4 +223,21 @@ test("growing a turned box from the keyboard keeps its first corner put", () => 
   expect(after.x).toBeCloseTo(corner.x, 0);
   expect(after.y).toBeCloseTo(corner.y, 0);
   expect([Math.abs(grown.end.x - grown.start.x), Math.abs(grown.end.y - grown.start.y)]).toEqual([60, 30]);
+});
+
+test("a turned box can be moved to the capture's edges and no further", () => {
+  // A quarter turn about (60, 50) shows it 20 wide and 40 tall.
+  const left = extentOf(moveShape(turned(90), -500, 0, image));
+  expect(left.x).toBeCloseTo(0);
+  const top = extentOf(moveShape(turned(90), 0, -500, image));
+  expect(top.y).toBeCloseTo(0);
+  const far = extentOf(moveShape(turned(90), 500, 500, image));
+  expect(far.x + far.width).toBeCloseTo(199);
+  expect(far.y + far.height).toBeCloseTo(99);
+});
+
+test("the keyboard can draw on a capture only a few pixels across", () => {
+  const tiny = { width: 8, height: 8 };
+  expect(shapeInMiddle("box", { x: 3.5, y: 3.5 }, style, tiny, "k")).not.toBeNull();
+  expect(shapeInMiddle("box", { x: 0, y: 0 }, style, { width: 1, height: 1 }, "k")).toBeNull();
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   alongAngle, commit, duplicateShape, emptyTimeline, extentOf, growShape, handleAt, isStraight, moveShape, newShape, orderShape,
-  placeShape, redo, resizeShape, shapeAt, shapeInMiddle, toVectorShape, turnShape, undo
+  placeShape, redo, resizeShape, restyleShape, shapeAt, shapeInMiddle, toVectorShape, turnShape, undo
 } from "../../lib/annotate";
 import type { Handle, Point, Shape, Style, Tool } from "../../lib/annotate";
 import { fileStamp } from "../../lib/fileStamp";
@@ -80,7 +80,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
 
   const shapes = drag?.preview ?? timeline.shapes;
   const selected = shapes.find((shape) => shape.id === selectedId);
-  const style: Style = selected ?? preferences;
+  // A hidden shape can stay selected in Layers, but is not edited unseen.
+  const target = selected?.hidden ? undefined : selected;
+  const style: Style = target ?? preferences;
   const dirty = !same(timeline.shapes, savedShapes);
   const dirtyRef = useRef(dirty);
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
@@ -139,14 +141,12 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     const next = { ...preferences, ...patch };
     setPreferences(next);
     if (next.remember) localStorage.setItem(STYLE_KEY, JSON.stringify(next));
-    if (!selected) return;
-    const changes = { ...patch };
-    if (selected.kind !== "arrow") delete changes.arrow;
-    const changed = timeline.shapes.map((shape) => (shape.id === selected.id ? { ...shape, ...changes } : shape));
+    if (!target) return;
+    const changed = timeline.shapes.map((shape) => (shape.id === target.id ? restyleShape(shape, patch) : shape));
     // A movement only starts once it changes something, so it has its own undo step.
     if (same(changed, timeline.shapes)) return;
-    const continuing = key !== undefined && gesture.current === `${selected.id}:${key}`;
-    gesture.current = key === undefined ? null : `${selected.id}:${key}`;
+    const continuing = key !== undefined && gesture.current === `${target.id}:${key}`;
+    gesture.current = key === undefined ? null : `${target.id}:${key}`;
     setTimeline((current) => (continuing ? { ...current, shapes: changed, future: [] } : commit(current, changed)));
   }
 
@@ -212,9 +212,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     if (!capture) return;
     const reach = REACH / scale;
     const still = { preview: timeline.shapes, guides: [] };
-    const handle = selected && !selected.hidden ? handleAt(selected, point, reach, ROTATE_GAP / scale) : null;
-    if (selected && handle) {
-      setDrag({ mode: "resize", handle, original: selected, ...still });
+    const handle = target ? handleAt(target, point, reach, ROTATE_GAP / scale) : null;
+    if (target && handle) {
+      setDrag({ mode: "resize", handle, original: target, ...still });
       return;
     }
     const hit = shapeAt(timeline.shapes, point, reach);
@@ -246,7 +246,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   function drawInMiddle() {
     if (!capture || tool === "select") return;
     const middle = { x: (capture.width - 1) / 2, y: (capture.height - 1) / 2 };
-    add(shapeInMiddle(tool, middle, preferences, capture, newId()));
+    const made = shapeInMiddle(tool, middle, preferences, capture, `s${nextId.current}`);
+    if (!made) return;
+    nextId.current += 1;
+    add(made);
   }
 
   /** The keys that change the selected shape. True when one of them was pressed. */
@@ -343,7 +346,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       else if (command && (key === "y" || (key === "z" && event.shiftKey))) setTimeline(redo);
       else if (command && key === "c" && !window.getSelection()?.toString()) void copy();
       else if (command && key === "s") openSaveAs(false);
-      else if (adjusting || drag || !selected || !editKey(event, selected)) return;
+      else if (adjusting || drag || !target || !editKey(event, target)) return;
       event.preventDefault();
     };
   });
@@ -365,7 +368,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             setTool(next);
             setSelectedId(null);
           }}
-          arrowStyle={(selected?.kind ?? tool) === "arrow"}
+          arrowStyle={(target?.kind ?? tool) === "arrow"}
           color={style.color}
           width={style.width}
           popover={popover}

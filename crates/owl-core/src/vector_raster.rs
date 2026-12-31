@@ -273,6 +273,33 @@ fn pixels(painted: (f32, f32, f32, f32), width: u32, height: u32) -> (i32, i32, 
     )
 }
 
+/// How far each pixel of `area` is from the closest of `segments`, for the
+/// pixels within `reach` of one. Each piece is measured only around itself, so
+/// a long curve does not cost all of its pieces at every pixel.
+fn distances(
+    segments: &[(Point, Point)],
+    reach: f32,
+    (x_from, y_from, x_to, y_to): (i32, i32, i32, i32),
+    origin: (i32, i32),
+) -> Vec<f32> {
+    let across = (x_to - x_from).max(0) as usize;
+    let mut nearest = vec![f32::MAX; across * (y_to - y_from).max(0) as usize];
+    let (ox, oy) = (origin.0 as f32, origin.1 as f32);
+    for &(a, z) in segments {
+        let (left, top, right, bottom) = around([a, z].into_iter(), reach);
+        let own = (left - ox, top - oy, right - ox, bottom - oy);
+        let (left, top, right, bottom) = pixels(own, x_to as u32, y_to as u32);
+        for y in top.max(y_from)..bottom {
+            for x in left.max(x_from)..right {
+                let p = ((x + origin.0) as f32, (y + origin.1) as f32);
+                let index = (y - y_from) as usize * across + (x - x_from) as usize;
+                nearest[index] = nearest[index].min(segment_distance(p, a, z));
+            }
+        }
+    }
+    nearest
+}
+
 /// Paint onto a canvas whose first pixel is `origin` in the shape's own space.
 fn paint(canvas: &mut RawImage, shape: &VectorShape, geometry: &Geometry, origin: (i32, i32)) {
     let faded = |color| {
@@ -292,6 +319,12 @@ fn paint(canvas: &mut RawImage, shape: &VectorShape, geometry: &Geometry, origin
     );
     let (x_from, y_from, x_to, y_to) = pixels(painted, canvas.width(), canvas.height());
     let (centre, half, (sin, cos)) = (geometry.centre, geometry.half, geometry.turn);
+    let area = (x_from, y_from, x_to, y_to);
+    let nearest = match &geometry.body {
+        Body::Strokes(segments) => distances(segments, half_stroke + 0.5, area, origin),
+        _ => Vec::new(),
+    };
+    let across = (x_to - x_from).max(0) as usize;
 
     for y in y_from..y_to {
         for x in x_from..x_to {
@@ -319,12 +352,9 @@ fn paint(canvas: &mut RawImage, shape: &VectorShape, geometry: &Geometry, origin
                     let signed = ellipse_distance(upright, centre, half);
                     (0.5 - signed, half_stroke + 0.5 - signed.abs())
                 }
-                Body::Strokes(segments) => {
-                    let nearest = segments
-                        .iter()
-                        .map(|&(a, z)| segment_distance(p, a, z))
-                        .fold(f32::MAX, f32::min);
-                    (0.0, half_stroke + 0.5 - nearest)
+                Body::Strokes(_) => {
+                    let index = (y - y_from) as usize * across + (x - x_from) as usize;
+                    (0.0, half_stroke + 0.5 - nearest[index])
                 }
                 Body::Wedge(points) => (0.0, 0.5 - polygon_distance(p, points)),
             };
@@ -478,6 +508,32 @@ mod tests {
             },
             control: Some(PointI::new(48, 4)),
             ..shape(arrow(), (12, 56), (84, 56), outline(4))
+        }
+    }
+
+    #[test]
+    fn a_curve_that_runs_off_the_image_draws_the_part_that_is_on_it() {
+        let whole = draw(&bent());
+        // The same arrow on a canvas that starts 40 right and 20 down.
+        let shift = |point: Option<PointI>| point.map(|p| PointI::new(p.x - 40, p.y - 20));
+        let original = bent();
+        let moved = VectorShape {
+            bounds: crate::geometry::RectI {
+                x: original.bounds.x - 40,
+                y: original.bounds.y - 20,
+                ..original.bounds
+            },
+            control: shift(original.control),
+            drag_start: shift(original.drag_start),
+            drag_end: shift(original.drag_end),
+            ..original
+        };
+        let mut part = RawImage::new(56, 52, [255, 255, 255, 255].repeat(56 * 52)).unwrap();
+        rasterize_vector(&mut part, &moved).unwrap();
+        for y in 0..52 {
+            let seen = &part.rgba()[y * 56 * 4..(y + 1) * 56 * 4];
+            let expected = &whole.rgba()[((y + 20) * 96 + 40) * 4..(y + 21) * 96 * 4];
+            assert_eq!(seen, expected, "row {y}");
         }
     }
 
