@@ -37,6 +37,14 @@ pub enum PreviousAreaResolution {
     },
 }
 
+/// The last area, as kept between runs: a display and a rectangle in
+/// virtual-desktop physical pixels. No pixels, names or paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedArea {
+    pub monitor_id: String,
+    pub physical: RectI,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RememberedArea {
     physical: RectI,
@@ -63,6 +71,24 @@ impl PreviousAreaStore {
     }
     pub fn last_monitor_id(&self) -> Option<&str> {
         self.last_monitor_id.as_deref()
+    }
+
+    /// Take back an area saved earlier. It is not checked here: `resolve` says
+    /// whether the displays of today can still show it.
+    pub fn restore(&mut self, saved: SavedArea) {
+        if saved.physical.is_empty() {
+            return;
+        }
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.last_monitor_id = Some(saved.monitor_id.clone());
+        self.areas.insert(
+            saved.monitor_id.clone(),
+            RememberedArea {
+                physical: saved.physical,
+                monitor_id: saved.monitor_id,
+                used_seq: self.next_seq,
+            },
+        );
     }
 
     /// Validate and remember an exact virtual-desktop physical rectangle.

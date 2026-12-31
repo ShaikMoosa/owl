@@ -4,10 +4,42 @@ use crate::geometry::{PointI, RectI};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VectorShapeKind {
-    Arrow { head_size: u16, curved: bool },
-    Rectangle { corner_radius: u16 },
+    Arrow {
+        head_size: u16,
+        curved: bool,
+    },
+    Rectangle {
+        corner_radius: u16,
+    },
     Ellipse,
     Line,
+    /// A freehand stroke through `points`.
+    Pencil {
+        points: Vec<PointI>,
+    },
+    /// Hides what it covers; drawn without reading those pixels.
+    Redaction {
+        mode: RedactionMode,
+        strength: u8,
+    },
+    /// Multiplies its stroke colour into what is under it.
+    Highlight,
+    /// Darkens everything outside every spotlight by `dim` percent.
+    Spotlight {
+        dim: u8,
+    },
+    /// A picture laid over the capture at `bounds.x, bounds.y`: text the
+    /// webview has drawn.
+    Bitmap {
+        png: Vec<u8>,
+    },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RedactionMode {
+    Pixelate,
+    Blur,
+    Solid,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VectorShape {

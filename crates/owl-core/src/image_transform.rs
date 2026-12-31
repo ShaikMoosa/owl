@@ -4,6 +4,9 @@ use crate::geometry::RectI;
 use thiserror::Error;
 
 pub const MAX_TRANSFORM_PIXELS: u64 = 25_000_000;
+/// What a framed capture may come to: as much as a capture itself can hold, so
+/// a large display can still be turned or resized.
+pub const MAX_FRAMED_PIXELS: u64 = 100_000_000;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum TransformError {
@@ -33,6 +36,20 @@ pub fn resize_size(
     requested_h: i32,
     lock_aspect: bool,
 ) -> Result<(i32, i32), TransformError> {
+    resize_within(
+        (orig_w, orig_h),
+        (requested_w, requested_h),
+        lock_aspect,
+        MAX_TRANSFORM_PIXELS,
+    )
+}
+
+fn resize_within(
+    (orig_w, orig_h): (i32, i32),
+    (requested_w, requested_h): (i32, i32),
+    lock_aspect: bool,
+    budget: u64,
+) -> Result<(i32, i32), TransformError> {
     if orig_w <= 0 || orig_h <= 0 || requested_w <= 0 || requested_h <= 0 {
         return Err(TransformError::InvalidSize);
     }
@@ -45,9 +62,9 @@ pub fn resize_size(
     };
     if w > i64::from(i32::MAX)
         || h > i64::from(i32::MAX)
-        || w as u64 > MAX_TRANSFORM_PIXELS
-        || h as u64 > MAX_TRANSFORM_PIXELS
-        || (w as u64).saturating_mul(h as u64) > MAX_TRANSFORM_PIXELS
+        || w as u64 > budget
+        || h as u64 > budget
+        || (w as u64).saturating_mul(h as u64) > budget
     {
         return Err(TransformError::OutputTooLarge);
     }
@@ -85,8 +102,72 @@ pub enum TransformOp {
     RotateFree(f32),
 }
 
+/// How an annotated capture is cut and turned before it leaves the editor.
+/// `src/lib/frame.ts` shows the same thing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Frame {
+    pub crop: Option<RectI>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    /// Clockwise degrees.
+    pub angle: i16,
+    pub size: Option<FrameSize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub struct FrameSize {
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Frame {
+    pub fn is_identity(&self) -> bool {
+        self.crop.is_none()
+            && !self.flip_h
+            && !self.flip_v
+            && self.angle.rem_euclid(360) == 0
+            && self.size.is_none()
+    }
+}
+
+/// Crop, flip, turn and resize, in that order.
+pub fn apply_frame(mut image: RawImage, frame: &Frame) -> Result<RawImage, TransformError> {
+    let angle = frame.angle.rem_euclid(360);
+    let turn = match angle {
+        0 => None,
+        // Whole quarters move pixels without resampling them.
+        90 | 180 | 270 => Some(TransformOp::RotateQuarter((angle / 90) as u8)),
+        _ => Some(TransformOp::RotateFree(f32::from(angle))),
+    };
+    let steps = [
+        frame.crop.map(TransformOp::Crop),
+        frame.flip_h.then_some(TransformOp::FlipHorizontal),
+        frame.flip_v.then_some(TransformOp::FlipVertical),
+        turn,
+        frame.size.map(|size| TransformOp::Resize {
+            width: size.width,
+            height: size.height,
+            lock_aspect: false,
+        }),
+    ];
+    for step in steps.into_iter().flatten() {
+        image = transform_within(&image, step, MAX_FRAMED_PIXELS)?;
+    }
+    Ok(image)
+}
+
 /// Apply a non-destructive pixel transform, always returning new RGBA bytes.
 pub fn apply_transform(raw: &RawImage, op: TransformOp) -> Result<RawImage, TransformError> {
+    transform_within(raw, op, MAX_TRANSFORM_PIXELS)
+}
+
+/// `apply_transform`, refusing a result of more than `budget` pixels.
+fn transform_within(
+    raw: &RawImage,
+    op: TransformOp,
+    budget: u64,
+) -> Result<RawImage, TransformError> {
     let image = image::RgbaImage::from_raw(raw.width(), raw.height(), raw.rgba().to_vec())
         .ok_or(TransformError::InvalidSize)?;
     let result = match op {
@@ -106,12 +187,11 @@ pub fn apply_transform(raw: &RawImage, op: TransformOp) -> Result<RawImage, Tran
             height,
             lock_aspect,
         } => {
-            let (w, h) = resize_size(
-                raw.width() as i32,
-                raw.height() as i32,
-                width,
-                height,
+            let (w, h) = resize_within(
+                (raw.width() as i32, raw.height() as i32),
+                (width, height),
                 lock_aspect,
+                budget,
             )?;
             image::imageops::resize(
                 &image,
@@ -128,13 +208,17 @@ pub fn apply_transform(raw: &RawImage, op: TransformOp) -> Result<RawImage, Tran
         },
         TransformOp::FlipHorizontal => image::imageops::flip_horizontal(&image),
         TransformOp::FlipVertical => image::imageops::flip_vertical(&image),
-        TransformOp::RotateFree(degrees) => rotate_free(&image, degrees)?,
+        TransformOp::RotateFree(degrees) => rotate_free(&image, degrees, budget)?,
     };
     let (w, h) = result.dimensions();
     RawImage::new(w, h, result.into_raw()).map_err(|_| TransformError::InvalidSize)
 }
 
-fn rotate_free(image: &image::RgbaImage, degrees: f32) -> Result<image::RgbaImage, TransformError> {
+fn rotate_free(
+    image: &image::RgbaImage,
+    degrees: f32,
+    budget: u64,
+) -> Result<image::RgbaImage, TransformError> {
     let (w, h) = image.dimensions();
     let radians = degrees.to_radians();
     let (sin, cos) = radians.sin_cos();
@@ -145,7 +229,7 @@ fn rotate_free(image: &image::RgbaImage, degrees: f32) -> Result<image::RgbaImag
     let oh_f = (f64::from(w) * f64::from(sin.abs()) + f64::from(h) * f64::from(cos.abs())).ceil();
     if ow_f > f64::from(i32::MAX)
         || oh_f > f64::from(i32::MAX)
-        || ow_f.max(1.0) * oh_f.max(1.0) > MAX_TRANSFORM_PIXELS as f64
+        || ow_f.max(1.0) * oh_f.max(1.0) > budget as f64
     {
         return Err(TransformError::OutputTooLarge);
     }
@@ -281,5 +365,72 @@ mod tests {
             apply_transform(&sample, TransformOp::RotateFree(f32::NAN)),
             Err(TransformError::InvalidSize)
         );
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    /// 4x2, the red channel numbering the pixels.
+    fn numbered() -> RawImage {
+        RawImage::new(4, 2, (0..8).flat_map(|n| [n, 0, 0, 255]).collect()).unwrap()
+    }
+
+    fn reds(image: &RawImage) -> Vec<u8> {
+        image.rgba().chunks_exact(4).map(|p| p[0]).collect()
+    }
+
+    fn frame(json: &str) -> Frame {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn crop_comes_before_flip_and_turn() {
+        let out = apply_frame(
+            numbered(),
+            &frame(r#"{"crop":{"x":1,"y":0,"width":2,"height":2},"flipH":true,"angle":90}"#),
+        )
+        .unwrap();
+        // Cropped 1 2 / 5 6, flipped 2 1 / 6 5, turned 6 2 / 5 1.
+        assert_eq!(reds(&out), [6, 2, 5, 1]);
+    }
+
+    #[test]
+    fn a_quarter_turn_is_exact_and_a_free_one_has_clear_corners() {
+        let turned = apply_frame(numbered(), &frame(r#"{"angle":-90}"#)).unwrap();
+        assert_eq!((turned.width(), turned.height()), (2, 4));
+        let free = apply_frame(numbered(), &frame(r#"{"angle":45}"#)).unwrap();
+        assert_eq!(free.rgba()[3], 0);
+    }
+
+    #[test]
+    fn resizing_gives_the_size_asked_for_within_limits() {
+        let out = apply_frame(
+            numbered(),
+            &frame(r#"{"angle":0,"size":{"width":8,"height":3}}"#),
+        )
+        .unwrap();
+        assert_eq!((out.width(), out.height()), (8, 3));
+        let huge = frame(r#"{"angle":0,"size":{"width":100000,"height":100000}}"#);
+        assert!(apply_frame(numbered(), &huge).is_err());
+        let outside = frame(r#"{"angle":0,"crop":{"x":3,"y":0,"width":2,"height":2}}"#);
+        assert!(apply_frame(numbered(), &outside).is_err());
+    }
+
+    #[test]
+    fn a_framed_capture_may_be_as_large_as_a_capture() {
+        // A thin strip turned 45 degrees needs a square of about 32 megapixels,
+        // as a 5K capture does.
+        let strip = RawImage::new(8000, 1, vec![255; 8000 * 4]).unwrap();
+        let turned = apply_frame(strip, &frame(r#"{"angle":45}"#)).unwrap();
+        assert!(u64::from(turned.width()) * u64::from(turned.height()) > MAX_TRANSFORM_PIXELS);
+    }
+
+    #[test]
+    fn an_empty_frame_changes_nothing() {
+        assert!(Frame::default().is_identity());
+        assert!(frame(r#"{"angle":360}"#).is_identity());
+        assert!(!frame(r#"{"angle":0,"flipV":true}"#).is_identity());
     }
 }

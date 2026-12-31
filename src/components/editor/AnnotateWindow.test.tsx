@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import AnnotateWindow from "./AnnotateWindow";
 import type { EditorHost } from "./host";
+import type { Shape } from "../../lib/annotate";
 
 const hash = "ab".repeat(32);
 
@@ -16,6 +17,13 @@ function fakeHost(overrides: Partial<EditorHost> = {}) {
     close: vi.fn(async () => {}),
     destroy: vi.fn(async () => {}),
     keepOpen: vi.fn(async () => {}),
+    // jsdom has no canvas, so text is a stand-in picture of its box.
+    drawText: vi.fn((shape: Shape) => ({
+      url: "data:image/png;base64,AA==",
+      png: [1],
+      width: Math.abs(shape.end.x - shape.start.x) + 1,
+      height: 32
+    })),
     onCloseRequested: vi.fn(async (handler: () => boolean) => {
       requestClose = handler;
       return () => {};
@@ -50,7 +58,7 @@ test("opens the capture and marks the tools this build lacks", async () => {
   const { host } = await open();
   expect(host.load).toHaveBeenCalledWith(hash);
   expect(screen.getByRole("button", { name: "Arrow" })).toHaveAttribute("aria-pressed", "true");
-  for (const name of ["Crop", "Text", "Pixelate", "Highlighter", "Share", "Pin", "Upload", "Drag Me"]) {
+  for (const name of ["Combine", "Background", "Share", "Pin", "Upload", "Drag Me"]) {
     const tool = screen.getByRole("button", { name });
     expect(tool).toBeDisabled();
     expect(tool).toHaveAttribute("title", `${name} — not in this build yet`);
@@ -62,7 +70,7 @@ test("a drag draws an arrow and Copy sends it to Rust", async () => {
   drag([20, 30], [120, 90]);
   expect(drawn()).toHaveLength(1);
   await copy();
-  expect(host.copy).toHaveBeenCalledWith(hash, expect.anything());
+  expect(host.copy).toHaveBeenCalledWith(hash, expect.anything(), { angle: 0 });
   expect(sent(host)).toMatchObject([{ kind: { Arrow: { curved: false } }, drag_start: { x: 20, y: 30 }, drag_end: { x: 120, y: 90 } }]);
   expect(await screen.findByText("Copied to the clipboard.")).toBeInTheDocument();
 });
@@ -128,7 +136,7 @@ test("Save as writes the annotated capture under the typed name", async () => {
   await userEvent.clear(name);
   await userEvent.type(name, "Overview");
   await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  expect(host.save).toHaveBeenCalledWith(hash, expect.arrayContaining([expect.anything()]), "Overview");
+  expect(host.save).toHaveBeenCalledWith(hash, expect.arrayContaining([expect.anything()]), "Overview", { angle: 0 });
   expect(await screen.findByText("Saved to C:\\Pictures\\Owl\\Overview.png")).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
@@ -264,13 +272,22 @@ test("the style popover chooses the arrow and its shadow", async () => {
   expect(await exported(host)).toMatchObject([{ arrow_style: "Double" }]);
 });
 
-test("a box style change does not give boxes an arrow style", async () => {
+test("a box is not offered arrow styles", async () => {
   const { host } = await open();
   await pick("Box");
   drag([20, 30], [120, 90]);
   await pick("Style");
-  await pick("Tapered arrow");
+  expect(screen.queryByRole("button", { name: "Tapered arrow" })).toBeNull();
   expect((await exported(host))[0]).not.toHaveProperty("arrow_style");
+});
+
+test("other tools draw inside a spotlight instead of grabbing it", async () => {
+  const { host } = await open();
+  await pick("Spotlight");
+  drag([10, 10], [300, 200]);
+  await pick("Counter");
+  drag([50, 50], [50, 50]);
+  expect((await exported(host)).map((shape) => (shape as { kind: unknown }).kind)).toContain("Ellipse");
 });
 
 test("a moved shape lines up with another, unless Alt is held", async () => {
@@ -419,4 +436,332 @@ test("a hidden shape looks hidden even when selected, and cannot be changed unse
   expect(await exported(host)).toMatchObject([
     { rotation_degrees: 0, drag_start: { x: 20, y: 30 }, drag_end: { x: 120, y: 90 }, style: { stroke: { r: 245, g: 36, b: 95 } } }
   ]);
+});
+
+const click = (name: string) => userEvent.click(screen.getByRole("button", { name }));
+const kinds = (host: { copy: ReturnType<typeof vi.fn> }) => sent(host).map((shape) => shape.kind);
+const tap = (x: number, y: number) => drag([x, y], [x, y]);
+
+test("Pixelate hides an area and says how many regions are protected", async () => {
+  const { host } = await open();
+  await click("Pixelate");
+  drag([10, 10], [110, 60]);
+  await click("Redaction");
+  const panel = screen.getByRole("region", { name: "Redaction" });
+  expect(panel).toHaveTextContent("1 protected region. Original pixels are removed on export.");
+  await userEvent.click(within(panel).getByRole("button", { name: "Solid" }));
+  await copy();
+  expect(kinds(host)).toEqual([{ Redaction: { mode: "solid", strength: 70 } }]);
+  expect(screen.getByRole("button", { name: "Color" })).toBeDisabled();
+});
+
+test("the redaction strength is kept for the next one", async () => {
+  const { host } = await open();
+  await click("Pixelate");
+  drag([10, 10], [110, 60]);
+  await click("Redaction");
+  fireEvent.change(screen.getByRole("slider", { name: "Strength" }), { target: { value: "30" } });
+  drag([150, 10], [250, 60]);
+  await copy();
+  expect(kinds(host)).toEqual([
+    { Redaction: { mode: "pixelate", strength: 30 } },
+    { Redaction: { mode: "pixelate", strength: 30 } }
+  ]);
+});
+
+test("the highlighter draws in yellow and leaves the drawing colour alone", async () => {
+  const { host } = await open();
+  await click("Highlighter");
+  drag([10, 10], [110, 30]);
+  await copy();
+  expect(kinds(host)).toEqual(["Highlight"]);
+  expect(sent(host)[0].style.stroke).toMatchObject({ r: 255, g: 216, b: 77 });
+  await click("Arrow");
+  drag([10, 80], [110, 120]);
+  await copy();
+  expect(sent(host)[1].style.stroke).toMatchObject({ r: 245, g: 36, b: 95 });
+});
+
+test("the spotlight dims by the chosen amount", async () => {
+  const { host } = await open();
+  await click("Spotlight");
+  drag([10, 10], [110, 60]);
+  await click("Dim");
+  await click("80%");
+  await copy();
+  expect(kinds(host)).toEqual([{ Spotlight: { dim: 80 } }]);
+  expect(surface().querySelector("mask")).not.toBeNull();
+});
+
+test("counters number themselves and close up when one is deleted", async () => {
+  await open();
+  await click("Counter");
+  tap(50, 50);
+  tap(150, 50);
+  tap(250, 50);
+  const numbers = () => Array.from(drawn(), (mark) => mark.getAttribute("data-number"));
+  expect(numbers()).toEqual(["1", "2", "3"]);
+  await click("Select");
+  tap(150, 50);
+  fireEvent.keyDown(window, { key: "Delete" });
+  expect(numbers()).toEqual(["1", "2"]);
+});
+
+test("the pencil follows the pointer", async () => {
+  const { host } = await open();
+  await click("Pencil");
+  fireEvent.pointerDown(surface(), { button: 0, clientX: 10, clientY: 10 });
+  fireEvent.pointerMove(surface(), { clientX: 60, clientY: 10 });
+  fireEvent.pointerMove(surface(), { clientX: 60, clientY: 90 });
+  fireEvent.pointerUp(surface(), { clientX: 60, clientY: 90 });
+  await copy();
+  const [{ kind }] = sent(host) as unknown as [{ kind: { Pencil: { points: { x: number; y: number }[] } } }];
+  expect(kind.Pencil.points[0]).toEqual({ x: 10, y: 10 });
+  expect(kind.Pencil.points.at(-1)).toEqual({ x: 60, y: 90 });
+});
+
+const textBox = () => screen.queryByRole("textbox", { name: "Text" });
+
+test("text is typed on the capture, drawn as a picture and edited again", async () => {
+  const { host } = await open();
+  await click("Text");
+  tap(20, 20);
+  await userEvent.type(textBox()!, "Holiday peak 🎉");
+  fireEvent.blur(textBox()!);
+  expect(textBox()).toBeNull();
+  await copy();
+  expect(kinds(host)).toEqual([{ Bitmap: { png: [1] } }]);
+  fireEvent.doubleClick(surface(), { clientX: 25, clientY: 25 });
+  expect(textBox()).toHaveValue("Holiday peak 🎉");
+  await userEvent.clear(textBox()!);
+  fireEvent.blur(textBox()!);
+  await copy();
+  expect(sent(host)).toEqual([]);
+});
+
+test("a text box left empty leaves nothing behind", async () => {
+  const { requestClose } = await open();
+  await click("Text");
+  tap(20, 20);
+  fireEvent.keyDown(textBox()!, { key: "Escape" });
+  expect(textBox()).toBeNull();
+  expect(drawn()).toHaveLength(0);
+  expect(requestClose()).toBe(false);
+});
+
+test("closing while typing still asks to keep the words", async () => {
+  const { requestClose } = await open();
+  await click("Text");
+  tap(20, 20);
+  await userEvent.type(textBox()!, "Unsaved");
+  expect(requestClose()).toBe(true);
+  expect(drawn()).toHaveLength(1);
+});
+
+test("the colour can be typed as red, green and blue", async () => {
+  const { host } = await open();
+  drag([10, 10], [110, 60]);
+  await click("Color");
+  const red = screen.getByRole("spinbutton", { name: "Red channel" });
+  fireEvent.change(red, { target: { value: "10" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Green channel" }), { target: { value: "300" } });
+  await copy();
+  expect(sent(host)[0].style.stroke).toMatchObject({ r: 10, g: 36, b: 95 });
+});
+
+test("colours drawn with are offered again, and saved ones can be removed", async () => {
+  await open();
+  drag([10, 10], [110, 60]);
+  await click("Color");
+  const recent = screen.getByRole("group", { name: "Recent colors" });
+  expect(within(recent).getByRole("button", { name: "#F5245F" })).toBeInTheDocument();
+  const saved = screen.getByRole("group", { name: "Saved palette" });
+  fireEvent.keyDown(within(saved).getByRole("button", { name: "#0B1330" }), { key: "Delete" });
+  expect(within(saved).queryByRole("button", { name: "#0B1330" })).toBeNull();
+  expect(localStorage.getItem("owl.annotate.palette")).not.toContain("#0B1330");
+});
+
+test("controls a tool ignores are off", async () => {
+  await open();
+  const enabled = (name: string) => !screen.getByRole<HTMLButtonElement>("button", { name }).disabled;
+  await click("Highlighter");
+  expect([enabled("Color"), enabled("Width"), enabled("Style")]).toEqual([true, false, false]);
+  await click("Spotlight");
+  expect([enabled("Color"), enabled("Dim"), enabled("Style")]).toEqual([false, true, false]);
+  await click("Box");
+  await click("Style");
+  expect(screen.queryByRole("button", { name: "Curved arrow" })).toBeNull();
+});
+
+const handleDrag = (from: [number, number], to: [number, number]) => drag(from, to);
+const framed = (host: { copy: ReturnType<typeof vi.fn> }) => host.copy.mock.lastCall![2];
+
+test("cropping is kept apart from the shapes and can be undone", async () => {
+  const { host } = await open();
+  await click("Crop");
+  // The bottom right corner of a 400 by 300 capture, dragged in.
+  handleDrag([400, 300], [200, 150]);
+  expect(screen.getByTestId("crop-size")).toHaveTextContent("200 × 150");
+  await userEvent.click(within(screen.getByRole("group", { name: "Crop" })).getByRole("button", { name: "Apply crop" }));
+  await copy();
+  expect(framed(host)).toMatchObject({ crop: { x: 0, y: 0, width: 200, height: 150 } });
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  await copy();
+  expect(framed(host)).toEqual({ angle: 0 });
+});
+
+test("Escape leaves the crop as it was", async () => {
+  const { host } = await open();
+  await click("Crop");
+  handleDrag([400, 300], [200, 150]);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("group", { name: "Crop" })).toBeNull();
+  await copy();
+  expect(framed(host)).toEqual({ angle: 0 });
+});
+
+test("turning, flipping and resizing are applied to the copy", async () => {
+  const { host } = await open();
+  await click("Crop");
+  await click("Resize & rotate");
+  const panel = screen.getByRole("region", { name: "Resize and rotate" });
+  await userEvent.click(within(panel).getByRole("button", { name: "Rotate right" }));
+  await userEvent.click(within(panel).getByRole("button", { name: "Flip horizontal" }));
+  expect(within(panel).getByRole("spinbutton", { name: "Width" })).toHaveValue(300);
+  fireEvent.change(within(panel).getByRole("spinbutton", { name: "Width" }), { target: { value: "150" } });
+  expect(within(panel).getByRole("spinbutton", { name: "Height" })).toHaveValue(200);
+  await userEvent.click(within(panel).getByRole("button", { name: "Apply" }));
+  await copy();
+  // Flipping what is seen: the same as flipping first and turning the other way.
+  expect(framed(host)).toEqual({ angle: -90, flipH: true, size: { width: 150, height: 200 } });
+});
+
+test("drawing on a turned capture lands where it was pressed", async () => {
+  const { host } = await open();
+  await click("Crop");
+  await click("Resize & rotate");
+  await userEvent.click(screen.getByRole("button", { name: "Rotate right" }));
+  await userEvent.click(within(screen.getByRole("region", { name: "Resize and rotate" })).getByRole("button", { name: "Apply" }));
+  await click("Box");
+  // The top right of the turned picture is the capture's top left.
+  drag([290, 10], [250, 60]);
+  await copy();
+  const [box] = sent(host) as unknown as [{ drag_start: { x: number; y: number }; drag_end: { x: number; y: number } }];
+  expect(box.drag_start.x).toBeLessThan(20);
+  expect(box.drag_start.y).toBeLessThan(20);
+});
+
+test("closing after only a crop still asks", async () => {
+  const { requestClose } = await open();
+  await click("Crop");
+  handleDrag([400, 300], [200, 150]);
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(drawn()).toHaveLength(0);
+  expect(requestClose()).toBe(true);
+});
+
+test("a solid redaction offers no strength", async () => {
+  await open();
+  await pick("Pixelate");
+  await pick("Redaction");
+  await pick("Solid");
+  expect(screen.getByRole("button", { name: "Strength" })).toBeDisabled();
+});
+
+test("changing the dim changes it for every spotlight, not only the top one", async () => {
+  const { host } = await open();
+  await click("Spotlight");
+  drag([10, 10], [100, 100]);
+  drag([150, 150], [250, 250]);
+  // Pick up the first one, which the second lies over in the layers.
+  tap(50, 50);
+  await click("Dim");
+  await click("80%");
+  expect((await exported(host)).map((shape) => (shape as unknown as { kind: unknown }).kind))
+    .toEqual([{ Spotlight: { dim: 80 } }, { Spotlight: { dim: 80 } }]);
+});
+
+test("a size too large to export cannot be applied", async () => {
+  await open();
+  await click("Crop");
+  await click("Resize & rotate");
+  const panel = screen.getByRole("region", { name: "Resize and rotate" });
+  fireEvent.change(within(panel).getByRole("spinbutton", { name: "Width" }), { target: { value: "16000" } });
+  expect(within(panel).getByRole("alert")).toHaveTextContent("too large");
+  expect(within(panel).getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
+test("text narrowed from the keyboard gets a box as tall as it now is", async () => {
+  // Narrow text wraps, so it is taller.
+  await open({
+    drawText: vi.fn((shape: Shape) => {
+      const width = shape.end.x - shape.start.x + 1;
+      return { url: "data:image/png;base64,AA==", png: [1], width, height: width < 200 ? 64 : 32 };
+    })
+  });
+  await click("Text");
+  drag([20, 20], [225, 20]);
+  fireEvent.change(textBox()!, { target: { value: "Holiday peak" } });
+  fireEvent.blur(textBox()!);
+  const outline = () => surface().querySelector('rect[stroke="#2F6BF2"]');
+  expect(outline()).toHaveAttribute("height", "32");
+  fireEvent.keyDown(window, { key: "ArrowLeft", ctrlKey: true, shiftKey: true });
+  expect(outline()).toHaveAttribute("height", "64");
+});
+
+test("moving things about does not draw the text again", async () => {
+  const { host } = await open();
+  await click("Text");
+  drag([20, 20], [225, 20]);
+  fireEvent.change(textBox()!, { target: { value: "Holiday peak" } });
+  fireEvent.blur(textBox()!);
+  await click("Box");
+  drag([20, 100], [90, 160]);
+  host.drawText.mockClear();
+  drag([20, 130], [60, 180]);
+  await click("Select");
+  drag([100, 30], [130, 60]);
+  await copy();
+  expect(host.drawText).not.toHaveBeenCalled();
+});
+
+test("a locked crop can be made larger by a side handle and from the keyboard", async () => {
+  await open();
+  await click("Crop");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Aspect ratio" }), "1:1");
+  // In from the bottom right corner, leaving room to grow.
+  drag([350, 300], [250, 200]);
+  expect(screen.getByTestId("crop-size")).toHaveTextContent("200 × 200");
+  // The handle in the middle of the bottom side.
+  drag([150, 200], [150, 230]);
+  expect(screen.getByTestId("crop-size")).toHaveTextContent("230 × 230");
+  fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true, shiftKey: true });
+  expect(screen.getByTestId("crop-size")).toHaveTextContent("240 × 240");
+});
+
+test("a crop handle is grabbed by the square as it is drawn, without jumping", async () => {
+  await open();
+  await click("Crop");
+  const size = () => screen.getByTestId("crop-size");
+  // On a whole capture the corner square is drawn inside the corner.
+  tap(395, 295);
+  expect(size()).toHaveTextContent("400 × 300");
+  drag([395, 295], [295, 195]);
+  expect(size()).toHaveTextContent("300 × 200");
+});
+
+test("a channel value typed digit by digit is one step to undo", async () => {
+  const { host } = await open();
+  await click("Box");
+  drag([10, 10], [100, 100]);
+  const green = async () => { await copy(); return sent(host)[0].style.stroke.g; };
+  const before = await green();
+  await click("Color");
+  const field = screen.getByRole("spinbutton", { name: "Green channel" });
+  await userEvent.clear(field);
+  await userEvent.type(field, "255");
+  fireEvent.blur(field);
+  expect(await green()).toBe(255);
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  expect(await green()).toBe(before);
 });

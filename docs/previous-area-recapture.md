@@ -22,6 +22,13 @@ contained in the monitor bounds without mutating memory.
 remaining display; `clear()` removes all memory. Settings can disable/reassign
 the shortcut using the same action registry as other capture commands.
 
-Actual pixel capture/history persistence and overlay reuse are wired by later
-controller tickets; this module has no OS I/O and tests mixed-DPI replay,
-disconnect, bounds shrink, invalid input and multiple-display selection.
+This module has no OS I/O and tests mixed-DPI replay, disconnect, bounds shrink,
+invalid input and multiple-display selection.
+
+## In the app
+
+`src-tauri/src/area.rs` keeps the last chosen area in `previous-area.json` in
+Owl's config folder: the display id and a rectangle, nothing else. **Capture
+previous area** (tray, or the button in Area mode) takes those pixels again. When
+it cannot, the selection overlay opens and says why; with nothing remembered it
+opens without a message. The action has no default shortcut.

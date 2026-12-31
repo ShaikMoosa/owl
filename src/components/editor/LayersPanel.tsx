@@ -3,6 +3,12 @@ import type { KeyboardEvent, PointerEvent } from "react";
 import type { Shape, ShapeKind } from "../../lib/annotate";
 import arrow from "../../assets/annotate/arrow.svg";
 import circle from "../../assets/annotate/circle.svg";
+import counter from "../../assets/annotate/counter.svg";
+import highlighter from "../../assets/annotate/highlighter.svg";
+import pencil from "../../assets/annotate/pencil.svg";
+import pixelate from "../../assets/annotate/pixelate.svg";
+import spotlight from "../../assets/annotate/spotlight.svg";
+import text from "../../assets/annotate/text.svg";
 import eye from "../../assets/annotate/eye.svg";
 import grip from "../../assets/annotate/grip.svg";
 import line from "../../assets/annotate/line.svg";
@@ -15,7 +21,13 @@ const KINDS: Record<ShapeKind, { name: string; icon: string }> = {
   filledBox: { name: "Filled box", icon: squarefill },
   ellipse: { name: "Ellipse", icon: circle },
   line: { name: "Line", icon: line },
-  arrow: { name: "Arrow", icon: arrow }
+  arrow: { name: "Arrow", icon: arrow },
+  redact: { name: "Redaction", icon: pixelate },
+  highlighter: { name: "Highlight", icon: highlighter },
+  spotlight: { name: "Spotlight", icon: spotlight },
+  pencil: { name: "Pencil", icon: pencil },
+  counter: { name: "Counter", icon: counter },
+  text: { name: "Text", icon: text }
 };
 
 /** A row and the gap under it, as laid out in `editor.css`. */

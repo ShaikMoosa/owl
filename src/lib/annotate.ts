@@ -3,13 +3,37 @@
  * pixels; `toVectorShape` is what Rust draws into the exported image, and the
  * measures here must stay in step with `owl-core`'s rasterizer.
  */
+import { NO_FRAME, turnOf } from "./frame";
+import type { Frame, Rect } from "./frame";
+import { counterNumbers, counterRadius, digitStrokes, segmentDistance, simplify, smooth } from "./strokes";
+import type { TextBitmap } from "./textBitmap";
+
 export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
-export type ShapeKind = "box" | "filledBox" | "ellipse" | "line" | "arrow";
+export type ShapeKind =
+  | "box" | "filledBox" | "ellipse" | "line" | "arrow"
+  | "redact" | "highlighter" | "spotlight" | "pencil" | "counter" | "text";
 export type Tool = "select" | ShapeKind;
 export type ArrowStyle = "straight" | "curved" | "tapered" | "double";
-export type Style = { color: string; width: number; opacity: number; shadow?: boolean; arrow?: ArrowStyle };
-export type Shape = Style & {
+export type RedactionMode = "pixelate" | "blur" | "solid";
+export type TextAlign = "left" | "center" | "right";
+export type TextFont = "sans" | "serif" | "mono";
+export type Style = {
+  color: string;
+  width: number;
+  opacity: number;
+  shadow?: boolean;
+  arrow?: ArrowStyle;
+  /** The highlighter's colour, kept apart from the drawing colour. */
+  highlight?: string;
+  mode?: RedactionMode;
+  strength?: number;
+  dim?: number;
+  fontSize?: number;
+  align?: TextAlign;
+  font?: TextFont;
+};
+export type Shape = Omit<Style, "highlight"> & {
   id: string;
   kind: ShapeKind;
   start: Point;
@@ -18,9 +42,28 @@ export type Shape = Style & {
   rotation?: number;
   /** What a curved arrow bends towards. Unset, it has a gentle bow. */
   control?: Point;
+  /** A pencil stroke; `start` and `end` are then the corners around it. */
+  points?: Point[];
+  text?: string;
   hidden?: boolean;
 };
 export type Handle = "start" | "end" | "bend" | "rotate" | "nw" | "n" | "ne" | "sw" | "s" | "se";
+
+export const HIGHLIGHT = "#FFD84D";
+export const isStraight = (kind: ShapeKind) => kind === "line" || kind === "arrow";
+export const canTurn = (kind: ShapeKind) => kind === "box" || kind === "filledBox" || kind === "ellipse";
+/** Marks that cover an area, so need some of both width and height. */
+const isArea = (kind: ShapeKind) =>
+  kind === "box" || kind === "redact" || kind === "highlighter" || kind === "spotlight" || kind === "text";
+/** Marks with no handles to resize them by. */
+const isFixed = (kind: ShapeKind) => kind === "pencil" || kind === "counter";
+/** Whether a setting means anything to a kind of mark. */
+export function uses(kind: ShapeKind, setting: "color" | "width" | "opacity" | "shadow"): boolean {
+  if (kind === "redact" || kind === "spotlight") return false;
+  if (kind === "highlighter") return setting === "color";
+  if (kind === "text") return setting === "color" || setting === "opacity";
+  return true;
+}
 
 /** A drag shorter than this is a click, not a shape. */
 const MIN_DRAG = 3;
@@ -34,7 +77,6 @@ export function boundsOf({ start, end }: { start: Point; end: Point }) {
   };
 }
 
-export const isStraight = (kind: ShapeKind) => kind === "line" || kind === "arrow";
 const isCurved = (shape: Shape) => shape.kind === "arrow" && shape.arrow === "curved";
 
 const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max);
@@ -48,18 +90,45 @@ export function newShape(
 ): Shape | null {
   const start = onImage(from, image);
   const end = onImage(to, image);
-  if (Math.hypot(end.x - start.x, end.y - start.y) < MIN_DRAG) return null;
-  if (kind === "box" && (start.x === end.x || start.y === end.y)) return null;
-  const { arrow, shadow, ...plain } = style;
+  const { color, width, opacity, arrow, shadow } = style;
+  const base = { id, kind, start, end, color, width, opacity };
+  const shaded = shadow && uses(kind, "shadow") ? { shadow } : {};
+  // A counter is placed with a click, not dragged out.
+  if (kind === "counter") return { ...base, end: start, ...shaded };
+  if (kind === "pencil" || Math.hypot(end.x - start.x, end.y - start.y) < MIN_DRAG) return null;
+  if (isArea(kind) && (start.x === end.x || start.y === end.y)) return null;
+  if (kind === "redact") return { ...base, opacity: 100, mode: style.mode ?? "pixelate", strength: style.strength ?? 70 };
+  if (kind === "highlighter") return { ...base, color: style.highlight ?? HIGHLIGHT, opacity: 100 };
+  if (kind === "spotlight") return { ...base, opacity: 100, dim: style.dim ?? 60 };
+  if (kind === "text") return textShape(from, to, style, image, id);
+  return { ...base, ...shaded, ...(kind === "arrow" && arrow && arrow !== "straight" ? { arrow } : {}) };
+}
+
+/** A text box: as dragged, or of a readable size where the pointer was pressed. */
+export function textShape(from: Point, to: Point, style: Style, image: Size, id: string): Shape {
+  const fontSize = style.fontSize ?? 24;
+  const dragged = Math.abs(to.x - from.x) >= fontSize;
+  const width = dragged ? Math.abs(to.x - from.x) : Math.min(fontSize * 10, image.width - 1);
+  const left = dragged ? Math.min(from.x, to.x) : Math.min(from.x, image.width - 1 - width);
+  const start = onImage({ x: left, y: Math.min(from.y, to.y) }, image);
+  const end = { x: Math.round(Math.min(start.x + width, image.width - 1)), y: Math.round(start.y + fontSize * 1.35) };
+  const { color, opacity } = style;
   return {
-    id,
-    kind,
-    start,
-    end,
-    ...plain,
-    ...(shadow ? { shadow } : {}),
-    ...(kind === "arrow" && arrow && arrow !== "straight" ? { arrow } : {})
+    id, kind: "text", start, end, color, width: style.width, opacity,
+    text: "", fontSize, align: style.align ?? "left", font: style.font ?? "sans"
   };
+}
+
+/** A freehand stroke, smoothed and thinned. A press that goes nowhere draws nothing. */
+export function pencilShape(raw: Point[], style: Style, image: Size, id: string): Shape | null {
+  const points = simplify(smooth(raw.map((point) => onImage(point, image))), 1).map(whole);
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  const start = { x: Math.min(...xs), y: Math.min(...ys) };
+  const end = { x: Math.max(...xs), y: Math.max(...ys) };
+  if (points.length < 2 || Math.hypot(end.x - start.x, end.y - start.y) < MIN_DRAG) return null;
+  const { color, width, opacity, shadow } = style;
+  return { id, kind: "pencil", start, end, points, color, width, opacity, ...(shadow ? { shadow } : {}) };
 }
 
 /** A shape of a modest size around `centre`, for drawing without a pointer. */
@@ -67,6 +136,12 @@ export function shapeInMiddle(kind: ShapeKind, centre: Point, style: Style, imag
   // On a tiny capture, still big enough to count as a shape.
   const halfWidth = Math.max(image.width / 8, MIN_DRAG);
   const halfHeight = Math.max(image.height / 10, MIN_DRAG);
+  if (kind === "counter") return newShape(kind, centre, centre, style, image, id);
+  if (kind === "pencil") {
+    return pencilShape(
+      [{ x: centre.x - halfWidth, y: centre.y }, { x: centre.x + halfWidth, y: centre.y }], style, image, id
+    );
+  }
   return newShape(
     kind,
     { x: centre.x - halfWidth, y: centre.y - halfHeight },
@@ -77,7 +152,17 @@ export function shapeInMiddle(kind: ShapeKind, centre: Point, style: Style, imag
 
 /** `shape` in a new style. Plain values are left off, so a pick that changes nothing leaves it equal. */
 export function restyleShape(shape: Shape, patch: Partial<Style>): Shape {
-  const next = { ...shape, ...patch };
+  const own: Partial<Style> = {};
+  const keep = <K extends keyof Style>(key: K, applies: boolean) => {
+    if (applies && patch[key] !== undefined) own[key] = patch[key];
+  };
+  for (const setting of ["color", "width", "opacity", "shadow"] as const) keep(setting, uses(shape.kind, setting));
+  keep("arrow", shape.kind === "arrow");
+  keep("mode", shape.kind === "redact");
+  keep("strength", shape.kind === "redact");
+  keep("dim", shape.kind === "spotlight");
+  for (const setting of ["fontSize", "align", "font"] as const) keep(setting, shape.kind === "text");
+  const next = { ...shape, ...own } as Shape;
   if (next.kind !== "arrow" || next.arrow === "straight") delete next.arrow;
   if (!next.shadow) delete next.shadow;
   return next;
@@ -117,12 +202,6 @@ export function rotatePoint(point: Point, centre: Point, degrees: number): Point
   const [dx, dy] = [point.x - centre.x, point.y - centre.y];
   return { x: centre.x + dx * cos - dy * sin, y: centre.y + dx * sin + dy * cos };
 }
-
-/** Degrees in (-180, 180], whole. */
-const turnOf = (degrees: number) => {
-  const turn = ((Math.round(degrees) % 360) + 360) % 360;
-  return turn > 180 ? turn - 360 : turn;
-};
 
 const whole = (point: Point): Point => ({ x: Math.round(point.x), y: Math.round(point.y) });
 
@@ -165,6 +244,10 @@ export function taperedPoints(start: Point, end: Point, width: number): Point[] 
 
 /** The upright box around everything the shape's geometry covers. */
 export function extentOf(shape: Shape) {
+  if (shape.kind === "counter") {
+    const r = counterRadius(shape.width);
+    return { x: shape.start.x - r, y: shape.start.y - r, width: 2 * r, height: 2 * r };
+  }
   const b = boundsOf(shape);
   let points: Point[] = [shape.start, shape.end];
   if (isCurved(shape)) points.push(curvePoint(shape, 0.5));
@@ -178,13 +261,6 @@ export function extentOf(shape: Shape) {
   const ys = points.map((point) => point.y);
   const [x, y] = [Math.min(...xs), Math.min(...ys)];
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-}
-
-function segmentDistance(p: Point, a: Point, b: Point): number {
-  const [abx, aby] = [b.x - a.x, b.y - a.y];
-  const length = abx * abx + aby * aby;
-  const t = length > 0 ? clamp(((p.x - a.x) * abx + (p.y - a.y) * aby) / length, 1) : 0;
-  return Math.hypot(p.x - a.x - abx * t, p.y - a.y - aby * t);
 }
 
 function strokesOf(shape: Shape): [Point, Point][] {
@@ -204,6 +280,13 @@ function strokesOf(shape: Shape): [Point, Point][] {
 
 function hits(shape: Shape, at: Point, tolerance: number): boolean {
   if (shape.hidden) return false;
+  if (shape.kind === "counter") {
+    return Math.hypot(at.x - shape.start.x, at.y - shape.start.y) <= counterRadius(shape.width) + tolerance;
+  }
+  if (shape.kind === "pencil") {
+    const points = shape.points ?? [];
+    return points.slice(1).some((b, i) => segmentDistance(at, points[i], b) <= shape.width / 2 + tolerance);
+  }
   if (isStraight(shape.kind)) {
     const half = shape.arrow === "tapered" ? shape.width * 0.75 : shape.width / 2;
     return strokesOf(shape).some(([a, b]) => segmentDistance(at, a, b) <= half + tolerance);
@@ -222,12 +305,20 @@ function hits(shape: Shape, at: Point, tolerance: number): boolean {
   const outside = Math.max(
     b.x - point.x, point.x - (b.x + b.width), b.y - point.y, point.y - (b.y + b.height)
   );
-  return shape.kind === "filledBox" ? outside <= tolerance : Math.abs(outside) <= reach;
+  // Only a box and an ellipse are hollow.
+  return shape.kind === "box" ? Math.abs(outside) <= reach : outside <= tolerance;
+}
+
+const STAGES: Partial<Record<ShapeKind, number>> = { redact: 0, highlighter: 1, spotlight: 2 };
+
+/** Redactions, then highlights, then spotlights, then everything else as layered. */
+export function drawOrder(shapes: Shape[]): Shape[] {
+  return [...shapes].sort((a, b) => (STAGES[a.kind] ?? 3) - (STAGES[b.kind] ?? 3));
 }
 
 /** The topmost shape under `point`. */
 export function shapeAt(shapes: Shape[], point: Point, tolerance: number): Shape | null {
-  return [...shapes].reverse().find((shape) => hits(shape, point, tolerance)) ?? null;
+  return drawOrder(shapes).reverse().find((shape) => hits(shape, point, tolerance)) ?? null;
 }
 
 export function moveShape(shape: Shape, dx: number, dy: number, image: Size): Shape {
@@ -243,12 +334,14 @@ export function moveShape(shape: Shape, dx: number, dy: number, image: Size): Sh
     ...shape,
     start: by(shape.start),
     end: by(shape.end),
-    ...(shape.control ? { control: by(shape.control) } : {})
+    ...(shape.control ? { control: by(shape.control) } : {}),
+    ...(shape.points ? { points: shape.points.map(by) } : {})
   };
 }
 
 /** `gap`, when given, adds the handle that turns a box or ellipse, that far above it. */
 export function handlesOf(shape: Shape, gap = 0): { handle: Handle; point: Point }[] {
+  if (isFixed(shape.kind)) return [];
   if (isStraight(shape.kind)) {
     const ends: { handle: Handle; point: Point }[] = [{ handle: "start", point: shape.start }, { handle: "end", point: shape.end }];
     if (isCurved(shape)) ends.push({ handle: "bend", point: curvePoint(shape, 0.5) });
@@ -264,7 +357,7 @@ export function handlesOf(shape: Shape, gap = 0): { handle: Handle; point: Point
     { handle: "s", point: { x: centre, y: bottom } },
     { handle: "se", point: { x: right, y: bottom } }
   ];
-  if (gap > 0) upright.push({ handle: "rotate", point: { x: centre, y: y - gap } });
+  if (gap > 0 && canTurn(shape.kind)) upright.push({ handle: "rotate", point: { x: centre, y: y - gap } });
   return upright.map(({ handle, point }) => ({ handle, point: rotatePoint(point, centreOf(shape), shape.rotation ?? 0) }));
 }
 
@@ -303,7 +396,7 @@ export function resizeShape(shape: Shape, handle: Handle, to: Point, image: Size
   if (handle.includes("e")) right = point.x;
   if (handle.startsWith("n")) top = point.y;
   if (handle.startsWith("s")) bottom = point.y;
-  if (shape.kind === "box") {
+  if (isArea(shape.kind)) {
     [left, right] = apart(left, right);
     [top, bottom] = apart(top, bottom);
   }
@@ -324,7 +417,8 @@ function reframe(shape: Shape, start: Point, end: Point): Shape {
 }
 
 export function turnShape(shape: Shape, degrees: number): Shape {
-  if (!isStraight(shape.kind)) return { ...shape, rotation: turnOf((shape.rotation ?? 0) + degrees) };
+  if (canTurn(shape.kind)) return { ...shape, rotation: turnOf((shape.rotation ?? 0) + degrees) };
+  if (!isStraight(shape.kind)) return shape;
   const centre = centreOf(shape);
   const swing = (point: Point) => whole(rotatePoint(point, centre, degrees));
   return {
@@ -337,12 +431,41 @@ export function turnShape(shape: Shape, degrees: number): Shape {
 
 /** Make a box or ellipse wider or taller, or move a line's far end. */
 export function growShape(shape: Shape, dx: number, dy: number, image: Size): Shape {
+  if (isFixed(shape.kind)) return shape;
   if (isStraight(shape.kind)) {
     return { ...shape, end: onImage({ x: shape.end.x + dx, y: shape.end.y + dy }, image) };
   }
   const b = boundsOf(shape);
   const end = onImage({ x: b.x + Math.max(b.width + dx, 1), y: b.y + Math.max(b.height + dy, 1) }, image);
   return reframe(shape, { x: b.x, y: b.y }, end);
+}
+
+/** A rectangle as a box, so cropping uses the same handles and dragging. */
+export function cropShape({ x, y, width, height }: Rect): Shape {
+  return {
+    id: "crop", kind: "box", color: "#000000", width: 1, opacity: 100,
+    start: { x, y }, end: { x: x + width - 1, y: y + height - 1 }
+  };
+}
+
+/** The same, with its handles on the outer edges of the kept pixels. */
+export function cropEdges({ x, y, width, height }: Rect): Shape {
+  return { ...cropShape({ x, y, width, height }), start: { x: x - 0.5, y: y - 0.5 }, end: { x: x + width - 0.5, y: y + height - 0.5 } };
+}
+
+/** Half the side of a crop handle's square, in screen pixels. */
+export const CROP_HANDLE = 5;
+
+/**
+ * The crop handles: the point each one moves, and the middle of its square,
+ * which is kept whole on the capture. `px` is a screen pixel in capture pixels.
+ */
+export function cropHandlesOf(crop: { x: number; y: number; width: number; height: number }, image: Size, px: number) {
+  const half = CROP_HANDLE * px;
+  const kept = (at: number, side: number) => Math.min(Math.max(at, half - 0.5), side - 0.5 - half);
+  return handlesOf(cropEdges(crop)).map(({ handle, point }) => ({
+    handle, point, centre: { x: kept(point.x, image.width), y: kept(point.y, image.height) }
+  }));
 }
 
 const COPY_OFFSET = 12;
@@ -372,33 +495,43 @@ export function orderShape(shapes: Shape[], id: string, order: Order): Shape[] {
   return placeShape(shapes, id, target);
 }
 
-export type Timeline = { past: Shape[][]; shapes: Shape[]; future: Shape[][] };
-export const emptyTimeline: Timeline = { past: [], shapes: [], future: [] };
+/** One step of the drawing: its shapes and how the picture is framed. */
+type Step = { shapes: Shape[]; frame: Frame };
+export type Timeline = Step & { past: Step[]; future: Step[] };
+export const emptyTimeline: Timeline = { past: [], shapes: [], frame: NO_FRAME, future: [] };
 
-export function commit(timeline: Timeline, shapes: Shape[]): Timeline {
-  const same = shapes.length === timeline.shapes.length
-    && shapes.every((shape, index) => JSON.stringify(shape) === JSON.stringify(timeline.shapes[index]));
+const step = ({ shapes, frame }: Step): Step => ({ shapes, frame });
+
+export function commit(timeline: Timeline, shapes: Shape[], frame = timeline.frame): Timeline {
+  const same = JSON.stringify([shapes, frame]) === JSON.stringify([timeline.shapes, timeline.frame]);
   if (same) return timeline;
-  return { past: [...timeline.past, timeline.shapes], shapes, future: [] };
+  return { past: [...timeline.past, step(timeline)], shapes, frame, future: [] };
 }
 
 export function undo(timeline: Timeline): Timeline {
   const previous = timeline.past.at(-1);
   if (!previous) return timeline;
-  return { past: timeline.past.slice(0, -1), shapes: previous, future: [timeline.shapes, ...timeline.future] };
+  return { past: timeline.past.slice(0, -1), ...previous, future: [step(timeline), ...timeline.future] };
 }
 
 export function redo(timeline: Timeline): Timeline {
   const [next, ...future] = timeline.future;
   if (!next) return timeline;
-  return { past: [...timeline.past, timeline.shapes], shapes: next, future };
+  return { past: [...timeline.past, step(timeline)], ...next, future };
 }
 
 export type Rgba = { r: number; g: number; b: number; a: number };
 /** `owl-core`'s `VectorShape`, as serde reads it. */
 export type VectorShape = {
   id: string;
-  kind: "Ellipse" | "Line" | { Rectangle: { corner_radius: number } } | { Arrow: { head_size: number; curved: boolean } };
+  kind:
+    | "Ellipse" | "Line" | "Highlight"
+    | { Rectangle: { corner_radius: number } }
+    | { Arrow: { head_size: number; curved: boolean } }
+    | { Pencil: { points: Point[] } }
+    | { Redaction: { mode: RedactionMode; strength: number } }
+    | { Spotlight: { dim: number } }
+    | { Bitmap: { png: number[] } };
   bounds: { x: number; y: number; width: number; height: number };
   style: { stroke: Rgba; fill: Rgba | null; stroke_width: number; opacity: number };
   rotation_degrees: number;
@@ -421,6 +554,10 @@ export function toVectorShape(shape: Shape): VectorShape {
   const kind: VectorShape["kind"] =
     shape.kind === "ellipse" ? "Ellipse"
     : shape.kind === "line" ? "Line"
+    : shape.kind === "highlighter" ? "Highlight"
+    : shape.kind === "redact" ? { Redaction: { mode: shape.mode ?? "pixelate", strength: shape.strength ?? 70 } }
+    : shape.kind === "spotlight" ? { Spotlight: { dim: shape.dim ?? 60 } }
+    : shape.kind === "pencil" ? { Pencil: { points: shape.points ?? [] } }
     : shape.kind === "arrow" ? { Arrow: { head_size: arrowHeadSize(shape.width), curved: isCurved(shape) } }
     : { Rectangle: { corner_radius: cornerRadius(shape) } };
   return {
@@ -433,7 +570,7 @@ export function toVectorShape(shape: Shape): VectorShape {
       stroke_width: shape.width,
       opacity: shape.opacity
     },
-    rotation_degrees: isStraight(shape.kind) ? 0 : shape.rotation ?? 0,
+    rotation_degrees: canTurn(shape.kind) ? shape.rotation ?? 0 : 0,
     drag_start: shape.start,
     drag_end: shape.end,
     ...(isCurved(shape) ? { control: controlOf(shape) } : {}),
@@ -441,6 +578,38 @@ export function toVectorShape(shape: Shape): VectorShape {
     ...(shape.arrow === "tapered" ? { arrow_style: "Tapered" as const } : {}),
     ...(shape.shadow ? { shadow: true } : {})
   };
+}
+
+/** A counter is a filled circle with its number stroked on in white. */
+function counterWire(shape: Shape, number: number): VectorShape[] {
+  const centre = shape.start;
+  const r = counterRadius(shape.width);
+  const corners = { start: { x: centre.x - r, y: centre.y - r }, end: { x: centre.x + r, y: centre.y + r } };
+  const circle = toVectorShape({ ...shape, ...corners, kind: "ellipse", width: 1 });
+  const color = hexToRgba(shape.color);
+  circle.style = { ...circle.style, stroke: color, fill: color };
+  const digits = digitStrokes(number, centre, r).map((points, i) =>
+    toVectorShape({
+      id: `${shape.id}-d${i}`, kind: "pencil", points, ...corners,
+      color: "#FFFFFF", width: Math.max(2, Math.round(r / 6)), opacity: shape.opacity
+    })
+  );
+  return [circle, ...digits];
+}
+
+/** Everything Rust draws: hidden shapes left out, counters and text made of what it knows. */
+export function toWire(shapes: Shape[], drawText: (shape: Shape) => TextBitmap | null): VectorShape[] {
+  const numbers = counterNumbers(shapes);
+  return shapes.filter((shape) => !shape.hidden).flatMap((shape) => {
+    if (shape.kind === "counter") return counterWire(shape, numbers.get(shape.id)!);
+    if (shape.kind !== "text") return [toVectorShape(shape)];
+    const bitmap = drawText(shape);
+    // Better to fail than to save a picture with the words missing.
+    if (!bitmap) throw new Error("the text could not be drawn");
+    const wire = toVectorShape(shape);
+    const { width, height } = bitmap;
+    return [{ ...wire, kind: { Bitmap: { png: bitmap.png } }, bounds: { ...shape.start, width, height } }];
+  });
 }
 
 export type Hsv = { h: number; s: number; v: number };

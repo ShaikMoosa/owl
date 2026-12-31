@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
-import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture, openEditor } from "../lib/bridge";
+import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture, capturePreviousArea, openEditor } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), openEditor: vi.fn(), showWindow: vi.fn(async () => {}) }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), capturePreviousArea: vi.fn(), openEditor: vi.fn(), showWindow: vi.fn(async () => {}) }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -200,3 +200,25 @@ describe("LiveCapture", () => {
   });
 });
 
+
+describe("LiveCapture previous area", () => {
+  beforeEach(() => vi.mocked(capturePreviousArea).mockReset().mockResolvedValue(undefined));
+
+  it("repeats the last area from the button, with the same options", async () => {
+    render(<LiveCapture mode="area" />);
+    fireEvent.click(screen.getByRole("button", { name: "Previous area" }));
+    await waitFor(() => expect(capturePreviousArea).toHaveBeenCalledWith(false, false));
+  });
+
+  it("repeats it when the tray asks, and reports a failure", async () => {
+    let ask: (id: string) => void = () => {};
+    const subscribe = vi.fn(async (handler: (id: string) => void) => {
+      ask = handler;
+      return () => {};
+    });
+    vi.mocked(capturePreviousArea).mockRejectedValueOnce(new Error("no display is under the cursor"));
+    render(<LiveCapture subscribe={subscribe} />);
+    await act(async () => ask("capture.previous_area"));
+    expect(screen.getByText("Capture failed: no display is under the cursor")).toBeInTheDocument();
+  });
+});

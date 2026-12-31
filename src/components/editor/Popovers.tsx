@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PointerEvent } from "react";
-import { hexToHsv, hsvToHex } from "../../lib/annotate";
-import type { ArrowStyle, Style } from "../../lib/annotate";
+import { hexToHsv, hexToRgba, hsvToHex } from "../../lib/annotate";
+import type { ArrowStyle, RedactionMode, Style, TextAlign, TextFont } from "../../lib/annotate";
 import arrowCurved from "../../assets/annotate/arrow-curved.svg";
 import arrowDouble from "../../assets/annotate/arrow-double.svg";
 import arrowStraight from "../../assets/annotate/arrow-straight.svg";
@@ -18,7 +18,6 @@ export const SWATCHES = [
   { name: "Blue", color: "#2F6BF2" },
   { name: "Purple", color: "#8252E0" }
 ];
-const WIDTHS = [2, 4, 6, 8, 12, 16];
 const ARROWS: { arrow: ArrowStyle; name: string; icon: string }[] = [
   { arrow: "straight", name: "Straight arrow", icon: arrowStraight },
   { arrow: "curved", name: "Curved arrow", icon: arrowCurved },
@@ -41,14 +40,24 @@ function loadPalette(): string[] {
 
 type EyeDropperWindow = { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } };
 
-export function ColorPopover({ color, onColor, onGestureEnd }: {
+const CHANNELS = [
+  { key: "r", name: "Red channel" },
+  { key: "g", name: "Green channel" },
+  { key: "b", name: "Blue channel" }
+] as const;
+
+export function ColorPopover({ color, recent, onColor, onGestureEnd }: {
   color: string;
+  /** Colours drawn with lately, newest first. */
+  recent: string[];
   onColor: (color: string, gesture?: string) => void;
   onGestureEnd: () => void;
 }) {
   const [palette, setPalette] = useState(loadPalette);
   // What is being typed, until it makes a whole colour.
   const [typed, setTyped] = useState<string | null>(null);
+  const [channel, setChannel] = useState<{ key: string; value: string } | null>(null);
+  const rgb = hexToRgba(color);
   const hsv = hexToHsv(color);
   const [hue, setHue] = useState(hsv.h);
   // Greys carry no hue of their own, so the bar keeps the one it was on.
@@ -62,22 +71,40 @@ export function ColorPopover({ color, onColor, onGestureEnd }: {
     onColor(hsvToHex({ h: shownHue, s, v }), "color");
   }
 
-  function remember() {
-    const next = [...palette.filter((saved) => saved !== color), color].slice(-6);
+  function keep(next: string[]) {
     setPalette(next);
     localStorage.setItem(PALETTE_KEY, JSON.stringify(next));
   }
+  const remember = () => keep([...palette.filter((saved) => saved !== color), color].slice(-6));
 
-  const swatch = (value: string, name: string) => (
+  function setChannelValue(key: "r" | "g" | "b", value: string) {
+    const number = Number(value);
+    // Anything but a whole number from 0 to 255 is left in the field, unused.
+    if (value === "" || !Number.isInteger(number) || number < 0 || number > 255) {
+      setChannel({ key, value });
+      return;
+    }
+    setChannel(null);
+    const next = { ...rgb, [key]: number };
+    // The digits of one value are one change, until the field is left.
+    onColor(`#${[next.r, next.g, next.b].map((c) => c.toString(16).padStart(2, "0")).join("")}`.toUpperCase(), "color");
+  }
+
+  const swatch = (value: string, name: string, remove?: () => void) => (
     <button
       key={value}
       type="button"
       className="annotate-swatch"
       style={{ background: value }}
       aria-label={name}
-      title={name}
+      title={remove ? `${name} — press Delete to remove` : name}
       aria-pressed={value === color}
       onClick={() => onColor(value)}
+      onKeyDown={remove && ((event) => {
+        if (event.key !== "Delete" && event.key !== "Backspace") return;
+        event.preventDefault();
+        remove();
+      })}
     />
   );
 
@@ -144,9 +171,32 @@ export function ColorPopover({ color, onColor, onGestureEnd }: {
         </button>
         <span className="annotate-caption">{SWATCHES.find((item) => item.color === color)?.name ?? "Custom"}</span>
       </div>
+      <div className="annotate-channels">
+        {CHANNELS.map((item) => (
+          <input
+            key={item.key}
+            type="number"
+            min={0}
+            max={255}
+            aria-label={item.name}
+            title={item.name}
+            value={channel?.key === item.key ? channel.value : rgb[item.key]}
+            onChange={(event) => setChannelValue(item.key, event.target.value)}
+            onBlur={() => { setChannel(null); onGestureEnd(); }}
+          />
+        ))}
+      </div>
+      {recent.length > 0 && (
+        <>
+          <p className="annotate-caption">Recent</p>
+          <div className="annotate-swatches" role="group" aria-label="Recent colors">
+            {recent.map((value) => swatch(value, value))}
+          </div>
+        </>
+      )}
       <p className="annotate-caption">Saved palette</p>
-      <div className="annotate-swatches">
-        {palette.map((saved) => swatch(saved, saved))}
+      <div className="annotate-swatches" role="group" aria-label="Saved palette">
+        {palette.map((saved) => swatch(saved, saved, () => keep(palette.filter((other) => other !== saved))))}
         <button type="button" className="annotate-add" aria-label="Save this color" title="Save this color" onClick={remember}>
           <img src={plus} alt="" />
         </button>
@@ -155,46 +205,120 @@ export function ColorPopover({ color, onColor, onGestureEnd }: {
   );
 }
 
-export function WidthPopover({ width, onWidth }: { width: number; onWidth: (width: number) => void }) {
+/** Ready-made sizes for whatever the size button stands for. */
+export function SizePopover({ label, options, value, onPick }: {
+  label: string;
+  options: { value: number; name: string }[];
+  value: number;
+  onPick: (value: number) => void;
+}) {
   return (
-    <section className="annotate-popover annotate-width-popover" aria-label="Width">
-      {WIDTHS.map((value) => (
-        <button key={value} type="button" aria-pressed={value === width} onClick={() => onWidth(value)}>
-          {value} px
+    <section className="annotate-popover annotate-width-popover" aria-label={label}>
+      {options.map((option) => (
+        <button key={option.value} type="button" aria-pressed={option.value === value} onClick={() => onPick(option.value)}>
+          {option.name}
         </button>
       ))}
     </section>
   );
 }
 
-export function StylePopover({ style, remember, onRemember, onStyle, onGestureEnd }: {
+type StyleProps = {
   style: Style;
-  remember: boolean;
-  onRemember: (remember: boolean) => void;
   onStyle: (patch: Partial<Style>, gesture?: string) => void;
   onGestureEnd: () => void;
+};
+
+function Slider({ label, value, min, max, onValue, onEnd }: {
+  label: string; value: number; min: number; max: number; onValue: (value: number) => void; onEnd: () => void;
 }) {
-  const slider = (label: string, key: "width" | "opacity", min: number, max: number) => (
+  return (
     <label className="annotate-row">
       <span>{label}</span>
       <input
         type="range"
         className="annotate-slider"
-        style={{ "--filled": `${((style[key] - min) / (max - min)) * 100}%` } as Record<string, string>}
+        style={{ "--filled": `${((value - min) / (max - min)) * 100}%` } as Record<string, string>}
         min={min}
         max={max}
-        value={style[key]}
-        onChange={(event) => onStyle({ [key]: Number(event.target.value) }, key)}
-        onPointerUp={onGestureEnd}
-        onBlur={onGestureEnd}
+        value={value}
+        onChange={(event) => onValue(Number(event.target.value))}
+        onPointerUp={onEnd}
+        onBlur={onEnd}
       />
     </label>
+  );
+}
+
+function Segments<T extends string>({ label, options, value, onPick }: {
+  label: string; options: { value: T; name: string }[]; value: T; onPick: (value: T) => void;
+}) {
+  return (
+    <div className="annotate-segments" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button key={option.value} type="button" aria-pressed={option.value === value} onClick={() => onPick(option.value)}>
+          {option.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const MODES: { value: RedactionMode; name: string }[] = [
+  { value: "pixelate", name: "Pixelate" }, { value: "blur", name: "Blur" }, { value: "solid", name: "Solid" }
+];
+
+export function RedactionPopover({ style, regions, onStyle, onGestureEnd }: StyleProps & { regions: number }) {
+  const mode = style.mode ?? "pixelate";
+  return (
+    <section className="annotate-popover annotate-style-popover" aria-label="Redaction">
+      <h2>Redaction</h2>
+      <Segments label="Redaction type" options={MODES} value={mode} onPick={(picked) => onStyle({ mode: picked })} />
+      {mode !== "solid" && (
+        <Slider label="Strength" value={style.strength ?? 70} min={10} max={100}
+          onValue={(strength) => onStyle({ strength }, "strength")} onEnd={onGestureEnd} />
+      )}
+      <p className="annotate-protected">
+        {regions} protected {regions === 1 ? "region" : "regions"}. Original pixels are removed on export.
+      </p>
+    </section>
+  );
+}
+
+const FONT_NAMES: { value: TextFont; name: string }[] = [
+  { value: "sans", name: "Sans" }, { value: "serif", name: "Serif" }, { value: "mono", name: "Mono" }
+];
+const ALIGNS: { value: TextAlign; name: string }[] = [
+  { value: "left", name: "Left" }, { value: "center", name: "Center" }, { value: "right", name: "Right" }
+];
+
+export function TextPopover({ style, onStyle, onGestureEnd }: StyleProps) {
+  return (
+    <section className="annotate-popover annotate-style-popover" aria-label="Text style">
+      <h2>Text</h2>
+      <Segments label="Font" options={FONT_NAMES} value={style.font ?? "sans"} onPick={(font) => onStyle({ font })} />
+      <Segments label="Alignment" options={ALIGNS} value={style.align ?? "left"} onPick={(align) => onStyle({ align })} />
+      <Slider label="Opacity" value={style.opacity} min={10} max={100}
+        onValue={(opacity) => onStyle({ opacity }, "opacity")} onEnd={onGestureEnd} />
+    </section>
+  );
+}
+
+export function StylePopover({ style, arrows, remember, onRemember, onStyle, onGestureEnd }: StyleProps & {
+  /** Only arrows have arrow styles. */
+  arrows: boolean;
+  remember: boolean;
+  onRemember: (remember: boolean) => void;
+}) {
+  const slider = (label: string, key: "width" | "opacity", min: number, max: number) => (
+    <Slider label={label} value={style[key]} min={min} max={max}
+      onValue={(value) => onStyle({ [key]: value }, key)} onEnd={onGestureEnd} />
   );
 
   return (
     <section className="annotate-popover annotate-style-popover" aria-label="Style">
       <h2>Style</h2>
-      <div className="annotate-arrow-styles">
+      {arrows && <div className="annotate-arrow-styles">
         {ARROWS.map((item) => (
           <button
             key={item.arrow}
@@ -207,7 +331,7 @@ export function StylePopover({ style, remember, onRemember, onStyle, onGestureEn
             <img src={item.icon} alt="" />
           </button>
         ))}
-      </div>
+      </div>}
       {slider("Width", "width", 1, 24)}
       {slider("Opacity", "opacity", 10, 100)}
       <div className="annotate-row">
