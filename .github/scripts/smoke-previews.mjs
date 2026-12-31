@@ -22,6 +22,24 @@ if (!exe) throw new Error("usage: smoke-previews.mjs <path to owl-desktop.exe>")
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/** Press the X of the window with this title: "<found> <still visible>". */
+function closeWindow(title) {
+  const script = `
+Add-Type -Namespace Owl -Name Win -MemberDefinition '
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);
+[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+'
+$window = [Owl.Win]::FindWindow([NullString]::Value, "${title}")
+[void][Owl.Win]::PostMessage($window, 0x10, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
+Start-Sleep -Seconds 2
+"$($window -ne [System.IntPtr]::Zero) $([Owl.Win]::IsWindowVisible($window))"`;
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]
+  }).trim();
+}
+
 async function until(what, probe, timeout = 60_000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
@@ -100,6 +118,7 @@ const report = {};
 let main;
 let overlay;
 let editor;
+const editorLogs = [];
 try {
   main = await attach(await until("main window", async () =>
     (await targets()).find((t) => t.url.includes("tauri.localhost") && !t.url.includes("#area")), 90_000));
@@ -161,12 +180,13 @@ try {
 
   // 5. The Annotate window: open it on that capture, draw, copy, save, close.
   // The sidebar has its own "Annotate", so look inside the capture screen.
-  await until("Annotate button", () => main.run(`(() => {
+  const annotate = () => until("Annotate button", () => main.run(`(() => {
     const button = [...document.querySelectorAll('section[aria-label="Fullscreen capture"] button')]
       .find((b) => b.textContent.trim() === "Annotate" && b.checkVisibility());
     button?.click();
     return Boolean(button);
   })()`));
+  await annotate();
   const editorTarget = async () => (await targets()).find((t) => t.url.includes("#annotate="));
   editor = await attach(await until("editor window", editorTarget, 30_000));
   const surface = '[data-testid="annotate-surface"]';
@@ -239,6 +259,41 @@ try {
     () => editor.run(`document.querySelector('[role="dialog"]')?.getAttribute("aria-label")`), 10_000);
   await press('[role="dialog"] .annotate-danger');
   report.editorClosed = await until("the editor to close", async () => !(await editorTarget()), 15_000);
+  editorLogs.push(...editor.log);
+
+  // 6. Delete the capture while an editor is on it, fit the narrowest window,
+  // then close Owl's window: Owl must end with the last editor, not before.
+  report.cspViolations = await main.run("window.__violations");
+  await annotate();
+  const second = await until("second editor", editorTarget, 30_000);
+  editor = await attach(second);
+  await until("the second editor to show the capture", () => editor.run(shown));
+  await draw(0.2, 0.4);
+  const outputHash = second.url.split("#annotate=")[1];
+  report.captureDeleted = await main.run(`(async () => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const outputHash = ${JSON.stringify(outputHash)};
+    for (const entry of await invoke("history_list")) {
+      if (entry.outputHash === outputHash) await invoke("history_delete", { assetId: entry.assetId });
+    }
+    return invoke("read_capture_png", { outputHash }).then(() => false, () => true);
+  })()`);
+  await press('[aria-label="Copy"]');
+  report.copyAfterDelete = await editorStatus(/^(Copied|Copy failed)/);
+
+  await editor.send("Emulation.setDeviceMetricsOverride", { width: 960, height: 600, deviceScaleFactor: 1, mobile: false });
+  await press('[aria-label="Style"]');
+  report.stylePanel = await until("Style panel", () => editor.run(`(() => {
+    const panel = document.querySelector(".annotate-style-popover");
+    return panel ? { right: panel.getBoundingClientRect().right, room: innerWidth } : null;
+  })()`));
+  await editor.send("Emulation.clearDeviceMetricsOverride");
+
+  report.mainWindowClosed = closeWindow("Owl");
+  report.stayedForEditor = child.exitCode === null && Boolean(await editorTarget());
+  await press('[aria-label="Close"]');
+  await press('[role="dialog"] .annotate-danger');
+  report.endedWithLastEditor = await until("Owl to end", async () => child.exitCode !== null, 20_000).catch(() => false);
 } catch (error) {
   report.error = error.message;
   // What the page showed, so a failure can be diagnosed from the log.
@@ -250,8 +305,8 @@ try {
     text: document.body?.innerText.slice(0, 200)
   })`).catch((failure) => failure.message);
 } finally {
-  report.cspViolations = main ? await main.run("window.__violations").catch(() => null) : null;
-  report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? []), ...(editor?.log ?? [])])]
+  report.cspViolations ??= main ? await main.run("window.__violations").catch(() => null) : null;
+  report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? []), ...editorLogs, ...(editor?.log ?? [])])]
     .map((text) => text.slice(0, 200));
   report.appExitCode = child.exitCode;
   try {
@@ -272,6 +327,10 @@ if (report.editorCopy !== "Copied to the clipboard.") failed.push("editorCopy");
 if (!(report.savedImage?.width > 0 && report.savedImage.width === report.editorCapture?.width)) failed.push("editorSave");
 if (!report.editorMaximized) failed.push("editorMaximized");
 if (report.editorAskedBeforeClosing !== "Keep your changes?" || !report.editorClosed) failed.push("editorClose");
+if (!report.captureDeleted || report.copyAfterDelete !== "Copied to the clipboard.") failed.push("copyAfterDelete");
+if (!(report.stylePanel?.right <= report.stylePanel?.room)) failed.push("stylePanel");
+if (report.mainWindowClosed !== "True False" || !report.stayedForEditor) failed.push("mainWindowClosed");
+if (!report.endedWithLastEditor) failed.push("endedWithLastEditor");
 if (report.error) failed.push("error");
 
 console.log(JSON.stringify(report, null, 2));

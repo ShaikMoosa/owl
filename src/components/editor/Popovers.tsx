@@ -36,7 +36,11 @@ function loadPalette(): string[] {
 
 type EyeDropperWindow = { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } };
 
-export function ColorPopover({ color, onColor }: { color: string; onColor: (color: string, gesture?: string) => void }) {
+export function ColorPopover({ color, onColor, onGestureEnd }: {
+  color: string;
+  onColor: (color: string, gesture?: string) => void;
+  onGestureEnd: () => void;
+}) {
   const [palette, setPalette] = useState(loadPalette);
   // What is being typed, until it makes a whole colour.
   const [typed, setTyped] = useState<string | null>(null);
@@ -85,6 +89,8 @@ export function ColorPopover({ color, onColor }: { color: string; onColor: (colo
           pick(event);
         }}
         onPointerMove={(event) => { if (event.buttons === 1) pick(event); }}
+        onPointerUp={onGestureEnd}
+        onPointerCancel={onGestureEnd}
       >
         <span style={{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%` }} />
       </div>
@@ -100,6 +106,8 @@ export function ColorPopover({ color, onColor }: { color: string; onColor: (colo
           setHue(h);
           onColor(hsvToHex({ h, s: hsv.s || 1, v: hsv.v || 1 }), "color");
         }}
+        onPointerUp={onGestureEnd}
+        onBlur={onGestureEnd}
       />
       <div className="annotate-hex-row">
         <input

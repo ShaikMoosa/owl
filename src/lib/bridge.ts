@@ -131,6 +131,12 @@ export async function openEditor(outputHash: string): Promise<void> {
   return invoke<void>("open_editor", { outputHash });
 }
 
+/** The user backed out of closing an editor, so a pending Quit is called off. */
+export async function keepEditorOpen(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("keep_open");
+}
+
 /** Put a capture with these shapes drawn on it on the clipboard. */
 export async function copyAnnotated(outputHash: string, shapes: VectorShape[]): Promise<void> {
   if (!isTauriRuntime()) throw new Error("copy requires the Owl desktop runtime");

@@ -97,3 +97,15 @@ test("colours survive the picker", () => {
   expect(hsvToHex({ h: 0, s: 0, v: 1 })).toBe("#FFFFFF");
   expect(hsvToHex({ h: 120, s: 1, v: 1 })).toBe("#00FF00");
 });
+
+test("a box is never flat, since a flat one can't be seen but would be exported", () => {
+  const style = { color: "#F5245F", width: 4, opacity: 100 };
+  const image = { width: 400, height: 300 };
+  expect(newShape("box", { x: 20, y: 30 }, { x: 120, y: 30 }, style, image, "a")).toBeNull();
+  expect(newShape("box", { x: 20, y: 30 }, { x: 20, y: 130 }, style, image, "a")).toBeNull();
+  const box = newShape("box", { x: 20, y: 30 }, { x: 120, y: 90 }, style, image, "a")!;
+  const squashed = resizeShape(box, "s", { x: 0, y: 30 }, image);
+  expect(squashed.end.y - squashed.start.y).toBe(1);
+  const top = newShape("box", { x: 0, y: 0 }, { x: 40, y: 40 }, style, image, "b")!;
+  expect(resizeShape(top, "se", { x: 0, y: 0 }, image).end).toEqual({ x: 1, y: 1 });
+});

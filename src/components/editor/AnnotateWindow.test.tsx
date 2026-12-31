@@ -15,6 +15,7 @@ function fakeHost(overrides: Partial<EditorHost> = {}) {
     toggleMaximize: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
     destroy: vi.fn(async () => {}),
+    keepOpen: vi.fn(async () => {}),
     onCloseRequested: vi.fn(async (handler: () => boolean) => {
       requestClose = handler;
       return () => {};
@@ -171,4 +172,59 @@ test("says so when the capture cannot be read", async () => {
   const { host } = fakeHost({ load: vi.fn(async () => { throw "asset not found"; }) });
   render(<AnnotateWindow outputHash={hash} host={host} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("asset not found");
+});
+
+const shade = () => document.querySelector(".annotate-shade") as HTMLElement;
+const copiedStroke = async (host: { copy: ReturnType<typeof vi.fn> }) => { await copy(); return sent(host)[0]?.style.stroke; };
+
+test("each pick in the colour square is its own undo step", async () => {
+  const { host } = await open();
+  drag([20, 30], [120, 90]);
+  await userEvent.click(screen.getByRole("button", { name: "Color" }));
+  const pickAt = (x: number, y: number) => {
+    fireEvent.pointerDown(shade(), { clientX: x, clientY: y });
+    fireEvent.pointerUp(shade(), { clientX: x, clientY: y });
+  };
+  pickAt(0.5, 0.5);
+  const first = await copiedStroke(host);
+  pickAt(1, 0);
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(await copiedStroke(host)).toEqual(first);
+});
+
+test("a pick that changes nothing does not swallow the step before it", async () => {
+  const { host } = await open();
+  drag([20, 30], [120, 90]);
+  await userEvent.click(screen.getByRole("button", { name: "Color" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Hex color" }), { target: { value: "#FF0000" } });
+  fireEvent.pointerDown(shade(), { clientX: 1, clientY: 0 });
+  fireEvent.pointerMove(shade(), { buttons: 1, clientX: 0.5, clientY: 0.5 });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(await copiedStroke(host)).toMatchObject({ r: 255, g: 0, b: 0 });
+});
+
+test("moving a saved shape is reported as a change, not as a new one", async () => {
+  const { requestClose } = await open();
+  drag([20, 30], [120, 90]);
+  await userEvent.click(screen.getByRole("button", { name: "Save as…" }));
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+  await screen.findByText(/^Saved to/);
+  drag([70, 60], [90, 80]);
+  requestClose();
+  expect(screen.getByRole("dialog")).toHaveTextContent("You've changed the annotations since the last save.");
+});
+
+test("backing out of the unsaved question calls off a pending quit", async () => {
+  const { host, requestClose } = await open();
+  drag([20, 30], [120, 90]);
+  requestClose();
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(host.keepOpen).toHaveBeenCalledTimes(1);
+  requestClose();
+  await userEvent.keyboard("{Escape}");
+  expect(host.keepOpen).toHaveBeenCalledTimes(2);
+  requestClose();
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(host.keepOpen).toHaveBeenCalledTimes(3);
 });

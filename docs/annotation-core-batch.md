@@ -17,6 +17,10 @@ and arrows with `image_compose::rasterize_vector`. It keeps its shapes and undo
 history in the window; moving them into `AnnotationDocument` belongs with saved
 projects (ANN-11).
 
+An open editor holds the capture's bytes in memory, so Copy and Save as still work
+after the capture is deleted from History. The stored file is still removed.
+Quit, or closing Owl's window, waits for open editors: one with unsaved shapes asks first.
+
 ## `owl-core::color_style`
 
 RgbaColor parses/validates #RRGGBB and #RRGGBBAA, roundtrips lowercase hex.

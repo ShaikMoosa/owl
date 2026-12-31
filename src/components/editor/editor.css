@@ -72,7 +72,8 @@
 
 .annotate-popover { position: absolute; z-index: 2; top: 60px; display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--window); box-shadow: var(--hud); }
 .annotate-color-popover { left: 640px; width: 250px; }
-.annotate-style-popover { left: 720px; width: 260px; }
+/* Stays on screen at the narrowest window. */
+.annotate-style-popover { left: min(720px, 100% - 270px); width: 260px; }
 .annotate-width-popover { top: 48px; left: 568px; gap: 2px; padding: 6px; }
 .annotate .annotate-width-popover button { padding: 3px 14px; border-radius: 6px; text-align: left; }
 .annotate .annotate-width-popover button:hover { background: var(--control); }

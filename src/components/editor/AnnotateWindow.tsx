@@ -127,6 +127,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     if (next.remember) localStorage.setItem(STYLE_KEY, JSON.stringify(next));
     if (!selected) return;
     const changed = timeline.shapes.map((shape) => (shape.id === selected.id ? { ...shape, ...patch } : shape));
+    // A movement only starts once it changes something, so it has its own undo step.
+    if (same(changed, timeline.shapes)) return;
     const continuing = key !== undefined && gesture.current === `${selected.id}:${key}`;
     gesture.current = key === undefined ? null : `${selected.id}:${key}`;
     setTimeline((current) => (continuing ? { ...current, shapes: changed, future: [] } : commit(current, changed)));
@@ -213,11 +215,17 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     }
   }
 
+  /** Back out of a dialog, and with it any pending close. */
+  function dismiss() {
+    setDialog(null);
+    void host.keepOpen();
+  }
+
   const keys = useRef<(event: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keys.current = (event) => {
       if (dialog) {
-        if (event.key === "Escape") setDialog(null);
+        if (event.key === "Escape") dismiss();
         return;
       }
       const typing = event.target instanceof HTMLInputElement && event.target.type === "text";
@@ -249,7 +257,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  const added = timeline.shapes.filter((shape) => !savedShapes.some((old) => same(old, shape))).length;
+  const added = timeline.shapes.filter((shape) => !savedShapes.some((old) => old.id === shape.id)).length;
   const modal = dialog !== null;
 
   return (
@@ -270,7 +278,13 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             setPopover(name);
           }}
           popovers={{
-            color: <ColorPopover color={style.color} onColor={(color, key) => restyle({ color }, key)} />,
+            color: (
+              <ColorPopover
+                color={style.color}
+                onColor={(color, key) => restyle({ color }, key)}
+                onGestureEnd={() => { gesture.current = null; }}
+              />
+            ),
             width: <WidthPopover width={style.width} onWidth={(width) => { restyle({ width }); setPopover(null); }} />,
             style: (
               <StylePopover
@@ -320,14 +334,14 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             error={saveError}
             busy={saving}
             onSave={(name) => void save(name)}
-            onCancel={() => setDialog(null)}
+            onCancel={dismiss}
           />
         )}
         {dialog === "unsaved" && (
           <UnsavedDialog
             added={added}
             onRevert={() => void host.destroy()}
-            onCancel={() => setDialog(null)}
+            onCancel={dismiss}
             onSave={() => openSaveAs(true)}
           />
         )}

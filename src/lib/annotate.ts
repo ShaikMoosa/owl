@@ -37,6 +37,7 @@ export function newShape(
   const start = onImage(from, image);
   const end = onImage(to, image);
   if (Math.hypot(end.x - start.x, end.y - start.y) < MIN_DRAG) return null;
+  if (kind === "box" && (start.x === end.x || start.y === end.y)) return null;
   return { id, kind, start, end, ...style };
 }
 
@@ -129,6 +130,12 @@ export function handleAt(shape: Shape, point: Point, tolerance: number): Handle 
   return near?.handle ?? null;
 }
 
+/** Keep two edges of an outline apart: a flat one can't be seen on screen. */
+function apart(a: number, b: number): [number, number] {
+  if (a !== b) return [a, b];
+  return a > 0 ? [a - 1, b] : [a, b + 1];
+}
+
 export function resizeShape(shape: Shape, handle: Handle, to: Point, image: Size): Shape {
   const point = onImage(to, image);
   if (handle === "start" || handle === "end") return { ...shape, [handle]: point };
@@ -138,6 +145,10 @@ export function resizeShape(shape: Shape, handle: Handle, to: Point, image: Size
   if (handle.includes("e")) right = point.x;
   if (handle.startsWith("n")) top = point.y;
   if (handle.startsWith("s")) bottom = point.y;
+  if (shape.kind === "box") {
+    [left, right] = apart(left, right);
+    [top, bottom] = apart(top, bottom);
+  }
   return {
     ...shape,
     start: { x: Math.min(left, right), y: Math.min(top, bottom) },

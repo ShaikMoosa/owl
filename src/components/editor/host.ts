@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { VectorShape } from "../../lib/annotate";
-import { copyAnnotated, readCapturePng, saveAnnotated } from "../../lib/bridge";
+import { copyAnnotated, keepEditorOpen, readCapturePng, saveAnnotated } from "../../lib/bridge";
 
 export type LoadedCapture = { url: string; width: number; height: number };
 
@@ -15,6 +15,8 @@ export type EditorHost = {
   close: () => Promise<void>;
   /** Close without asking. */
   destroy: () => Promise<void>;
+  /** The user backed out of closing, so a pending Quit is called off. */
+  keepOpen: () => Promise<void>;
   /** The handler returns true to keep the window open. */
   onCloseRequested: (handler: () => boolean) => Promise<() => void>;
 };
@@ -39,6 +41,7 @@ export const tauriHost: EditorHost = {
   toggleMaximize: () => getCurrentWindow().toggleMaximize(),
   close: () => getCurrentWindow().close(),
   destroy: () => getCurrentWindow().destroy(),
+  keepOpen: keepEditorOpen,
   onCloseRequested: (handler) =>
     getCurrentWindow().onCloseRequested((event) => {
       if (handler()) event.preventDefault();
