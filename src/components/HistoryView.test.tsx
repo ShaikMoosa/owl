@@ -21,6 +21,7 @@ function fakeApi(overrides: Partial<HistoryApi> = {}): HistoryApi {
     copy: vi.fn(async () => {}),
     save: vi.fn(async () => "C:/Pictures/Owl/Owl.png"),
     annotate: vi.fn(async () => {}),
+    onCaptured: vi.fn(async () => () => {}),
     ...overrides
   };
 }
@@ -127,5 +128,56 @@ describe("HistoryView", () => {
     expect(await screen.findAllByText("No preview")).toHaveLength(2);
     fireEvent.click(cards()[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent("file is corrupt");
+  });
+});
+
+describe("History search and filters", () => {
+  const search = () => screen.getByRole("searchbox", { name: "Search history" });
+  const loaded = async (api = fakeApi()) => {
+    render(<HistoryView api={api} />);
+    await waitFor(() => expect(cards()).toHaveLength(2));
+  };
+
+  it("searches what each capture holds and counts the results", async () => {
+    await loaded();
+    fireEvent.change(search(), { target: { value: "pinned" } });
+    expect(cards()).toHaveLength(1);
+    expect(screen.getByText("1 result for “pinned”")).toBeInTheDocument();
+    fireEvent.change(search(), { target: { value: "nothing here" } });
+    expect(screen.getByText("No captures match.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(cards()).toHaveLength(2);
+  });
+
+  it("closes the details of a capture the search hides", async () => {
+    await loaded();
+    fireEvent.click(cards()[0]);
+    expect(screen.getByRole("region", { name: "Selected capture details" })).toBeInTheDocument();
+    fireEvent.change(search(), { target: { value: "pinned" } });
+    expect(screen.queryByRole("region", { name: "Selected capture details" })).toBeNull();
+  });
+
+  it("filters by kind, and says recordings are not built", async () => {
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Videos" }));
+    expect(screen.queryAllByRole("button", { name: /^Capture / })).toHaveLength(0);
+    expect(screen.getByText("No videos. Screen recording is not in this build yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Screenshots" }));
+    expect(cards()).toHaveLength(2);
+  });
+
+  it("lists a capture taken while it is open", async () => {
+    let captured: () => void = () => {};
+    const list = vi.fn(async () => [entry("new", 3 * DAY), entry("old", DAY, true)]);
+    await loaded(fakeApi({
+      list,
+      onCaptured: vi.fn(async (handler: () => void) => {
+        captured = handler;
+        return () => {};
+      })
+    }));
+    list.mockResolvedValue([entry("newest", 4 * DAY), entry("new", 3 * DAY), entry("old", DAY, true)]);
+    captured();
+    await waitFor(() => expect(cards()).toHaveLength(3));
   });
 });

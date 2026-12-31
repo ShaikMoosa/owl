@@ -211,6 +211,12 @@ export async function pinHistory(assetId: string, pinned: boolean): Promise<void
   return invoke<void>("history_pin", { assetId, pinned });
 }
 
+/** Called when a capture is published while the window is open. */
+export async function onCaptured(handler: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("owl://captured", () => handler());
+}
+
 /** Permanently delete a capture from history and disk. */
 export async function deleteHistory(assetId: string): Promise<void> {
   return invoke<void>("history_delete", { assetId });

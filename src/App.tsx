@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { OwlMark } from "./components/owl-ui";
 import ImageWorkbench from "./components/ImageWorkbench";
 import HistoryView from "./components/HistoryView";
+import { EVERYTHING } from "./lib/historyFilter";
 import LiveCapture from "./components/LiveCapture";
 import { onAction, showWindow } from "./lib/bridge";
 import type { CaptureMode } from "./components/LiveCapture";
@@ -39,6 +40,7 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
   const [mode, setMode] = useState<CaptureMode>("fullscreen");
   // Kept here so the filter lasts for the session.
   const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState(EVERYTHING);
 
   useEffect(() => {
     document.documentElement.classList.add("dark");
@@ -93,7 +95,9 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
       <main className="min-h-0 overflow-auto p-6">
         <div hidden={view !== "annotate"}><ImageWorkbench /></div>
         {/* Mounted on demand, so it lists the captures made since it was last open. */}
-        {view === "history" && <HistoryView pinnedOnly={pinnedOnly} onPinnedOnly={setPinnedOnly} />}
+        {view === "history" && (
+          <HistoryView pinnedOnly={pinnedOnly} onPinnedOnly={setPinnedOnly} filter={historyFilter} onFilter={setHistoryFilter} />
+        )}
         {/* Stays mounted so the shortcut works from any view. */}
         <div hidden={view !== "capture"}>
           <div className="mx-auto flex max-w-5xl flex-col gap-4">

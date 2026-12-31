@@ -60,3 +60,12 @@ describe("Owl shell", () => {
     expect(screen.getByRole("heading", { name: "History", level: 1 })).toBeInTheDocument();
   });
 });
+
+it("keeps the history search while other views are open", async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search history" }), { target: { value: "1920" } });
+  fireEvent.click(screen.getByRole("button", { name: "Capture" }));
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  expect(screen.getByRole("searchbox", { name: "Search history" })).toHaveValue("1920");
+});

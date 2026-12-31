@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
-import { Pin } from "lucide-react";
+import { Pin, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  copyCapture, deleteHistory, historyThumbnail, listHistory, openEditor, pinHistory, readCapturePng,
+  copyCapture, deleteHistory, historyThumbnail, listHistory, onCaptured, openEditor, pinHistory, readCapturePng,
   resetHistory, saveCapture
 } from "../lib/bridge";
 import type { HistoryEntry } from "../lib/bridge";
 import { fileStamp } from "../lib/fileStamp";
+import { EVERYTHING, matchesKind, matchesSearch } from "../lib/historyFilter";
+import type { HistoryFilter, HistoryKind } from "../lib/historyFilter";
+
+const KINDS: { kind: HistoryKind; name: string }[] = [
+  { kind: "all", name: "All" },
+  { kind: "screenshots", name: "Screenshots" },
+  { kind: "videos", name: "Videos" },
+  { kind: "gifs", name: "GIFs" }
+];
+/** What to say when a kind that Owl cannot make yet is picked. */
+const NONE: Partial<Record<HistoryKind, string>> = {
+  videos: "No videos. Screen recording is not in this build yet.",
+  gifs: "No GIFs. Screen recording is not in this build yet."
+};
 
 export type HistoryApi = {
   list: typeof listHistory;
@@ -20,6 +34,7 @@ export type HistoryApi = {
   copy: typeof copyCapture;
   save: typeof saveCapture;
   annotate: typeof openEditor;
+  onCaptured: typeof onCaptured;
 };
 
 const nativeApi: HistoryApi = {
@@ -31,7 +46,8 @@ const nativeApi: HistoryApi = {
   reset: resetHistory,
   copy: copyCapture,
   save: saveCapture,
-  annotate: openEditor
+  annotate: openEditor,
+  onCaptured
 };
 
 type Failure = { message: string; damaged: boolean };
@@ -100,12 +116,20 @@ function Thumbnail({ assetId, load }: { assetId: string; load: HistoryApi["thumb
 export default function HistoryView({
   api = nativeApi,
   pinnedOnly = false,
-  onPinnedOnly
+  onPinnedOnly,
+  filter: given,
+  onFilter
 }: {
   api?: HistoryApi;
   pinnedOnly?: boolean;
   onPinnedOnly?: (value: boolean) => void;
+  /** Kept by the caller so it lasts for the session. */
+  filter?: HistoryFilter;
+  onFilter?: (filter: HistoryFilter) => void;
 }) {
+  const [own, setOwn] = useState(EVERYTHING);
+  const filter = given ?? own;
+  const setFilter = onFilter ?? setOwn;
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -129,8 +153,29 @@ export default function HistoryView({
   useEffect(() => {
     void firstLoad.current();
   }, []);
+  const captured = useRef({ api, load });
+  useEffect(() => {
+    captured.current = { api, load };
+  });
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void captured.current.api.onCaptured(() => void captured.current.load()).then((unlisten) => {
+      if (cancelled) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
 
-  const shown = (entries ?? []).filter((entry) => !pinnedOnly || entry.pinned);
+  const query = filter.query.trim();
+  const shown = (entries ?? []).filter(
+    (entry) => (!pinnedOnly || entry.pinned) && matchesKind(entry, filter.kind) && matchesSearch(entry, query)
+  );
+  const nothing = query ? "No captures match."
+    : NONE[filter.kind] ?? (pinnedOnly ? "Nothing is pinned." : "No captures yet.");
   const selected = shown.find((entry) => entry.assetId === selectedId) ?? null;
   const preview = usePng(selected ? () => api.open(selected.outputHash) : null, selected?.outputHash ?? "");
 
@@ -211,6 +256,30 @@ export default function HistoryView({
         </Button>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Kind of capture" className="flex gap-1">
+          {KINDS.map(({ kind, name }) => (
+            <Button key={kind} size="sm" variant={filter.kind === kind ? "default" : "secondary"}
+              aria-pressed={filter.kind === kind} onClick={() => setFilter({ ...filter, kind })}>
+              {name}
+            </Button>
+          ))}
+        </div>
+        <label className="ml-auto flex items-center gap-2 rounded-lg border bg-card px-2 py-1 focus-within:border-primary">
+          <Search className="size-4 text-muted-foreground" />
+          <input type="search" aria-label="Search history" placeholder="Date, time or size" value={filter.query}
+            className="w-48 bg-transparent text-sm outline-none"
+            onChange={(event) => setFilter({ ...filter, query: event.target.value })} />
+        </label>
+      </div>
+      {query && (
+        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span role="status">{shown.length} {shown.length === 1 ? "result" : "results"} for “{query}”</span>
+          <span className="ml-auto">Search runs on this computer only</span>
+          <Button size="sm" variant="secondary" onClick={() => setFilter({ ...filter, query: "" })}>Clear search</Button>
+        </div>
+      )}
+
       {/* With nothing selected, results show here and stay in view. */}
       <p aria-live="polite" className="sticky top-0 bg-background text-xs text-muted-foreground">
         {selected ? "" : message}
@@ -220,7 +289,7 @@ export default function HistoryView({
         <div className="flex min-w-0 flex-col gap-4">
           {entries === null && <p className="text-sm text-muted-foreground">Loading history…</p>}
           {entries !== null && shown.length === 0 && (
-            <p className="text-sm text-muted-foreground">{pinnedOnly ? "Nothing is pinned." : "No captures yet."}</p>
+            <p className="text-sm text-muted-foreground">{nothing}</p>
           )}
           <ul aria-label="Captures" className="flex flex-col gap-4">
             {[...days].map(([day, inDay]) => (
