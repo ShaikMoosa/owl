@@ -1,7 +1,9 @@
 import { useRef } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { boundsOf, drawOrder, extentOf, handlesOf, isStraight } from "../../lib/annotate";
+import { boundsOf, cropEdges, drawOrder, extentOf, handlesOf, isStraight } from "../../lib/annotate";
 import type { Point, Shape } from "../../lib/annotate";
+import { regionOf, toSource, turnedSize } from "../../lib/frame";
+import type { Frame, Rect } from "../../lib/frame";
 import type { Guide } from "../../lib/snap";
 import handle from "../../assets/annotate/handle.svg";
 import type { LoadedCapture } from "./host";
@@ -14,11 +16,15 @@ export type Modifiers = { alt: boolean; shift: boolean };
 export const ROTATE_GAP = 24;
 
 export default function Stage({
-  capture, scale, shapes, selected, guides, drawing, numbers, bitmaps, children,
+  capture, scale, frame, crop, shapes, selected, guides, drawing, numbers, bitmaps, children,
   onDown, onMove, onUp, onCancel, onEnter, onDouble
 }: {
   capture: LoadedCapture;
   scale: number;
+  /** How the picture is cut and turned as shown. */
+  frame: Frame;
+  /** The rectangle being chosen, while cropping. */
+  crop?: Rect;
   shapes: Shape[];
   selected: Shape | undefined;
   guides: Guide[];
@@ -33,11 +39,19 @@ export default function Stage({
   onEnter: () => void;
   onDouble: (point: Point) => void;
 } & MarkData) {
-  const surface = useRef<SVGSVGElement>(null);
-  // Pixel (x, y) of the capture has its centre at x + 0.5 on the surface.
+  const picture = useRef<HTMLDivElement>(null);
+  const turned = turnedSize(frame, capture);
+  const region = regionOf(frame, capture);
+  // Pixel (x, y) of the capture has its centre at x + 0.5 on the sheet.
   const pointOf = (event: { clientX: number; clientY: number }) => {
-    const box = surface.current!.getBoundingClientRect();
-    return { x: (event.clientX - box.left) / scale - 0.5, y: (event.clientY - box.top) / scale - 0.5 };
+    // The picture's box is never itself turned, so its corner is reliable.
+    const box = picture.current!.getBoundingClientRect();
+    const source = toSource(
+      (event.clientX - box.left) / scale - turned.width / 2,
+      (event.clientY - box.top) / scale - turned.height / 2,
+      frame, capture
+    );
+    return { x: source.x - 0.5, y: source.y - 0.5 };
   };
   const held = (event: PointerEvent) => ({ alt: event.altKey, shift: event.shiftKey });
   const size = { width: capture.width * scale, height: capture.height * scale };
@@ -58,10 +72,14 @@ export default function Stage({
     </svg>
   );
 
+  const flip = `scale(${frame.flipH ? -1 : 1}, ${frame.flipV ? -1 : 1})`;
+  const cropHandles = crop ? handlesOf(cropEdges(crop)) : [];
+
   return (
     <div
+      ref={picture}
       className="annotate-stage"
-      style={size}
+      style={{ width: turned.width * scale, height: turned.height * scale }}
       role="group"
       aria-label="Canvas"
       tabIndex={0}
@@ -71,11 +89,22 @@ export default function Stage({
         onEnter();
       }}
     >
+      <div
+        className="annotate-window"
+        style={{
+          width: region.width * scale,
+          height: region.height * scale,
+          left: ((turned.width - region.width) * scale) / 2,
+          top: ((turned.height - region.height) * scale) / 2,
+          transform: `rotate(${frame.angle}deg) ${flip}`,
+          overflow: frame.crop ? "hidden" : "visible"
+        }}
+      >
+      <div className="annotate-sheet" style={{ ...size, left: -region.x * scale, top: -region.y * scale }}>
       <img src={capture.url} alt="Capture being annotated" draggable={false} {...size} />
       {layer("annotate-redactions", "redact")}
       {layer("annotate-highlights", "highlighter")}
       <svg
-        ref={surface}
         data-testid="annotate-surface"
         className={drawing ? "is-drawing" : undefined}
         viewBox={viewBox}
@@ -110,9 +139,21 @@ export default function Stage({
           {guides.map((guide) => guide.axis === "x"
             ? <line key={`x${guide.at}`} data-guide="x" className="annotate-guide" strokeWidth={px} x1={guide.at} x2={guide.at} y1={-0.5} y2={capture.height - 0.5} />
             : <line key={`y${guide.at}`} data-guide="y" className="annotate-guide" strokeWidth={px} x1={-0.5} x2={capture.width - 0.5} y1={guide.at} y2={guide.at} />)}
+          {crop && (
+            <g aria-hidden="true">
+              <path fill="#000" fillOpacity={0.45} fillRule="evenodd"
+                d={`M-0.5 -0.5h${capture.width}v${capture.height}h${-capture.width}z M${crop.x - 0.5} ${crop.y - 0.5}h${crop.width}v${crop.height}h${-crop.width}z`} />
+              <rect fill="none" stroke="#FFF" strokeWidth={2 * px} x={crop.x - 0.5} y={crop.y - 0.5} width={crop.width} height={crop.height} />
+              {cropHandles.map((item) => (
+                <rect key={item.handle} data-handle={item.handle} fill="#FFF" x={item.point.x - 5 * px} y={item.point.y - 5 * px} width={10 * px} height={10 * px} />
+              ))}
+            </g>
+          )}
         </g>
       </svg>
       {children}
+      </div>
+      </div>
     </div>
   );
 }

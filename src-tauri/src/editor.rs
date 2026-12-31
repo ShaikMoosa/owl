@@ -5,6 +5,7 @@ use crate::capture_ipc::{blob_root, read_png_blocking};
 use crate::delivery;
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, decode_still, encode_still};
 use owl_core::image_compose::draw_annotations;
+use owl_core::image_transform::{Frame, apply_frame};
 use owl_core::vector_shapes::VectorShape;
 use owl_platform_windows::{MAX_CAPTURE_PIXELS, clipboard};
 use std::collections::HashMap;
@@ -83,12 +84,12 @@ fn capture_png(
     }
 }
 
-/// The capture with `shapes` drawn over it, bottom-most first.
-fn annotate_png(png: Vec<u8>, shapes: &[VectorShape]) -> Result<Vec<u8>, String> {
+/// The capture with `shapes` drawn over it, bottom-most first, then framed.
+fn annotate_png(png: Vec<u8>, shapes: &[VectorShape], frame: &Frame) -> Result<Vec<u8>, String> {
     if shapes.len() > MAX_SHAPES {
         return Err(format!("a capture can hold at most {MAX_SHAPES} shapes"));
     }
-    if shapes.is_empty() {
+    if shapes.is_empty() && frame.is_identity() {
         return Ok(png);
     }
     let image = decode_still(&png, OutputFormat::Png, MAX_CAPTURE_PIXELS)
@@ -96,6 +97,8 @@ fn annotate_png(png: Vec<u8>, shapes: &[VectorShape]) -> Result<Vec<u8>, String>
     let mut canvas =
         RawImage::new(image.width, image.height, image.rgba).map_err(|error| error.to_string())?;
     draw_annotations(&mut canvas, shapes)?;
+    // Framed last, so a redaction is already in the pixels that get moved.
+    let canvas = apply_frame(canvas, frame).map_err(|error| error.to_string())?;
     let mut options = EncodeOptions::new(OutputFormat::Png);
     options.max_thumbnail_edge = 0;
     encode_still(&canvas, &options)
@@ -230,6 +233,7 @@ pub async fn copy_annotated(
     window: WebviewWindow,
     output_hash: String,
     shapes: Vec<VectorShape>,
+    frame: Option<Frame>,
 ) -> Result<(), String> {
     let root = blob_root(&app)?;
     let held = app.state::<Editors>().held(&window_label(&output_hash)?);
@@ -241,7 +245,8 @@ pub async fn copy_annotated(
         0
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let png = annotate_png(capture_png(held, root, output_hash)?, &shapes)?;
+        let frame = frame.unwrap_or_default();
+        let png = annotate_png(capture_png(held, root, output_hash)?, &shapes, &frame)?;
         let payload = delivery::clipboard_payload(png)?;
         clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
             .map_err(|error| error.to_string())
@@ -257,6 +262,7 @@ pub async fn save_annotated(
     output_hash: String,
     shapes: Vec<VectorShape>,
     name: String,
+    frame: Option<Frame>,
 ) -> Result<String, String> {
     let root = blob_root(&app)?;
     let directory = app
@@ -266,7 +272,11 @@ pub async fn save_annotated(
         .join("Owl");
     let held = app.state::<Editors>().held(&window_label(&output_hash)?);
     tauri::async_runtime::spawn_blocking(move || {
-        let png = annotate_png(capture_png(held, root, output_hash)?, &shapes)?;
+        let png = annotate_png(
+            capture_png(held, root, output_hash)?,
+            &shapes,
+            &frame.unwrap_or_default(),
+        )?;
         delivery::save_named_png(&directory, name, &png).map(|path| path.display().to_string())
     })
     .await
@@ -313,7 +323,7 @@ mod tests {
     #[test]
     fn shapes_are_drawn_into_a_copy_of_the_capture() {
         let original = black_png();
-        let annotated = annotate_png(original.clone(), &[white_box()]).unwrap();
+        let annotated = annotate_png(original.clone(), &[white_box()], &Frame::default()).unwrap();
         let image = decode_still(&annotated, OutputFormat::Png, MAX_CAPTURE_PIXELS).unwrap();
         assert_eq!((image.width, image.height), (16, 16));
         assert_eq!(&image.rgba[(2 * 16 + 2) * 4..][..4], &[255, 255, 255, 255]);
@@ -323,13 +333,16 @@ mod tests {
 
     #[test]
     fn a_capture_without_shapes_is_passed_through_untouched() {
-        assert_eq!(annotate_png(black_png(), &[]).unwrap(), black_png());
+        assert_eq!(
+            annotate_png(black_png(), &[], &Frame::default()).unwrap(),
+            black_png()
+        );
     }
 
     #[test]
     fn an_unreasonable_number_of_shapes_is_refused() {
         let shapes = vec![white_box(); MAX_SHAPES + 1];
-        assert!(annotate_png(black_png(), &shapes).is_err());
+        assert!(annotate_png(black_png(), &shapes, &Frame::default()).is_err());
     }
 
     /// The same file pins what the editor sends (`src/lib/annotate.test.ts`).
@@ -347,7 +360,12 @@ mod tests {
         let png = encode_still(&raw, &options).unwrap().bytes;
         for shape in &shapes {
             let one = std::slice::from_ref(shape);
-            assert_ne!(annotate_png(png.clone(), one).unwrap(), png, "{}", shape.id);
+            assert_ne!(
+                annotate_png(png.clone(), one, &Frame::default()).unwrap(),
+                png,
+                "{}",
+                shape.id
+            );
         }
     }
 

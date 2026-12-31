@@ -55,9 +55,11 @@ export type PopoverName = "color" | "width" | "style";
 /** One toolbar menu; `disabled` when the tool in hand ignores it. */
 export type Menu = { name: string; disabled: boolean };
 
-export default function Toolbar({ tool, onTool, styleIcon, color, size, menus, popover, onPopover, popovers, onSaveAs, window }: {
+export default function Toolbar({ tool, onTool, cropping, onCrop, styleIcon, color, size, menus, popover, onPopover, popovers, onSaveAs, window }: {
   tool: Tool;
   onTool: (tool: Tool) => void;
+  cropping: boolean;
+  onCrop: () => void;
   /** What the style button shows for the thing it styles. */
   styleIcon: "arrow" | "line" | "redact" | "text";
   color: string;
@@ -91,7 +93,9 @@ export default function Toolbar({ tool, onTool, styleIcon, color, size, menus, p
   return (
     <header className="annotate-toolbar" data-tauri-drag-region>
       <div className="annotate-group">
-        <Unbuilt name="Crop" icon={crop} />
+        <button type="button" className="annotate-tool" aria-label="Crop" title="Crop" aria-pressed={cropping} onClick={onCrop}>
+          <img src={crop} alt="" />
+        </button>
         <Unbuilt name="Combine" icon={combine} />
         <Unbuilt name="Background" icon={background} />
       </div>

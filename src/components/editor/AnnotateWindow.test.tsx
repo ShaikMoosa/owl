@@ -58,7 +58,7 @@ test("opens the capture and marks the tools this build lacks", async () => {
   const { host } = await open();
   expect(host.load).toHaveBeenCalledWith(hash);
   expect(screen.getByRole("button", { name: "Arrow" })).toHaveAttribute("aria-pressed", "true");
-  for (const name of ["Crop", "Combine", "Background", "Share", "Pin", "Upload", "Drag Me"]) {
+  for (const name of ["Combine", "Background", "Share", "Pin", "Upload", "Drag Me"]) {
     const tool = screen.getByRole("button", { name });
     expect(tool).toBeDisabled();
     expect(tool).toHaveAttribute("title", `${name} — not in this build yet`);
@@ -70,7 +70,7 @@ test("a drag draws an arrow and Copy sends it to Rust", async () => {
   drag([20, 30], [120, 90]);
   expect(drawn()).toHaveLength(1);
   await copy();
-  expect(host.copy).toHaveBeenCalledWith(hash, expect.anything());
+  expect(host.copy).toHaveBeenCalledWith(hash, expect.anything(), { angle: 0 });
   expect(sent(host)).toMatchObject([{ kind: { Arrow: { curved: false } }, drag_start: { x: 20, y: 30 }, drag_end: { x: 120, y: 90 } }]);
   expect(await screen.findByText("Copied to the clipboard.")).toBeInTheDocument();
 });
@@ -136,7 +136,7 @@ test("Save as writes the annotated capture under the typed name", async () => {
   await userEvent.clear(name);
   await userEvent.type(name, "Overview");
   await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  expect(host.save).toHaveBeenCalledWith(hash, expect.arrayContaining([expect.anything()]), "Overview");
+  expect(host.save).toHaveBeenCalledWith(hash, expect.arrayContaining([expect.anything()]), "Overview", { angle: 0 });
   expect(await screen.findByText("Saved to C:\\Pictures\\Owl\\Overview.png")).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
@@ -591,4 +591,71 @@ test("controls a tool ignores are off", async () => {
   await click("Box");
   await click("Style");
   expect(screen.queryByRole("button", { name: "Curved arrow" })).toBeNull();
+});
+
+const handleDrag = (from: [number, number], to: [number, number]) => drag(from, to);
+const framed = (host: { copy: ReturnType<typeof vi.fn> }) => host.copy.mock.lastCall![2];
+
+test("cropping is kept apart from the shapes and can be undone", async () => {
+  const { host } = await open();
+  await click("Crop");
+  // The bottom right corner of a 400 by 300 capture, dragged in.
+  handleDrag([400, 300], [200, 150]);
+  expect(screen.getByTestId("crop-size")).toHaveTextContent("200 × 150");
+  await userEvent.click(within(screen.getByRole("group", { name: "Crop" })).getByRole("button", { name: "Apply crop" }));
+  await copy();
+  expect(framed(host)).toMatchObject({ crop: { x: 0, y: 0, width: 200, height: 150 } });
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+  await copy();
+  expect(framed(host)).toEqual({ angle: 0 });
+});
+
+test("Escape leaves the crop as it was", async () => {
+  const { host } = await open();
+  await click("Crop");
+  handleDrag([400, 300], [200, 150]);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("group", { name: "Crop" })).toBeNull();
+  await copy();
+  expect(framed(host)).toEqual({ angle: 0 });
+});
+
+test("turning, flipping and resizing are applied to the copy", async () => {
+  const { host } = await open();
+  await click("Crop");
+  await click("Resize & rotate");
+  const panel = screen.getByRole("region", { name: "Resize and rotate" });
+  await userEvent.click(within(panel).getByRole("button", { name: "Rotate right" }));
+  await userEvent.click(within(panel).getByRole("button", { name: "Flip horizontal" }));
+  expect(within(panel).getByRole("spinbutton", { name: "Width" })).toHaveValue(300);
+  fireEvent.change(within(panel).getByRole("spinbutton", { name: "Width" }), { target: { value: "150" } });
+  expect(within(panel).getByRole("spinbutton", { name: "Height" })).toHaveValue(200);
+  await userEvent.click(within(panel).getByRole("button", { name: "Apply" }));
+  await copy();
+  // Flipping what is seen: the same as flipping first and turning the other way.
+  expect(framed(host)).toEqual({ angle: -90, flipH: true, size: { width: 150, height: 200 } });
+});
+
+test("drawing on a turned capture lands where it was pressed", async () => {
+  const { host } = await open();
+  await click("Crop");
+  await click("Resize & rotate");
+  await userEvent.click(screen.getByRole("button", { name: "Rotate right" }));
+  await userEvent.click(within(screen.getByRole("region", { name: "Resize and rotate" })).getByRole("button", { name: "Apply" }));
+  await click("Box");
+  // The top right of the turned picture is the capture's top left.
+  drag([290, 10], [250, 60]);
+  await copy();
+  const [box] = sent(host) as unknown as [{ drag_start: { x: number; y: number }; drag_end: { x: number; y: number } }];
+  expect(box.drag_start.x).toBeLessThan(20);
+  expect(box.drag_start.y).toBeLessThan(20);
+});
+
+test("closing after only a crop still asks", async () => {
+  const { requestClose } = await open();
+  await click("Crop");
+  handleDrag([400, 300], [200, 150]);
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(drawn()).toHaveLength(0);
+  expect(requestClose()).toBe(true);
 });

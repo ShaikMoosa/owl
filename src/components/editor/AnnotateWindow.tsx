@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  alongAngle, commit, duplicateShape, emptyTimeline, extentOf, growShape, handleAt, HIGHLIGHT, isStraight, moveShape, newShape,
+  alongAngle, commit, cropEdges, cropShape, duplicateShape, emptyTimeline, extentOf, growShape, handleAt, HIGHLIGHT, isStraight, moveShape, newShape,
   orderShape, pencilShape, placeShape, redo, resizeShape, restyleShape, shapeAt, shapeInMiddle, textShape, toWire, turnShape, undo, uses
 } from "../../lib/annotate";
 import type { Handle, Point, Shape, Style, Tool } from "../../lib/annotate";
+import { applyAspect, NO_FRAME, regionOf, turnedSize } from "../../lib/frame";
+import type { Frame, Rect } from "../../lib/frame";
 import { fileStamp } from "../../lib/fileStamp";
 import { strengthName } from "../../lib/redaction";
 import { snapExtent, snapPoint, snapTargets } from "../../lib/snap";
 import type { Guide } from "../../lib/snap";
 import BottomBar from "./BottomBar";
+import { CropBar, FramePopover } from "./CropControls";
 import type { Zoom } from "./BottomBar";
 import { SaveAsDialog, UnsavedDialog } from "./Dialogs";
 import { tauriHost } from "./host";
@@ -77,6 +80,11 @@ function loadPreferences(): Preferences {
   return DEFAULTS;
 }
 
+type Cropping = {
+  rect: Rect;
+  aspect: string;
+  drag: { handle: Handle | null; from: Point; rect: Rect } | null;
+};
 type Preview = { preview: Shape[]; guides: Guide[] };
 type Drag = Preview & (
   | { mode: "draw"; from: Point; id: string; points: Point[] }
@@ -98,7 +106,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   const [capture, setCapture] = useState<LoadedCapture | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [timeline, setTimeline] = useState(emptyTimeline);
-  const [savedShapes, setSavedShapes] = useState<Shape[]>([]);
+  const [saved, setSaved] = useState<{ shapes: Shape[]; frame: Frame }>({ shapes: [], frame: NO_FRAME });
+  const [cropping, setCropping] = useState<Cropping | null>(null);
+  // A turn or size being tried, before it is applied.
+  const [framing, setFraming] = useState<Frame | null>(null);
   const [tool, setTool] = useState<Tool>("arrow");
   const [preferences, setPreferences] = useState(loadPreferences);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -136,10 +147,13 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   );
   const closeAsked = useRef<() => boolean>(() => false);
 
+  // While cropping, the whole capture is shown as it was taken.
+  const shownFrame = framing ?? (cropping ? NO_FRAME : timeline.frame);
   // 100% is one capture pixel to one screen pixel.
   const ratio = window.devicePixelRatio || 1;
-  const fit = capture && room.width > 0
-    ? Math.min(1, ((room.width - 80) * ratio) / capture.width, ((room.height - 80) * ratio) / capture.height)
+  const picture = capture && turnedSize(shownFrame, capture);
+  const fit = picture && room.width > 0
+    ? Math.min(1, ((room.width - 80) * ratio) / picture.width, ((room.height - 80) * ratio) / picture.height)
     : 1;
   const scale = (zoom === "fit" ? Math.max(fit, 0.05) : zoom) / ratio;
 
@@ -296,10 +310,91 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     return { preview: replace(resizeShape(original, handle, to.point, capture, held.shift)), guides };
   }
 
+  function leaveCrop() {
+    setCropping(null);
+    setFraming(null);
+  }
+
+  function startCrop() {
+    if (!capture) return;
+    finishText();
+    setSelectedId(null);
+    setPopover(null);
+    setFraming(null);
+    setCropping({ rect: regionOf(timeline.frame, capture), aspect: "free", drag: null });
+  }
+
+  const ratioOf = (aspect: string) => {
+    if (aspect === "free" || !capture) return null;
+    if (aspect === "original") return capture.width / capture.height;
+    const [across, down] = aspect.split(":").map(Number);
+    return across / down;
+  };
+
+  /** The crop rectangle once `handle` (or, unset, the whole of it) is taken to `to`. */
+  function dragCrop(start: Rect, handle: Handle | null, from: Point, to: Point, aspect: string): Rect {
+    if (!capture) return start;
+    const box = cropShape(start);
+    // The pointer is on an edge between pixels; the box's corners are the
+    // pixels just inside it.
+    const inside = handle && {
+      x: to.x + (handle.includes("w") ? 0.5 : -0.5),
+      y: to.y + (handle.startsWith("n") ? 0.5 : -0.5)
+    };
+    const moved = handle && inside
+      ? resizeShape(box, handle, inside, capture)
+      : moveShape(box, to.x - from.x, to.y - from.y, capture);
+    const rect = {
+      x: moved.start.x,
+      y: moved.start.y,
+      width: moved.end.x - moved.start.x + 1,
+      height: moved.end.y - moved.start.y + 1
+    };
+    const ratio = handle && ratioOf(aspect);
+    if (!ratio) return rect;
+    const fitted = applyAspect(rect, ratio);
+    // The side across from the handle stays where it is.
+    return {
+      ...fitted,
+      x: handle.includes("w") ? rect.x + rect.width - fitted.width : rect.x,
+      y: handle.startsWith("n") ? rect.y + rect.height - fitted.height : rect.y
+    };
+  }
+
+  function chooseAspect(aspect: string) {
+    if (!cropping || !capture) return;
+    const ratio = ratioOf(aspect);
+    setCropping({ ...cropping, aspect, rect: ratio ? applyAspect(cropping.rect, ratio) : cropping.rect });
+  }
+
+  function applyFrame(frame: Frame) {
+    setTimeline((current) => commit(current, current.shapes, frame));
+    leaveCrop();
+  }
+
+  function applyCrop() {
+    if (!cropping || !capture) return;
+    const { rect } = cropping;
+    const whole = rect.x === 0 && rect.y === 0 && rect.width === capture.width && rect.height === capture.height;
+    const next: Frame = { ...timeline.frame, crop: rect };
+    if (whole) delete next.crop;
+    // A size chosen for the old crop would stretch the new one.
+    if (JSON.stringify(next.crop) !== JSON.stringify(timeline.frame.crop)) delete next.size;
+    applyFrame(next);
+  }
+
   function press(point: Point, held: Modifiers) {
     setPopover(null);
     gesture.current = null;
     if (!capture) return;
+    if (framing) return;
+    if (cropping) {
+      const handle = handleAt(cropEdges(cropping.rect), point, REACH / scale);
+      const { x, y, width, height } = cropping.rect;
+      const inside = point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
+      if (handle || inside) setCropping({ ...cropping, drag: { handle, from: point, rect: cropping.rect } });
+      return;
+    }
     // A press away from the text being typed only finishes it.
     if (editingRef.current) {
       finishText();
@@ -333,6 +428,12 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   }
 
   function move(point: Point, held: Modifiers) {
+    if (cropping) {
+      setCropping((current) => current?.drag
+        ? { ...current, rect: dragCrop(current.drag.rect, current.drag.handle, current.drag.from, point, current.aspect) }
+        : current);
+      return;
+    }
     setDrag((current) => {
       if (!current) return current;
       const next = current.mode === "draw" ? { ...current, points: [...current.points, point] } : current;
@@ -341,6 +442,16 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   }
 
   function release(point: Point, held: Modifiers) {
+    if (cropping) {
+      setCropping((current) => current?.drag
+        ? {
+          ...current,
+          rect: dragCrop(current.drag.rect, current.drag.handle, current.drag.from, point, current.aspect),
+          drag: null
+        }
+        : current);
+      return;
+    }
     if (!drag || !capture) return;
     setDrag(null);
     if (drag.mode === "draw" && tool === "text") {
@@ -398,7 +509,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
 
   async function copy() {
     try {
-      await host.copy(outputHash, drawable(finishText()));
+      await host.copy(outputHash, drawable(finishText()), timeline.frame);
       setStatus("Copied to the clipboard.");
     } catch (error) {
       setStatus(`Copy failed: ${message(error)}`);
@@ -415,11 +526,11 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   }
 
   async function save(name: string) {
-    const saved = timeline.shapes;
+    const { shapes: kept, frame } = timeline;
     setSaving(true);
     try {
-      const path = await host.save(outputHash, drawable(saved), name);
-      setSavedShapes(saved);
+      const path = await host.save(outputHash, drawable(kept), name, frame);
+      setSaved({ shapes: kept, frame });
       setStatus(`Saved to ${path}`);
       setDialog(null);
       if (closeAfterSave.current) await host.destroy();
@@ -455,6 +566,27 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       const typing = event.target instanceof HTMLTextAreaElement
         || (event.target instanceof HTMLInputElement && (event.target.type === "text" || event.target.type === "number"));
       const adjusting = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
+      if (cropping && capture) {
+        if (event.key === "Escape") {
+          if (framing) setFraming(null);
+          else leaveCrop();
+          return;
+        }
+        if (typing || adjusting || framing) return;
+        const nudge = NUDGES[event.key];
+        if (event.key === "Enter") applyCrop();
+        else if (nudge) {
+          const by = event.shiftKey ? 10 : 1;
+          const { x, y, width, height } = cropping.rect;
+          const [dx, dy] = [nudge[0] * by, nudge[1] * by];
+          const rect = command
+            ? dragCrop(cropping.rect, "se", { x: 0, y: 0 }, { x: x + width - 0.5 + dx, y: y + height - 0.5 + dy }, cropping.aspect)
+            : dragCrop(cropping.rect, null, { x: 0, y: 0 }, { x: dx, y: dy }, cropping.aspect);
+          setCropping({ ...cropping, rect });
+        } else return;
+        event.preventDefault();
+        return;
+      }
       if (event.key === "Escape") {
         if (popover) setPopover(null);
         else if (drag) setDrag(null);
@@ -475,7 +607,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   useEffect(() => {
     closeAsked.current = () => {
       const now = finishText();
-      if (same(now, savedShapes)) return false;
+      if (same([now, timeline.frame], [saved.shapes, saved.frame])) return false;
       setPopover(null);
       setDialog("unsaved");
       return true;
@@ -487,7 +619,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  const added = timeline.shapes.filter((shape) => !savedShapes.some((old) => old.id === shape.id)).length;
+  const added = timeline.shapes.filter((shape) => !saved.shapes.some((old) => old.id === shape.id)).length;
   const modal = dialog !== null;
 
   const sizeName = kind === "text" ? "Size" : kind === "redact" ? "Strength" : kind === "spotlight" ? "Dim" : "Width";
@@ -502,7 +634,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       <div inert={modal}>
         <Toolbar
           tool={tool}
+          cropping={cropping !== null}
+          onCrop={() => { if (cropping) leaveCrop(); else startCrop(); }}
           onTool={(next) => {
+            leaveCrop();
             setTool(next);
             setSelectedId(null);
           }}
@@ -580,6 +715,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             <Stage
               capture={capture}
               scale={scale}
+              frame={shownFrame}
+              crop={cropping && !framing ? cropping.rect : undefined}
               shapes={editing ? shapes.filter((shape) => shape.id !== editing.id) : shapes}
               selected={editing ? undefined : selected}
               guides={drag?.guides ?? []}
@@ -590,7 +727,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
               onMove={move}
               onUp={release}
               onCancel={() => setDrag(null)}
-              onEnter={() => { if (target?.kind === "text") write(target); else drawInMiddle(); }}
+              onEnter={() => { if (cropping) applyCrop(); else if (target?.kind === "text") write(target); else drawInMiddle(); }}
               onDouble={(point) => {
                 const hit = shapeAt(timeline.shapes, point, REACH / scale);
                 if (hit?.kind === "text") {
@@ -619,6 +756,30 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             <p className="annotate-caption annotate-loading">Opening the capture…</p>
           )}
         </div>
+        {cropping && !framing && (
+          <CropBar
+            rect={cropping.rect}
+            aspect={cropping.aspect}
+            onAspect={chooseAspect}
+            onFrame={() => {
+              const next: Frame = { ...timeline.frame, crop: cropping.rect };
+              const { rect } = cropping;
+              if (capture && rect.width === capture.width && rect.height === capture.height) delete next.crop;
+              setFraming(next);
+            }}
+            onCancel={leaveCrop}
+            onApply={applyCrop}
+          />
+        )}
+        {framing && capture && (
+          <FramePopover
+            frame={framing}
+            capture={capture}
+            onFrame={setFraming}
+            onReset={() => setFraming(framing.crop ? { angle: 0, crop: framing.crop } : NO_FRAME)}
+            onApply={() => applyFrame(framing)}
+          />
+        )}
         {layers && (
           <div className="annotate-side" inert={modal}>
             <LayersPanel

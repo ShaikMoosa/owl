@@ -3,6 +3,8 @@
  * pixels; `toVectorShape` is what Rust draws into the exported image, and the
  * measures here must stay in step with `owl-core`'s rasterizer.
  */
+import { NO_FRAME, turnOf } from "./frame";
+import type { Frame, Rect } from "./frame";
 import { counterNumbers, counterRadius, digitStrokes, segmentDistance, simplify, smooth } from "./strokes";
 import type { TextBitmap } from "./textBitmap";
 
@@ -200,12 +202,6 @@ export function rotatePoint(point: Point, centre: Point, degrees: number): Point
   const [dx, dy] = [point.x - centre.x, point.y - centre.y];
   return { x: centre.x + dx * cos - dy * sin, y: centre.y + dx * sin + dy * cos };
 }
-
-/** Degrees in (-180, 180], whole. */
-const turnOf = (degrees: number) => {
-  const turn = ((Math.round(degrees) % 360) + 360) % 360;
-  return turn > 180 ? turn - 360 : turn;
-};
 
 const whole = (point: Point): Point => ({ x: Math.round(point.x), y: Math.round(point.y) });
 
@@ -444,6 +440,19 @@ export function growShape(shape: Shape, dx: number, dy: number, image: Size): Sh
   return reframe(shape, { x: b.x, y: b.y }, end);
 }
 
+/** A rectangle as a box, so cropping uses the same handles and dragging. */
+export function cropShape({ x, y, width, height }: Rect): Shape {
+  return {
+    id: "crop", kind: "box", color: "#000000", width: 1, opacity: 100,
+    start: { x, y }, end: { x: x + width - 1, y: y + height - 1 }
+  };
+}
+
+/** The same, with its handles on the outer edges of the kept pixels. */
+export function cropEdges({ x, y, width, height }: Rect): Shape {
+  return { ...cropShape({ x, y, width, height }), start: { x: x - 0.5, y: y - 0.5 }, end: { x: x + width - 0.5, y: y + height - 0.5 } };
+}
+
 const COPY_OFFSET = 12;
 
 export function duplicateShape(shape: Shape, id: string, image: Size): Shape {
@@ -471,26 +480,29 @@ export function orderShape(shapes: Shape[], id: string, order: Order): Shape[] {
   return placeShape(shapes, id, target);
 }
 
-export type Timeline = { past: Shape[][]; shapes: Shape[]; future: Shape[][] };
-export const emptyTimeline: Timeline = { past: [], shapes: [], future: [] };
+/** One step of the drawing: its shapes and how the picture is framed. */
+type Step = { shapes: Shape[]; frame: Frame };
+export type Timeline = Step & { past: Step[]; future: Step[] };
+export const emptyTimeline: Timeline = { past: [], shapes: [], frame: NO_FRAME, future: [] };
 
-export function commit(timeline: Timeline, shapes: Shape[]): Timeline {
-  const same = shapes.length === timeline.shapes.length
-    && shapes.every((shape, index) => JSON.stringify(shape) === JSON.stringify(timeline.shapes[index]));
+const step = ({ shapes, frame }: Step): Step => ({ shapes, frame });
+
+export function commit(timeline: Timeline, shapes: Shape[], frame = timeline.frame): Timeline {
+  const same = JSON.stringify([shapes, frame]) === JSON.stringify([timeline.shapes, timeline.frame]);
   if (same) return timeline;
-  return { past: [...timeline.past, timeline.shapes], shapes, future: [] };
+  return { past: [...timeline.past, step(timeline)], shapes, frame, future: [] };
 }
 
 export function undo(timeline: Timeline): Timeline {
   const previous = timeline.past.at(-1);
   if (!previous) return timeline;
-  return { past: timeline.past.slice(0, -1), shapes: previous, future: [timeline.shapes, ...timeline.future] };
+  return { past: timeline.past.slice(0, -1), ...previous, future: [step(timeline), ...timeline.future] };
 }
 
 export function redo(timeline: Timeline): Timeline {
   const [next, ...future] = timeline.future;
   if (!next) return timeline;
-  return { past: [...timeline.past, timeline.shapes], shapes: next, future };
+  return { past: [...timeline.past, step(timeline)], ...next, future };
 }
 
 export type Rgba = { r: number; g: number; b: number; a: number };

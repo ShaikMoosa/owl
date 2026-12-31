@@ -85,6 +85,61 @@ pub enum TransformOp {
     RotateFree(f32),
 }
 
+/// How an annotated capture is cut and turned before it leaves the editor.
+/// `src/lib/frame.ts` shows the same thing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Frame {
+    pub crop: Option<RectI>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    /// Clockwise degrees.
+    pub angle: i16,
+    pub size: Option<FrameSize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub struct FrameSize {
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Frame {
+    pub fn is_identity(&self) -> bool {
+        self.crop.is_none()
+            && !self.flip_h
+            && !self.flip_v
+            && self.angle.rem_euclid(360) == 0
+            && self.size.is_none()
+    }
+}
+
+/// Crop, flip, turn and resize, in that order.
+pub fn apply_frame(mut image: RawImage, frame: &Frame) -> Result<RawImage, TransformError> {
+    let angle = frame.angle.rem_euclid(360);
+    let turn = match angle {
+        0 => None,
+        // Whole quarters move pixels without resampling them.
+        90 | 180 | 270 => Some(TransformOp::RotateQuarter((angle / 90) as u8)),
+        _ => Some(TransformOp::RotateFree(f32::from(angle))),
+    };
+    let steps = [
+        frame.crop.map(TransformOp::Crop),
+        frame.flip_h.then_some(TransformOp::FlipHorizontal),
+        frame.flip_v.then_some(TransformOp::FlipVertical),
+        turn,
+        frame.size.map(|size| TransformOp::Resize {
+            width: size.width,
+            height: size.height,
+            lock_aspect: false,
+        }),
+    ];
+    for step in steps.into_iter().flatten() {
+        image = apply_transform(&image, step)?;
+    }
+    Ok(image)
+}
+
 /// Apply a non-destructive pixel transform, always returning new RGBA bytes.
 pub fn apply_transform(raw: &RawImage, op: TransformOp) -> Result<RawImage, TransformError> {
     let image = image::RgbaImage::from_raw(raw.width(), raw.height(), raw.rgba().to_vec())
@@ -281,5 +336,63 @@ mod tests {
             apply_transform(&sample, TransformOp::RotateFree(f32::NAN)),
             Err(TransformError::InvalidSize)
         );
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    /// 4x2, the red channel numbering the pixels.
+    fn numbered() -> RawImage {
+        RawImage::new(4, 2, (0..8).flat_map(|n| [n, 0, 0, 255]).collect()).unwrap()
+    }
+
+    fn reds(image: &RawImage) -> Vec<u8> {
+        image.rgba().chunks_exact(4).map(|p| p[0]).collect()
+    }
+
+    fn frame(json: &str) -> Frame {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn crop_comes_before_flip_and_turn() {
+        let out = apply_frame(
+            numbered(),
+            &frame(r#"{"crop":{"x":1,"y":0,"width":2,"height":2},"flipH":true,"angle":90}"#),
+        )
+        .unwrap();
+        // Cropped 1 2 / 5 6, flipped 2 1 / 6 5, turned 6 2 / 5 1.
+        assert_eq!(reds(&out), [6, 2, 5, 1]);
+    }
+
+    #[test]
+    fn a_quarter_turn_is_exact_and_a_free_one_has_clear_corners() {
+        let turned = apply_frame(numbered(), &frame(r#"{"angle":-90}"#)).unwrap();
+        assert_eq!((turned.width(), turned.height()), (2, 4));
+        let free = apply_frame(numbered(), &frame(r#"{"angle":45}"#)).unwrap();
+        assert_eq!(free.rgba()[3], 0);
+    }
+
+    #[test]
+    fn resizing_gives_the_size_asked_for_within_limits() {
+        let out = apply_frame(
+            numbered(),
+            &frame(r#"{"angle":0,"size":{"width":8,"height":3}}"#),
+        )
+        .unwrap();
+        assert_eq!((out.width(), out.height()), (8, 3));
+        let huge = frame(r#"{"angle":0,"size":{"width":100000,"height":100000}}"#);
+        assert!(apply_frame(numbered(), &huge).is_err());
+        let outside = frame(r#"{"angle":0,"crop":{"x":3,"y":0,"width":2,"height":2}}"#);
+        assert!(apply_frame(numbered(), &outside).is_err());
+    }
+
+    #[test]
+    fn an_empty_frame_changes_nothing() {
+        assert!(Frame::default().is_identity());
+        assert!(frame(r#"{"angle":360}"#).is_identity());
+        assert!(!frame(r#"{"angle":0,"flipV":true}"#).is_identity());
     }
 }

@@ -1,3 +1,4 @@
+import type { Frame } from "./frame";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import snapshot from "../../contracts/actions.golden.json";
@@ -138,15 +139,17 @@ export async function keepEditorOpen(): Promise<void> {
 }
 
 /** Put a capture with these shapes drawn on it on the clipboard. */
-export async function copyAnnotated(outputHash: string, shapes: VectorShape[]): Promise<void> {
+export async function copyAnnotated(outputHash: string, shapes: VectorShape[], frame?: Frame): Promise<void> {
   if (!isTauriRuntime()) throw new Error("copy requires the Owl desktop runtime");
-  return invoke<void>("copy_annotated", { outputHash, shapes });
+  return invoke<void>("copy_annotated", { outputHash, shapes, frame });
 }
 
 /** Save a capture with these shapes drawn on it; resolves to the new file's path. */
-export async function saveAnnotated(outputHash: string, shapes: VectorShape[], name: string): Promise<string> {
+export async function saveAnnotated(
+  outputHash: string, shapes: VectorShape[], name: string, frame?: Frame
+): Promise<string> {
   if (!isTauriRuntime()) throw new Error("save requires the Owl desktop runtime");
-  return invoke<string>("save_annotated", { outputHash, shapes, name });
+  return invoke<string>("save_annotated", { outputHash, shapes, name, frame });
 }
 
 /** A rectangle in the frozen image's physical pixels. */

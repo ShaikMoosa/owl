@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Shape, VectorShape } from "../../lib/annotate";
+import type { Frame } from "../../lib/frame";
 import { drawText } from "../../lib/textBitmap";
 import type { TextBitmap } from "../../lib/textBitmap";
 import { copyAnnotated, keepEditorOpen, readCapturePng, saveAnnotated } from "../../lib/bridge";
@@ -9,8 +10,8 @@ export type LoadedCapture = { url: string; width: number; height: number };
 /** Everything the editor asks of the desktop app, replaceable in tests. */
 export type EditorHost = {
   load: (outputHash: string) => Promise<LoadedCapture>;
-  copy: (outputHash: string, shapes: VectorShape[]) => Promise<void>;
-  save: (outputHash: string, shapes: VectorShape[], name: string) => Promise<string>;
+  copy: (outputHash: string, shapes: VectorShape[], frame?: Frame) => Promise<void>;
+  save: (outputHash: string, shapes: VectorShape[], name: string, frame?: Frame) => Promise<string>;
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<void>;
   /** Ask to close, which runs the handler given to `onCloseRequested`. */
