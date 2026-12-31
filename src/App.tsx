@@ -11,6 +11,7 @@ import HistoryView from "./components/HistoryView";
 import { EVERYTHING } from "./lib/historyFilter";
 import LiveCapture from "./components/LiveCapture";
 import ShortcutSettings from "./components/ShortcutSettings";
+import OpenImage from "./components/OpenImage";
 import { onAction, showWindow } from "./lib/bridge";
 import type { CaptureMode } from "./components/LiveCapture";
 
@@ -46,6 +47,17 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
 
   useEffect(() => {
     document.documentElement.classList.add("dark");
+  }, []);
+
+  // A file dropped outside a drop target would otherwise replace the page.
+  useEffect(() => {
+    const ignore = (event: DragEvent) => event.preventDefault();
+    window.addEventListener("dragover", ignore);
+    window.addEventListener("drop", ignore);
+    return () => {
+      window.removeEventListener("dragover", ignore);
+      window.removeEventListener("drop", ignore);
+    };
   }, []);
 
   // Asked for from the tray or by shortcut; capture actions are LiveCapture's.
@@ -95,6 +107,7 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
       </aside>
 
       <main className="min-h-0 overflow-auto p-6">
+        {view === "annotate" && <OpenImage />}
         <div hidden={view !== "annotate"}><ImageWorkbench /></div>
         {/* Mounted on demand, so it lists the captures made since it was last open. */}
         {view === "history" && (

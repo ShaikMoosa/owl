@@ -379,6 +379,7 @@ pub fn run() {
             capture_ipc::retry_capture,
             capture_ipc::copy_capture,
             capture_ipc::save_capture,
+            capture_ipc::import_image,
             area::begin_area_capture,
             area::capture_previous_area,
             area::begin_text_capture,

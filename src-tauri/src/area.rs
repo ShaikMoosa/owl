@@ -419,7 +419,7 @@ pub async fn area_backdrop(session: State<'_, AreaSession>) -> Result<Response, 
     Ok(Response::new(png))
 }
 
-fn publish_selection(
+pub(crate) fn publish_selection(
     app: &AppHandle,
     image: CapturedImage,
 ) -> Result<CaptureAsset, CaptureFailure> {

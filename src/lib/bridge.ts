@@ -214,6 +214,12 @@ export async function copyText(text: string): Promise<void> {
   return invoke<void>("copy_text", { text });
 }
 
+/** Bring an image file into Owl, so it can be annotated like a capture. */
+export async function importImage(bytes: ArrayBuffer): Promise<CaptureAsset> {
+  if (!isTauriRuntime()) throw new Error("opening images requires the Owl desktop runtime");
+  return invoke<CaptureAsset>("import_image", bytes);
+}
+
 /** Bring the Owl window forward. */
 export async function showWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
