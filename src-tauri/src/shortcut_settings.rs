@@ -4,8 +4,8 @@ use crate::{Shortcuts, build_menu, in_this_build};
 use owl_core::actions::{ActionCategory, ActionDescriptor, registry};
 use owl_core::settings::{Settings, SettingsStore};
 use owl_core::shortcuts::{
-    ShortcutBinding, ShortcutConflict, ShortcutError, check_shortcut, default_bindings,
-    effective_bindings,
+    HotkeyBackend, ShortcutBinding, ShortcutConflict, ShortcutError, ShortcutManager,
+    check_shortcut, default_bindings, effective_bindings,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -123,8 +123,29 @@ fn restored(
     Ok(next)
 }
 
-/// Put `next` into effect and keep it. Nothing changes if the system refuses
-/// the keys of `action_id`.
+/// Put `next` into effect and keep it with `save`. `previous` stays in effect
+/// if the system refuses the keys of `action_id`, or if they cannot be saved.
+fn change_and_save<B: HotkeyBackend>(
+    manager: &mut ShortcutManager<B>,
+    action_id: &str,
+    previous: &[ShortcutBinding],
+    next: &[ShortcutBinding],
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    manager
+        .change(action_id, previous, next)
+        .map_err(|error| match error {
+            ShortcutError::Backend { .. } => TAKEN_BY_ANOTHER_APP.to_string(),
+            other => other.to_string(),
+        })?;
+    save().inspect_err(|_| {
+        if let Err(error) = manager.apply_available(previous) {
+            eprintln!("OWL_SHORTCUT_WARNING could not restore the shortcuts: {error}");
+        }
+    })
+}
+
+/// Change the shortcuts in use, the settings file, the tray and the page.
 fn commit(
     app: &AppHandle,
     action_id: Option<&str>,
@@ -134,16 +155,16 @@ fn commit(
     let state = app.state::<Shortcuts>();
     let mut manager = state.lock().map_err(|_| "shortcut state unavailable")?;
     let previous = registered(&settings.shortcuts);
-    manager
-        .change(action_id.unwrap_or(""), &previous, &registered(&next))
-        .map_err(|error| match error {
-            ShortcutError::Backend { .. } => TAKEN_BY_ANOTHER_APP.to_string(),
-            other => other.to_string(),
-        })?;
+    let in_effect = registered(&next);
     settings.shortcuts = next;
-    app.state::<SettingsStore>()
-        .save(&settings)
-        .map_err(|error| error.to_string())?;
+    let store = app.state::<SettingsStore>();
+    change_and_save(
+        &mut manager,
+        action_id.unwrap_or(""),
+        &previous,
+        &in_effect,
+        || store.save(&settings).map_err(|error| error.to_string()),
+    )?;
     refresh_tray(app, manager.active());
     Ok(rows(&settings.shortcuts, manager.conflicts()))
 }
@@ -231,6 +252,7 @@ pub fn record_shortcut(app: AppHandle, recording: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owl_core::shortcuts::Accelerator;
 
     fn row(rows: &[ShortcutRow], id: &str) -> ShortcutRow {
         rows.iter().find(|row| row.action_id == id).unwrap().clone()
@@ -302,6 +324,34 @@ mod tests {
             "Already used by Open capture history. Pick another combination."
         );
         assert!(restored(&saved, None).unwrap().is_empty());
+    }
+
+    struct AnyKeys;
+
+    impl HotkeyBackend for AnyKeys {
+        fn register(&mut self, _: &Accelerator) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn unregister(&mut self, _: &Accelerator) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_shortcut_that_cannot_be_saved_is_not_left_in_effect() {
+        let mut manager = ShortcutManager::new(AnyKeys);
+        let previous = registered(&[]);
+        manager.apply_available(&previous).unwrap();
+        let next = registered(&changed(&[], "capture.area", Some("Ctrl+Alt+A"), true).unwrap());
+        let failed = change_and_save(&mut manager, "capture.area", &previous, &next, || {
+            Err("the disk is full".into())
+        });
+        assert_eq!(failed.unwrap_err(), "the disk is full");
+        assert_eq!(manager.active()["capture.area"].to_string(), "Ctrl+Shift+4");
+
+        change_and_save(&mut manager, "capture.area", &previous, &next, || Ok(())).unwrap();
+        assert_eq!(manager.active()["capture.area"].to_string(), "Ctrl+Alt+A");
     }
 
     #[test]

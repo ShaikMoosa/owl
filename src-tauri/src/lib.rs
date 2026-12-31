@@ -50,8 +50,10 @@ impl HotkeyBackend for TauriHotkeys {
 }
 
 fn os_shortcut(accelerator: &Accelerator) -> Result<Shortcut, String> {
+    // The plugin calls the Windows key Super and knows no "Win".
     accelerator
         .to_string()
+        .replace("Win+", "Super+")
         .parse()
         .map_err(|_| format!("{accelerator} is not supported by this OS"))
 }
@@ -426,6 +428,7 @@ pub fn run() {
             let settings = SettingsStore::new(settings_path);
             let saved = settings.load_or_recover().settings.shortcuts;
             app.manage(settings);
+            app.manage(text::CopyOrder::default());
             #[cfg(all(debug_assertions, any(windows, target_os = "linux")))]
             if let Err(error) = app.deep_link().register_all() {
                 eprintln!("OWL_DEEPLINK_WARNING could not register development scheme: {error}");
@@ -500,6 +503,27 @@ mod tests {
             menu_label("capture.window", None),
             "Capture window (not in this build)"
         );
+    }
+
+    #[test]
+    fn every_recordable_shortcut_can_be_asked_of_the_system() {
+        let named = [
+            "Space", "Tab", "Enter", "Delete", "Insert", "Home", "End", "PageUp", "PageDown", "Up",
+            "Down", "Left", "Right", "Comma", "Period", "Minus",
+        ];
+        let single = ('A'..='Z').chain('0'..='9').map(String::from);
+        let function = (1..=24).map(|number| format!("F{number}"));
+        for key in named
+            .map(String::from)
+            .into_iter()
+            .chain(single)
+            .chain(function)
+        {
+            let keys: Accelerator = format!("Ctrl+Alt+Shift+Win+{key}").parse().unwrap();
+            let asked = os_shortcut(&keys).unwrap_or_else(|error| panic!("{error}"));
+            let windows_key = tauri_plugin_global_shortcut::Modifiers::SUPER;
+            assert!(asked.mods.contains(windows_key), "{keys}");
+        }
     }
 
     #[test]

@@ -112,8 +112,10 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
   useEffect(() => {
     keys.current = (event) => {
       if (event.key === "Escape") return void finishAreaCapture(null);
-      // Fields and buttons use the other keys themselves.
-      if (event.target instanceof HTMLElement && event.target.closest("input, select, button, textarea")) return;
+      // Fields and buttons use the other keys themselves. The ratio list has no
+      // use for Enter, which still means capture.
+      const listEnter = event.key === "Enter" && event.target instanceof HTMLSelectElement;
+      if (!listEnter && event.target instanceof HTMLElement && event.target.closest("input, select, button, textarea")) return;
       const arrow = event.key.startsWith("Arrow");
       if (!frame || (!arrow && event.key !== "Enter")) return;
       event.preventDefault();
@@ -298,7 +300,11 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
               aria-label="Lock aspect ratio"
               aria-pressed={ratio !== null}
               className="grid size-7 place-items-center rounded-md hover:bg-white/10 aria-pressed:bg-white/15"
-              onClick={() => setRatio(ratio === null ? rect.width / rect.height : null)}
+              onClick={(event) => {
+                setRatio(ratio === null ? rect.width / rect.height : null);
+                // After a mouse click the next Enter is for the capture, not this button.
+                if (event.detail > 0) event.currentTarget.blur();
+              }}
             >
               {ratio === null ? <LockOpen className="size-3.5" /> : <Lock className="size-3.5" />}
             </button>

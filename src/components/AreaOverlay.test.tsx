@@ -135,6 +135,21 @@ describe("AreaOverlay", () => {
     expect(chosen()).toEqual({ x: 150, y: 150, width: 400, height: 400 });
   });
 
+  it("still captures on Enter after the lock or the ratio list was used", async () => {
+    await open();
+    drag([100, 100], [400, 300]);
+    const lock = screen.getByRole("button", { name: "Lock aspect ratio" });
+    lock.focus();
+    // Pressed from the keyboard, the button keeps the focus.
+    fireEvent.click(lock, { detail: 0 });
+    expect(document.activeElement).toBe(lock);
+    fireEvent.click(lock, { detail: 1 });
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Aspect ratio" }), { key: "Enter" });
+    expect(finishAreaCapture).toHaveBeenCalledTimes(1);
+  });
+
   it("magnifies the pixels under the pointer with their position and colour", async () => {
     await open();
     await act(async () => void fireEvent.pointerMove(surface(), at(592, 360)));

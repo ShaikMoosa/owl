@@ -8,7 +8,43 @@ use owl_core::ocr::{Recognition, TextLine, assemble, find_links, read_text};
 use owl_core::settings::{AdvancedSettings, SettingsStore};
 use owl_platform_windows::{MAX_CAPTURE_PIXELS, WindowsOcr, clipboard};
 use serde::Serialize;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
+
+const REPLACED: &str = "Not copied: something newer was copied.";
+
+/// Which request for the clipboard is the newest, so that a slower, older read
+/// cannot write over it.
+#[derive(Default, Clone)]
+pub struct CopyOrder(Arc<Mutex<u64>>);
+
+impl CopyOrder {
+    fn newest(&self) -> MutexGuard<'_, u64> {
+        // A count cannot be left half changed.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn claim(&self) -> u64 {
+        let mut newest = self.newest();
+        *newest += 1;
+        *newest
+    }
+
+    /// Run `copy` unless something newer has asked for the clipboard since
+    /// `ticket`, and say why nothing was copied, if nothing was. The count is
+    /// held meanwhile, so a newer copy cannot slip in between.
+    fn copy_if_newest(
+        &self,
+        ticket: u64,
+        copy: impl FnOnce() -> Result<(), String>,
+    ) -> Option<String> {
+        let newest = self.newest();
+        if *newest != ticket {
+            return Some(REPLACED.into());
+        }
+        copy().err()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,18 +88,21 @@ fn handle(window: &WebviewWindow) -> Result<isize, String> {
 /// Read `image` off the main thread and copy what it says.
 async fn read_and_copy(
     owner: isize,
+    order: CopyOrder,
     settings: AdvancedSettings,
     image: impl FnOnce() -> Result<RawImage, String> + Send + 'static,
 ) -> Result<TextResult, String> {
+    // Claimed when asked, not when the reading is done.
+    let ticket = order.claim();
     tauri::async_runtime::spawn_blocking(move || {
         let read = read_text(&WindowsOcr, &image()?, &settings.ocr_languages)
             .map_err(|error| error.to_string())?;
         let mut found = describe(read, &settings);
         // Nothing read means the clipboard keeps what it had.
         if !found.text.is_empty() {
-            found.copy_error = clipboard::copy_text(owner, &found.text)
-                .err()
-                .map(|error| error.to_string());
+            found.copy_error = order.copy_if_newest(ticket, || {
+                clipboard::copy_text(owner, &found.text).map_err(|error| error.to_string())
+            });
         }
         Ok(found)
     })
@@ -81,10 +120,12 @@ pub async fn read_area_text(
     window: WebviewWindow,
     session: State<'_, AreaSession>,
     store: State<'_, SettingsStore>,
+    order: State<'_, CopyOrder>,
     selection: Selection,
 ) -> Result<TextResult, String> {
     let cut = session.cut(selection)?;
-    read_and_copy(handle(&window)?, advanced(&store), move || {
+    let order = order.inner().clone();
+    read_and_copy(handle(&window)?, order, advanced(&store), move || {
         RawImage::new(cut.width, cut.height, cut.rgba).map_err(|error| error.to_string())
     })
     .await
@@ -99,7 +140,8 @@ pub async fn read_capture_text(
 ) -> Result<TextResult, String> {
     let root = blob_root(&app)?;
     let settings = advanced(&app.state::<SettingsStore>());
-    read_and_copy(handle(&window)?, settings, move || {
+    let order = app.state::<CopyOrder>().inner().clone();
+    read_and_copy(handle(&window)?, order, settings, move || {
         let png = read_png_blocking(root, output_hash)?;
         let still = decode_still(&png, OutputFormat::Png, MAX_CAPTURE_PIXELS)
             .map_err(|error| error.to_string())?;
@@ -110,10 +152,20 @@ pub async fn read_capture_text(
 
 /// Put text the user has read, or edited, on the clipboard.
 #[tauri::command]
-pub async fn copy_text(window: WebviewWindow, text: String) -> Result<(), String> {
+pub async fn copy_text(
+    window: WebviewWindow,
+    order: State<'_, CopyOrder>,
+    text: String,
+) -> Result<(), String> {
     let owner = handle(&window)?;
+    let order = order.inner().clone();
+    // A read still running must not replace what was just asked for.
+    let ticket = order.claim();
     tauri::async_runtime::spawn_blocking(move || {
-        clipboard::copy_text(owner, &text).map_err(|error| error.to_string())
+        let refused = order.copy_if_newest(ticket, || {
+            clipboard::copy_text(owner, &text).map_err(|error| error.to_string())
+        });
+        refused.map_or(Ok(()), Err)
     })
     .await
     .map_err(|error| format!("copy task failed: {error}"))?
@@ -134,6 +186,25 @@ mod tests {
             lines: vec![line("Docs at"), line("https://owl.example")],
             language: "en-GB".into(),
         }
+    }
+
+    #[test]
+    fn an_older_read_cannot_write_over_a_newer_one() {
+        let order = CopyOrder::default();
+        let mut clipboard = Vec::new();
+        let slow = order.claim();
+        let quick = order.claim();
+        let copied = order.copy_if_newest(quick, || {
+            clipboard.push("new");
+            Ok(())
+        });
+        assert_eq!(copied, None);
+        let refused = order.copy_if_newest(slow, || {
+            clipboard.push("old");
+            Ok(())
+        });
+        assert_eq!(refused.as_deref(), Some(REPLACED));
+        assert_eq!(clipboard, ["new"]);
     }
 
     #[test]

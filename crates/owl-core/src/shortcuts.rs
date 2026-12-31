@@ -191,12 +191,23 @@ pub fn effective_bindings(saved: &[ShortcutBinding]) -> Vec<ShortcutBinding> {
     // Entries the app could not have written are dropped, so one of them
     // cannot stop every other shortcut from registering.
     let mut taken: HashSet<Accelerator> = HashSet::new();
+    let mut listed: HashSet<&str> = HashSet::new();
     let saved: Vec<&ShortcutBinding> = saved
         .iter()
         .filter(|binding| find(&binding.action_id).is_some())
-        .filter(|binding| match binding.keys() {
-            Some(keys) => taken.insert(keys),
-            None => !binding.enabled || binding.accelerator.is_none(),
+        // Only the first usable entry of an action counts.
+        .filter(|binding| {
+            if listed.contains(binding.action_id.as_str()) {
+                return false;
+            }
+            let usable = match binding.keys() {
+                Some(keys) => taken.insert(keys),
+                None => !binding.enabled || binding.accelerator.is_none(),
+            };
+            if usable {
+                listed.insert(&binding.action_id);
+            }
+            usable
         })
         .collect();
     let mut bindings = default_bindings();
@@ -546,6 +557,20 @@ mod tests {
         assert_eq!(keys_of(&bindings, "history.open"), Some("Ctrl+Shift+H"));
         assert_eq!(keys_of(&bindings, "capture.previous_area"), None);
         assert_eq!(keys_of(&bindings, "capture.area"), Some("Ctrl+Shift+4"));
+    }
+
+    #[test]
+    fn an_action_listed_twice_keeps_its_first_entry() {
+        let saved = [
+            ShortcutBinding::enabled("history.open", "Ctrl+Shift+H"),
+            ShortcutBinding::enabled("history.open", "Ctrl+Shift+J"),
+            ShortcutBinding::disabled("capture.area"),
+            ShortcutBinding::enabled("capture.area", "Ctrl+Shift+K"),
+        ];
+        let bindings = effective_bindings(&saved);
+        validate_bindings(&bindings).unwrap();
+        assert_eq!(keys_of(&bindings, "history.open"), Some("Ctrl+Shift+H"));
+        assert_eq!(keys_of(&bindings, "capture.area"), None);
     }
 
     #[test]
