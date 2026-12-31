@@ -659,3 +659,11 @@ test("closing after only a crop still asks", async () => {
   expect(drawn()).toHaveLength(0);
   expect(requestClose()).toBe(true);
 });
+
+test("a solid redaction offers no strength", async () => {
+  await open();
+  await pick("Pixelate");
+  await pick("Redaction");
+  await pick("Solid");
+  expect(screen.getByRole("button", { name: "Strength" })).toBeDisabled();
+});

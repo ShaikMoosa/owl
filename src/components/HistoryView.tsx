@@ -174,8 +174,8 @@ export default function HistoryView({
   const shown = (entries ?? []).filter(
     (entry) => (!pinnedOnly || entry.pinned) && matchesKind(entry, filter.kind) && matchesSearch(entry, query)
   );
-  const nothing = query ? "No captures match."
-    : NONE[filter.kind] ?? (pinnedOnly ? "Nothing is pinned." : "No captures yet.");
+  const nothing = NONE[filter.kind]
+    ?? (query ? "No captures match." : pinnedOnly ? "Nothing is pinned." : "No captures yet.");
   const selected = shown.find((entry) => entry.assetId === selectedId) ?? null;
   const preview = usePng(selected ? () => api.open(selected.outputHash) : null, selected?.outputHash ?? "");
 

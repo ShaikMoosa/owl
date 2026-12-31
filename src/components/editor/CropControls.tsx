@@ -98,8 +98,9 @@ export function FramePopover({ frame, capture, onFrame, onReset, onApply }: {
       </label>
       <div className="annotate-frame-actions">
         {action("Rotate right", RotateCw, () => turn({ angle: turnOf(frame.angle + 90) }))}
-        {action("Flip horizontal", FlipHorizontal2, () => flip("flipH"))}
-        {action("Flip vertical", FlipVertical2, () => flip("flipV"))}
+        {/* Lucide names these by their axis: the upright one mirrors left to right. */}
+        {action("Flip horizontal", FlipVertical2, () => flip("flipH"))}
+        {action("Flip vertical", FlipHorizontal2, () => flip("flipV"))}
         {action("Rotate left", RotateCcw, () => turn({ angle: turnOf(frame.angle - 90) }))}
       </div>
       <div className="annotate-frame-actions">

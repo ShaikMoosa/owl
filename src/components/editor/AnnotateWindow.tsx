@@ -649,7 +649,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             : strengthName(sizeValue)}
           menus={{
             color: { name: "Color", disabled: kind !== null && !uses(kind, "color") },
-            width: { name: sizeName, disabled: sizeName === "Width" && kind !== null && !uses(kind, "width") },
+            width: { name: sizeName, disabled: (sizeName === "Width" && kind !== null && !uses(kind, "width"))
+              // A solid block has no strength to set.
+              || (sizeName === "Strength" && style.mode === "solid") },
             style: {
               name: kind === "redact" ? "Redaction" : kind === "text" ? "Text style" : "Style",
               disabled: kind === "highlighter" || kind === "spotlight"

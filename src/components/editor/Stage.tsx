@@ -145,7 +145,11 @@ export default function Stage({
                 d={`M-0.5 -0.5h${capture.width}v${capture.height}h${-capture.width}z M${crop.x - 0.5} ${crop.y - 0.5}h${crop.width}v${crop.height}h${-crop.width}z`} />
               <rect fill="none" stroke="#FFF" strokeWidth={2 * px} x={crop.x - 0.5} y={crop.y - 0.5} width={crop.width} height={crop.height} />
               {cropHandles.map((item) => (
-                <rect key={item.handle} data-handle={item.handle} fill="#FFF" x={item.point.x - 5 * px} y={item.point.y - 5 * px} width={10 * px} height={10 * px} />
+                // Kept inside the capture, so a handle on its edge is whole.
+                <rect key={item.handle} data-handle={item.handle} fill="#FFF" stroke="#2F6BF2" strokeWidth={px}
+                  x={Math.min(Math.max(item.point.x - 5 * px, -0.5), capture.width - 0.5 - 10 * px)}
+                  y={Math.min(Math.max(item.point.y - 5 * px, -0.5), capture.height - 0.5 - 10 * px)}
+                  width={10 * px} height={10 * px} />
               ))}
             </g>
           )}
