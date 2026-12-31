@@ -203,7 +203,7 @@ pub async fn open_editor(app: AppHandle, output_hash: String) -> Result<(), Stri
         editors.hold(&label, png);
     }
     let page = format!("index.html#annotate={output_hash}");
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(page.into()))
+    let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(page.into()))
         .title("Owl Annotate")
         .inner_size(1240.0, 780.0)
         .min_inner_size(960.0, 600.0)
@@ -211,12 +211,17 @@ pub async fn open_editor(app: AppHandle, output_hash: String) -> Result<(), Stri
         .center()
         // The design draws its own title bar.
         .decorations(false)
-        .build()
-        .map(|_| ())
-        .map_err(|error| {
+        .build();
+    match built {
+        Ok(_) => Ok(()),
+        // A second request for the same capture arrived while the first was
+        // still reading it: the one editor, and what it holds, serves both.
+        Err(_) if app.get_webview_window(&label).is_some() => Ok(()),
+        Err(error) => {
             editors.release(&label);
-            format!("could not open the editor: {error}")
-        })
+            Err(format!("could not open the editor: {error}"))
+        }
+    }
 }
 
 /// Put the annotated capture on the clipboard.

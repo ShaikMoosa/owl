@@ -180,15 +180,16 @@ try {
 
   // 5. The Annotate window: open it on that capture, draw, copy, save, close.
   // The sidebar has its own "Annotate", so look inside the capture screen.
-  const annotate = () => until("Annotate button", () => main.run(`(() => {
+  await until("Annotate button", () => main.run(`(() => {
     const button = [...document.querySelectorAll('section[aria-label="Fullscreen capture"] button')]
       .find((b) => b.textContent.trim() === "Annotate" && b.checkVisibility());
     button?.click();
     return Boolean(button);
   })()`));
-  await annotate();
   const editorTarget = async () => (await targets()).find((t) => t.url.includes("#annotate="));
-  editor = await attach(await until("editor window", editorTarget, 30_000));
+  const first = await until("editor window", editorTarget, 30_000);
+  const outputHash = first.url.split("#annotate=")[1];
+  editor = await attach(first);
   const surface = '[data-testid="annotate-surface"]';
   const shown = `document.querySelector('${surface}') !== null`;
   await until("the editor to show the capture", () => editor.run(shown));
@@ -264,12 +265,15 @@ try {
   // 6. Delete the capture while an editor is on it, fit the narrowest window,
   // then close Owl's window: Owl must end with the last editor, not before.
   report.cspViolations = await main.run("window.__violations");
-  await annotate();
+  // Asked twice at once, one editor opens and neither request fails.
+  report.openedTwice = await main.run(`(() => {
+    const open = () => window.__TAURI_INTERNALS__.invoke("open_editor", { outputHash: ${JSON.stringify(outputHash)} });
+    return Promise.all([open(), open()]).then(() => "ok", String);
+  })()`);
   const second = await until("second editor", editorTarget, 30_000);
   editor = await attach(second);
   await until("the second editor to show the capture", () => editor.run(shown));
   await draw(0.2, 0.4);
-  const outputHash = second.url.split("#annotate=")[1];
   report.captureDeleted = await main.run(`(async () => {
     const invoke = window.__TAURI_INTERNALS__.invoke;
     const outputHash = ${JSON.stringify(outputHash)};
@@ -327,6 +331,7 @@ if (report.editorCopy !== "Copied to the clipboard.") failed.push("editorCopy");
 if (!(report.savedImage?.width > 0 && report.savedImage.width === report.editorCapture?.width)) failed.push("editorSave");
 if (!report.editorMaximized) failed.push("editorMaximized");
 if (report.editorAskedBeforeClosing !== "Keep your changes?" || !report.editorClosed) failed.push("editorClose");
+if (report.openedTwice !== "ok") failed.push("openedTwice");
 if (!report.captureDeleted || report.copyAfterDelete !== "Copied to the clipboard.") failed.push("copyAfterDelete");
 if (!(report.stylePanel?.right <= report.stylePanel?.room)) failed.push("stylePanel");
 if (report.mainWindowClosed !== "True False" || !report.stayedForEditor) failed.push("mainWindowClosed");
