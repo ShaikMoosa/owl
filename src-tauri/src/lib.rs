@@ -29,6 +29,7 @@ mod editor;
 mod history_commands;
 mod media_ipc;
 mod shortcut_settings;
+mod text;
 
 struct TauriHotkeys(AppHandle);
 
@@ -260,6 +261,7 @@ fn in_this_build(id: &str) -> bool {
         "capture.area"
             | "capture.previous_area"
             | "capture.fullscreen"
+            | "capture.text"
             | "history.open"
             | "overlay.hide"
             | "app.quit"
@@ -379,6 +381,10 @@ pub fn run() {
             capture_ipc::save_capture,
             area::begin_area_capture,
             area::capture_previous_area,
+            area::begin_text_capture,
+            text::read_area_text,
+            text::read_capture_text,
+            text::copy_text,
             area::area_notice,
             area::area_backdrop,
             area::finish_area_capture,
@@ -483,6 +489,7 @@ mod tests {
                 "capture.area",
                 "capture.previous_area",
                 "capture.fullscreen",
+                "capture.text",
                 "history.open",
                 "overlay.hide",
                 "app.quit"
@@ -500,7 +507,10 @@ mod tests {
             .into_iter()
             .map(|binding| binding.action_id)
             .collect();
-        assert_eq!(claimed, ["capture.area", "capture.fullscreen"]);
+        assert_eq!(
+            claimed,
+            ["capture.area", "capture.fullscreen", "capture.text"]
+        );
     }
 
     #[test]

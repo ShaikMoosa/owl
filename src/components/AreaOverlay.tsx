@@ -1,10 +1,12 @@
-import { Lock, LockOpen } from "lucide-react";
+import { Lock, LockOpen, ScanText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { areaBackdrop, areaNotice, finishAreaCapture } from "../lib/bridge";
+import { areaBackdrop, areaNotice, finishAreaCapture, readAreaText } from "../lib/bridge";
 import type { Selection } from "../lib/bridge";
 import { MIN_SIDE, centredRect, dragRect, moveRect, nudgeRect, resizeRect, sizeRect, toImagePoint } from "../lib/selection";
 import type { Handle } from "../lib/selection";
 import Magnifier from "./Magnifier";
+import TextCard from "./TextCard";
+import type { Reading } from "./TextCard";
 
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
@@ -34,8 +36,15 @@ const HANDLES: { handle: Handle; className: string }[] = [
 
 const capturable = (rect: Selection) => rect.width >= MIN_SIDE && rect.height >= MIN_SIDE;
 
-/** Fullscreen selection surface drawn over the frozen display. */
-export default function AreaOverlay() {
+/**
+ * Fullscreen selection surface drawn over the frozen display. In `text` mode the
+ * area is read and copied as soon as it is chosen.
+ */
+export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "text" }) {
+  const reads = mode === "text";
+  // What the latest read gave; `id` tells one read from the next.
+  const [outcome, setOutcome] = useState<(Reading & { id: number }) | null>(null);
+  const latest = useRef(0);
   const [backdrop, setBackdrop] = useState<string | null>(null);
   // Why this opened, when it was asked to repeat the previous area.
   const [notice, setNotice] = useState<string | null>(null);
@@ -68,8 +77,27 @@ export default function AreaOverlay() {
 
   function commit(chosen: Selection) {
     if (done.current || !capturable(chosen)) return;
+    if (reads) return read(chosen);
     done.current = true;
     void finishAreaCapture(chosen);
+  }
+
+  function read(chosen: Selection) {
+    const id = ++latest.current;
+    // An answer for an area since replaced is dropped.
+    const settle = (next: Reading) => {
+      if (latest.current === id) setOutcome({ ...next, id });
+    };
+    setOutcome({ status: "reading", id });
+    readAreaText(chosen).then(
+      (result) => settle({ status: "done", result }),
+      (reason) => settle({ status: "failed", reason: String(reason) })
+    );
+  }
+
+  function forget() {
+    latest.current += 1;
+    setOutcome(null);
   }
 
   /** The image pixel under a point of the window. */
@@ -85,13 +113,14 @@ export default function AreaOverlay() {
     keys.current = (event) => {
       if (event.key === "Escape") return void finishAreaCapture(null);
       // Fields and buttons use the other keys themselves.
-      if (event.target instanceof HTMLElement && event.target.closest("input, select, button")) return;
+      if (event.target instanceof HTMLElement && event.target.closest("input, select, button, textarea")) return;
       const arrow = event.key.startsWith("Arrow");
       if (!frame || (!arrow && event.key !== "Enter")) return;
       event.preventDefault();
       // The first key offers an area to adjust.
       if (!rect) return setRect(centredRect(frame, ratio));
       if (!arrow) return commit(rect);
+      forget();
       setRect(nudgeRect(rect, event.key, event.shiftKey ? 10 : 1, event.ctrlKey, frame, ratio));
     };
   });
@@ -105,6 +134,8 @@ export default function AreaOverlay() {
     const at = pixelAt(event);
     if (event.button !== 0 || !at) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
+    // Text is read on release, so every drag starts over.
+    if (reads) return setDrag({ kind: "new", anchor: at });
     const handle = (event.target as HTMLElement).dataset?.handle as Handle | undefined;
     if (handle && rect) return setDrag({ kind: "handle", handle, start: rect });
     const inside = rect && at.x >= rect.x && at.x <= rect.x + rect.width && at.y >= rect.y && at.y <= rect.y + rect.height;
@@ -117,7 +148,10 @@ export default function AreaOverlay() {
     if (!drag || !at || !frame) return;
     if (drag.kind === "new") {
       // A click without a drag leaves the chosen area alone.
-      if (at.x !== drag.anchor.x || at.y !== drag.anchor.y) setRect(dragRect(drag.anchor, at, frame, ratio));
+      if (at.x !== drag.anchor.x || at.y !== drag.anchor.y) {
+        if (reads) forget();
+        setRect(dragRect(drag.anchor, at, frame, ratio));
+      }
     } else if (drag.kind === "move") {
       setRect(moveRect(drag.start, at.x - drag.grab.x, at.y - drag.grab.y, frame));
     } else {
@@ -125,7 +159,15 @@ export default function AreaOverlay() {
     }
   }
 
-  function release() {
+  function release(event: React.PointerEvent) {
+    const at = pixelAt(event);
+    if (reads && drag?.kind === "new" && at && frame) {
+      const chosen = dragRect(drag.anchor, at, frame, null);
+      if (capturable(chosen)) {
+        setRect(chosen);
+        read(chosen);
+      }
+    }
     setDrag(null);
     setRect((current) => (current && !capturable(current) ? null : current));
   }
@@ -137,11 +179,14 @@ export default function AreaOverlay() {
 
   const percent = (value: number, of: number) => `${(value / of) * 100}%`;
   const choosing = !rect || drag !== null;
+  // Once the text is back the screen is shown as it was, with the lines marked.
+  const result = outcome?.status === "done" ? outcome.result : null;
+  const marked = result !== null && result.lines.length > 0;
 
   return (
     <div
       role="application"
-      aria-label="Drag to select an area, or press an arrow key. Press Escape to cancel."
+      aria-label={`Drag to select ${reads ? "text" : "an area"}, or press an arrow key. Press Escape to cancel.`}
       className="fixed inset-0 cursor-crosshair touch-none overflow-hidden select-none"
       onContextMenu={(event) => {
         event.preventDefault();
@@ -170,9 +215,23 @@ export default function AreaOverlay() {
           }}
         />
       )}
-      {rect && frame ? (
+      {marked && rect && frame ? (
+        result.lines.map(({ bounds }, index) => (
+          <div
+            key={index}
+            data-line
+            className="pointer-events-none absolute rounded-sm bg-blue-500/20"
+            style={{
+              left: percent(rect.x + bounds.x, frame.width),
+              top: percent(rect.y + bounds.y, frame.height),
+              width: percent(bounds.width, frame.width),
+              height: percent(bounds.height, frame.height)
+            }}
+          />
+        ))
+      ) : rect && frame ? (
         <div
-          className="absolute cursor-move border border-white shadow-[0_0_0_100vmax_rgb(0_0_0/0.45)]"
+          className={`absolute border border-white shadow-[0_0_0_100vmax_rgb(0_0_0/0.45)] ${reads ? "" : "cursor-move"}`}
           style={{
             left: percent(rect.x, frame.width),
             top: percent(rect.y, frame.height),
@@ -180,10 +239,12 @@ export default function AreaOverlay() {
             height: percent(rect.height, frame.height)
           }}
         >
-          <span className="pointer-events-none absolute bottom-full left-0 mb-1 rounded-md bg-[#202228] px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white">
-            {rect.width} × {rect.height}
-          </span>
-          {drag === null && HANDLES.map(({ handle, className }) => (
+          {!reads && (
+            <span className="pointer-events-none absolute bottom-full left-0 mb-1 rounded-md bg-[#202228] px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white">
+              {rect.width} × {rect.height}
+            </span>
+          )}
+          {!reads && drag === null && HANDLES.map(({ handle, className }) => (
             <span key={handle} data-handle={handle}
               className={`absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/30 bg-white ${className}`} />
           ))}
@@ -197,8 +258,22 @@ export default function AreaOverlay() {
           <div className="pointer-events-none absolute right-0 left-0 h-px bg-white/80" style={{ top: pointer.y }} />
         </>
       )}
-      {choosing && loaded && pointer?.pixel && <Magnifier image={loaded} pixel={pointer.pixel} pointer={pointer} />}
-      {rect && frame && drag === null && (
+      {!reads && choosing && loaded && pointer?.pixel && <Magnifier image={loaded} pixel={pointer.pixel} pointer={pointer} />}
+      {reads && !outcome && (
+        <p className="pointer-events-none absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-[#202228] px-4 py-2 text-[13px] whitespace-nowrap text-white">
+          <ScanText className="size-3.5" />Select the text to copy
+        </p>
+      )}
+      {outcome && (
+        <div className="absolute bottom-6 left-6"
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerMove={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.stopPropagation()}>
+          <TextCard key={outcome.id} reading={outcome} onClose={() => void finishAreaCapture(null)} />
+        </div>
+      )}
+      {!reads && rect && frame && drag === null && (
         <>
           <p className="pointer-events-none absolute top-6 left-1/2 -translate-x-1/2 rounded-full bg-[#202228] px-4 py-2 text-[13px] whitespace-nowrap text-white">
             Press Enter to capture · Esc to cancel
@@ -241,7 +316,7 @@ export default function AreaOverlay() {
           </div>
         </>
       )}
-      {!rect && (
+      {!reads && !rect && (
         <select
           aria-label="Aspect ratio"
           className="absolute bottom-6 left-1/2 h-8 -translate-x-1/2 cursor-default rounded-md bg-[#202228] px-2 text-[13px] text-white"

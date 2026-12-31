@@ -1,21 +1,34 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AreaOverlay from "./AreaOverlay";
-import { areaBackdrop, areaNotice, finishAreaCapture } from "../lib/bridge";
+import { areaBackdrop, areaNotice, copyText, finishAreaCapture, readAreaText } from "../lib/bridge";
+import type { TextResult } from "../lib/bridge";
 
 vi.mock("../lib/bridge", () => ({
   areaBackdrop: vi.fn(() => new Promise(() => {})),
   finishAreaCapture: vi.fn(),
+  readAreaText: vi.fn(),
+  copyText: vi.fn(async () => {}),
   areaNotice: vi.fn(async () => null)
 }));
 
 const surface = () => screen.getByRole("application");
 const at = (clientX: number, clientY: number) => ({ button: 0, clientX, clientY });
 
+const found = (text: string, extra: Partial<TextResult> = {}): TextResult => ({
+  text,
+  lines: text.split("\n").filter(Boolean).map((line, index) =>
+    ({ text: line, bounds: { x: 0, y: index * 30, width: 75, height: 15 }, confidence: null })),
+  language: "en-GB",
+  links: [],
+  copyError: null,
+  ...extra
+});
+
 /** A 1920×1080 display shown at 150%, so 1280×720 CSS pixels. */
-async function open() {
+async function open(mode?: "text") {
   vi.mocked(areaBackdrop).mockResolvedValueOnce(new ArrayBuffer(8));
-  const view = render(<AreaOverlay />);
+  const view = render(<AreaOverlay mode={mode} />);
   const image = await waitFor(() => {
     const found = view.container.querySelector("img");
     expect(found).not.toBeNull();
@@ -130,5 +143,91 @@ describe("AreaOverlay", () => {
     expect(screen.getByText("RGB 47 107 242")).toBeInTheDocument();
     drag([10, 10], [200, 200]);
     expect(screen.queryByText("#2F6BF2")).not.toBeInTheDocument();
+  });
+});
+
+describe("AreaOverlay reading text", () => {
+  beforeEach(() => {
+    vi.mocked(finishAreaCapture).mockReset();
+    vi.mocked(readAreaText).mockReset().mockResolvedValue(found("Priya Nair\nupgraded to Team"));
+    vi.mocked(copyText).mockClear();
+    URL.createObjectURL = vi.fn(() => "blob:test");
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  it("reads the area as soon as it is dragged and shows where the lines are", async () => {
+    const { container } = await open("text");
+    expect(screen.getByText("Select the text to copy")).toBeInTheDocument();
+    drag([10, 20], [110, 70]);
+    expect(readAreaText).toHaveBeenCalledWith({ x: 15, y: 30, width: 150, height: 75 });
+    expect(await screen.findByText("Text copied to clipboard")).toBeInTheDocument();
+    expect(screen.getByLabelText("Text found")).toHaveTextContent("Priya Nair upgraded to Team");
+    expect(screen.getByText("English")).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-line]")).toHaveLength(2);
+    expect(finishAreaCapture).not.toHaveBeenCalled();
+  });
+
+  it("reads again when another area is dragged, ignoring a slower earlier answer", async () => {
+    let first: (value: TextResult) => void = () => {};
+    vi.mocked(readAreaText)
+      .mockImplementationOnce(() => new Promise((resolve) => { first = resolve; }))
+      .mockResolvedValueOnce(found("second"));
+    await open("text");
+    drag([10, 10], [100, 100]);
+    expect(screen.getByText("Reading text…")).toBeInTheDocument();
+    drag([300, 300], [400, 400]);
+    expect(await screen.findByLabelText("Text found")).toHaveTextContent("second");
+    await act(async () => first(found("first")));
+    expect(screen.getByLabelText("Text found")).toHaveTextContent("second");
+  });
+
+  it("copies again, with the user's edits", async () => {
+    await open("text");
+    drag([10, 10], [100, 100]);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Text found" }), { target: { value: "Priya" } });
+    fireEvent.click(screen.getByRole("button", { name: "Copy again" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("Priya"));
+    expect(await screen.findByText("Copied again")).toBeInTheDocument();
+  });
+
+  it("copies with Ctrl+C and closes with Escape or the close button", async () => {
+    await open("text");
+    drag([10, 10], [100, 100]);
+    await screen.findByText("Text copied to clipboard");
+    key("c", { ctrlKey: true });
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("Priya Nair\nupgraded to Team"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    key("Escape");
+    expect(vi.mocked(finishAreaCapture).mock.calls).toEqual([[null], [null]]);
+  });
+
+  it("says when there is no text, or why it could not be read", async () => {
+    vi.mocked(readAreaText)
+      .mockResolvedValueOnce(found(""))
+      .mockRejectedValueOnce("Windows cannot read text in fr. Installed: en-GB.");
+    await open("text");
+    drag([10, 10], [100, 100]);
+    expect(await screen.findByText("No text found")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy again" })).not.toBeInTheDocument();
+    drag([200, 200], [300, 300]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Installed: en-GB.");
+  });
+
+  it("lists the links it found", async () => {
+    vi.mocked(readAreaText).mockResolvedValueOnce(found("see www.example.org", { links: ["www.example.org"] }));
+    await open("text");
+    drag([10, 10], [100, 100]);
+    fireEvent.click(await screen.findByRole("button", { name: "Copy link www.example.org" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("www.example.org"));
+  });
+
+  it("can be driven from the keyboard", async () => {
+    await open("text");
+    key("ArrowRight");
+    expect(readAreaText).not.toHaveBeenCalled();
+    key("Enter");
+    expect(readAreaText).toHaveBeenCalledWith({ x: 480, y: 270, width: 960, height: 540 });
+    expect(await screen.findByText("Text copied to clipboard")).toBeInTheDocument();
   });
 });

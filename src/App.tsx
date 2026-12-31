@@ -23,7 +23,7 @@ export const MODES: Mode[] = [
   { id: "capture.fullscreen", label: "Fullscreen", icon: Monitor, ready: true },
   { id: "capture.scrolling", label: "Scrolling", icon: ScrollText, ready: false },
   { id: "capture.timer", label: "Timer", icon: Timer, ready: false },
-  { id: "capture.text", label: "Text", icon: ScanText, ready: false },
+  { id: "capture.text", label: "Text", icon: ScanText, ready: true },
   { id: "record.video", label: "Record", icon: Video, ready: false }
 ];
 
@@ -113,7 +113,7 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
                   className="h-auto min-w-20 flex-col gap-1.5 py-2.5"
                   disabled={!ready}
                   aria-pressed={ready ? id === `capture.${mode}` : undefined}
-                  onClick={() => setMode(id === "capture.area" ? "area" : "fullscreen")}
+                  onClick={() => setMode(id.slice("capture.".length) as CaptureMode)}
                   title={ready ? undefined : `${label} is not in this build yet`}
                 >
                   <Glyph />

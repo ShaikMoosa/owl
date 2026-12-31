@@ -246,6 +246,7 @@ mod tests {
                 ("Screenshots", "capture.area"),
                 ("Screenshots", "capture.previous_area"),
                 ("Screenshots", "capture.fullscreen"),
+                ("Screenshots", "capture.text"),
                 ("General", "history.open"),
                 ("General", "overlay.hide"),
             ]

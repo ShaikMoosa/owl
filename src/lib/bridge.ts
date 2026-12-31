@@ -185,6 +185,35 @@ export async function finishAreaCapture(selection: Selection | null): Promise<vo
   return invoke<void>("finish_area_capture", { selection });
 }
 
+export type TextLine = { text: string; bounds: Selection; confidence: number | null };
+export type TextResult = {
+  text: string;
+  lines: TextLine[];
+  language: string;
+  links: string[];
+  copyError: string | null;
+};
+
+/** Freeze the display and choose an area whose text is to be copied. */
+export async function beginTextCapture(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("text capture requires the Owl desktop runtime");
+  return invoke<void>("begin_text_capture", { includeCursor, hideDesktopIcons });
+}
+
+/** Read an area of the frozen display and copy it; the overlay stays open. */
+export async function readAreaText(selection: Selection): Promise<TextResult> {
+  return invoke<TextResult>("read_area_text", { selection });
+}
+
+/** Read a saved capture and copy its text. */
+export async function readCaptureText(outputHash: string): Promise<TextResult> {
+  return invoke<TextResult>("read_capture_text", { outputHash });
+}
+
+export async function copyText(text: string): Promise<void> {
+  return invoke<void>("copy_text", { text });
+}
+
 /** Bring the Owl window forward. */
 export async function showWindow(): Promise<void> {
   if (!isTauriRuntime()) return;

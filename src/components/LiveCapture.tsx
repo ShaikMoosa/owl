@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, beginAreaCapture, capturePreviousArea, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
+import { captureAsset, beginAreaCapture, beginTextCapture, readCaptureText, capturePreviousArea, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
+import TextCard from "./TextCard";
+import type { Reading } from "./TextCard";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
 import { fileStamp } from "../lib/fileStamp";
@@ -10,7 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 export const CAPTURE_LATENCY_TARGET_MS = 1500;
 
-export type CaptureMode = "area" | "fullscreen";
+export type CaptureMode = "fullscreen" | "area" | "text";
 
 type CaptureFailure = { message: string; raw: RawCapture | null };
 
@@ -65,6 +67,9 @@ export default function LiveCapture({
   const [historyWarning, setHistoryWarning] = useState<string | null>(null);
   const [retry, setRetry] = useState<RawCapture | null>(null);
   const [outputHash, setOutputHash] = useState<string | null>(null);
+  // The text of the capture on screen, once asked for.
+  const [reading, setReading] = useState<(Reading & { id: number }) | null>(null);
+  const reads = useRef(0);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
@@ -98,6 +103,8 @@ export default function LiveCapture({
     setSavedSize(null);
     setRetry(null);
     setOutputHash(null);
+    setReading(null);
+    reads.current += 1;
     const started = clock();
     let pendingUrl: string | null = null;
     let saved = false;
@@ -138,6 +145,19 @@ export default function LiveCapture({
     }
   }
 
+  function copyTextOf(hash: string) {
+    const id = ++reads.current;
+    // An answer about a capture since replaced is dropped.
+    const settle = (next: Reading) => {
+      if (reads.current === id) setReading({ ...next, id });
+    };
+    setReading({ status: "reading", id });
+    readCaptureText(hash).then(
+      (result) => settle({ status: "done", result }),
+      (reason) => settle({ status: "failed", reason: errorMessage(reason) })
+    );
+  }
+
   async function deliver(label: string, action: () => Promise<string>) {
     try {
       setMessage(await action());
@@ -151,6 +171,8 @@ export default function LiveCapture({
   const areaDone = useRef<(produce: () => Promise<CaptureAsset>) => void>(() => {});
   useEffect(() => {
     requested.current = (kind) => {
+      // Text is read over whatever is on screen, so Owl's view stays put.
+      if (kind === "text") return void selectArea(beginTextCapture);
       onRequested?.();
       if (kind === "fullscreen") void capture(true);
       else void selectArea(kind === "previous" ? capturePreviousArea : beginAreaCapture);
@@ -183,6 +205,7 @@ export default function LiveCapture({
       if (actionId === "capture.fullscreen") requested.current("fullscreen");
       if (actionId === "capture.area") requested.current("area");
       if (actionId === "capture.previous_area") requested.current("previous");
+      if (actionId === "capture.text") requested.current("text");
     }).then((unlisten) => {
       if (cancelled) unlisten();
       else stop = unlisten;
@@ -234,8 +257,8 @@ export default function LiveCapture({
           </Button>
         )}
         <Button className={mode === "area" ? undefined : "ml-auto"} size="lg" disabled={busy}
-          onClick={() => void (mode === "area" ? selectArea() : capture())}>
-          <Camera /> {mode === "area" ? "Capture area" : "Capture fullscreen"}
+          onClick={() => void (mode === "fullscreen" ? capture() : selectArea(mode === "text" ? beginTextCapture : beginAreaCapture))}>
+          <Camera /> Capture {mode === "fullscreen" ? "fullscreen" : mode}
         </Button>
       </div>
       <Card className="flex min-h-80 items-center justify-center p-3">
@@ -245,6 +268,9 @@ export default function LiveCapture({
           <p className="text-sm text-muted-foreground">No capture yet.</p>
         )}
       </Card>
+      {reading && (
+        <TextCard key={reading.id} reading={reading} onClose={() => setReading(null)} />
+      )}
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
         {outputHash !== null && !busy && (
           <>
@@ -264,6 +290,9 @@ export default function LiveCapture({
               return "Opened in Annotate.";
             })}>
               Annotate
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => copyTextOf(outputHash)}>
+              Copy text
             </Button>
           </>
         )}
