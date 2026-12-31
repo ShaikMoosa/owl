@@ -34,7 +34,9 @@ Your captures stay on your computer.
 - **Copy** to the clipboard, or **save** as PNG to `Pictures\Owl`.
 - **History** to browse, preview, pin and delete earlier captures.
 - **Draw** on a capture: press **Annotate** on it to add boxes, ellipses, lines
-  and arrows, then copy it or save a new PNG. The original is never changed.
+  and straight, curved, tapered or double arrows, with shadows. Turn, line up,
+  layer, duplicate and hide what you drew, with the mouse or the keyboard, then
+  copy it or save a new PNG. The original is never changed.
   _(On `main`; not in the v0.1.1 installer.)_
 - **Polish** any PNG on the **Annotate** screen: backgrounds and gradients,
   padding, rounded corners, drop shadow, aspect ratios, flip and rotate,

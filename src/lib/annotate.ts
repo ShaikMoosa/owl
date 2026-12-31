@@ -7,9 +7,20 @@ export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
 export type ShapeKind = "box" | "filledBox" | "ellipse" | "line" | "arrow";
 export type Tool = "select" | ShapeKind;
-export type Style = { color: string; width: number; opacity: number };
-export type Shape = Style & { id: string; kind: ShapeKind; start: Point; end: Point };
-export type Handle = "start" | "end" | "nw" | "n" | "ne" | "sw" | "s" | "se";
+export type ArrowStyle = "straight" | "curved" | "tapered" | "double";
+export type Style = { color: string; width: number; opacity: number; shadow?: boolean; arrow?: ArrowStyle };
+export type Shape = Style & {
+  id: string;
+  kind: ShapeKind;
+  start: Point;
+  end: Point;
+  /** Clockwise degrees about the middle; boxes and ellipses only. */
+  rotation?: number;
+  /** What a curved arrow bends towards. Unset, it has a gentle bow. */
+  control?: Point;
+  hidden?: boolean;
+};
+export type Handle = "start" | "end" | "bend" | "rotate" | "nw" | "n" | "ne" | "sw" | "s" | "se";
 
 /** A drag shorter than this is a click, not a shape. */
 const MIN_DRAG = 3;
@@ -23,7 +34,8 @@ export function boundsOf({ start, end }: { start: Point; end: Point }) {
   };
 }
 
-const isStraight = (kind: ShapeKind) => kind === "line" || kind === "arrow";
+export const isStraight = (kind: ShapeKind) => kind === "line" || kind === "arrow";
+const isCurved = (shape: Shape) => shape.kind === "arrow" && shape.arrow === "curved";
 
 const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max);
 
@@ -38,7 +50,27 @@ export function newShape(
   const end = onImage(to, image);
   if (Math.hypot(end.x - start.x, end.y - start.y) < MIN_DRAG) return null;
   if (kind === "box" && (start.x === end.x || start.y === end.y)) return null;
-  return { id, kind, start, end, ...style };
+  const { arrow, shadow, ...plain } = style;
+  return {
+    id,
+    kind,
+    start,
+    end,
+    ...plain,
+    ...(shadow ? { shadow } : {}),
+    ...(kind === "arrow" && arrow && arrow !== "straight" ? { arrow } : {})
+  };
+}
+
+/** A shape of a modest size around `centre`, for drawing without a pointer. */
+export function shapeInMiddle(kind: ShapeKind, centre: Point, style: Style, image: Size, id: string): Shape {
+  const [halfWidth, halfHeight] = [image.width / 8, image.height / 10];
+  return newShape(
+    kind,
+    { x: centre.x - halfWidth, y: centre.y - halfHeight },
+    { x: centre.x + halfWidth, y: centre.y + halfHeight },
+    style, image, id
+  )!;
 }
 
 export const arrowHeadSize = (width: number) => Math.max(12, Math.round(width * 3.5));
@@ -61,6 +93,83 @@ export function cornerRadius({ kind, width }: { kind: ShapeKind; width: number }
   return kind === "filledBox" ? Math.min(width, 512) : 0;
 }
 
+const middle = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+export function centreOf(shape: { start: Point; end: Point }): Point {
+  return middle(shape.start, shape.end);
+}
+
+/** `point` swung clockwise on screen about `centre`. */
+export function rotatePoint(point: Point, centre: Point, degrees: number): Point {
+  if (!degrees) return point;
+  const radians = (degrees * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(radians), Math.sin(radians)];
+  const [dx, dy] = [point.x - centre.x, point.y - centre.y];
+  return { x: centre.x + dx * cos - dy * sin, y: centre.y + dx * sin + dy * cos };
+}
+
+/** Degrees in (-180, 180], whole. */
+const turnOf = (degrees: number) => {
+  const turn = ((Math.round(degrees) % 360) + 360) % 360;
+  return turn > 180 ? turn - 360 : turn;
+};
+
+const whole = (point: Point): Point => ({ x: Math.round(point.x), y: Math.round(point.y) });
+
+/** `to`, held to the nearest step of 45 degrees from `from`. */
+export function alongAngle(from: Point, to: Point): Point {
+  const step = Math.PI / 4;
+  const angle = Math.round(Math.atan2(to.y - from.y, to.x - from.x) / step) * step;
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  const length = (to.x - from.x) * cos + (to.y - from.y) * sin;
+  return whole({ x: from.x + length * cos, y: from.y + length * sin });
+}
+
+export function controlOf(shape: Shape): Point {
+  if (shape.control) return shape.control;
+  const { start, end } = shape;
+  const mid = middle(start, end);
+  return whole({ x: mid.x + (end.y - start.y) * 0.25, y: mid.y - (end.x - start.x) * 0.25 });
+}
+
+/** The point `t` of the way along a curved arrow. */
+export function curvePoint(shape: Shape, t: number): Point {
+  const [{ start, end }, control, u] = [shape, controlOf(shape), 1 - t];
+  return {
+    x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+    y: u * u * start.y + 2 * u * t * control.y + t * t * end.y
+  };
+}
+
+/** The outline of a tapered arrow, with the same measures as the Rust one. */
+export function taperedPoints(start: Point, end: Point, width: number): Point[] {
+  const length = Math.max(Math.hypot(end.x - start.x, end.y - start.y), 1);
+  const [ux, uy] = [(end.x - start.x) / length, (end.y - start.y) / length];
+  const head = Math.min(arrowHeadSize(width), length);
+  const [thin, neck] = [Math.max(width / 4, 0.5), width * 0.75];
+  const wing = Math.max(head * 0.7, neck * 1.5);
+  const back = { x: end.x - ux * head, y: end.y - uy * head };
+  const side = (at: Point, by: number) => ({ x: at.x - uy * by, y: at.y + ux * by });
+  return [side(start, thin), side(back, neck), side(back, wing), end, side(back, -wing), side(back, -neck), side(start, -thin)];
+}
+
+/** The upright box around everything the shape's geometry covers. */
+export function extentOf(shape: Shape) {
+  const b = boundsOf(shape);
+  let points: Point[] = [shape.start, shape.end];
+  if (isCurved(shape)) points.push(curvePoint(shape, 0.5));
+  else if (!isStraight(shape.kind)) {
+    points = [
+      { x: b.x, y: b.y }, { x: b.x + b.width, y: b.y },
+      { x: b.x, y: b.y + b.height }, { x: b.x + b.width, y: b.y + b.height }
+    ].map((corner) => rotatePoint(corner, centreOf(shape), shape.rotation ?? 0));
+  }
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
 function segmentDistance(p: Point, a: Point, b: Point): number {
   const [abx, aby] = [b.x - a.x, b.y - a.y];
   const length = abx * abx + aby * aby;
@@ -68,15 +177,30 @@ function segmentDistance(p: Point, a: Point, b: Point): number {
   return Math.hypot(p.x - a.x - abx * t, p.y - a.y - aby * t);
 }
 
-function hits(shape: Shape, point: Point, tolerance: number): boolean {
-  const reach = shape.width / 2 + tolerance;
-  if (isStraight(shape.kind)) {
-    const segments: [Point, Point][] = [[shape.start, shape.end]];
-    if (shape.kind === "arrow") {
-      for (const wing of arrowHeadPoints(shape.start, shape.end, shape.width)) segments.push([shape.end, wing]);
-    }
-    return segments.some(([a, b]) => segmentDistance(point, a, b) <= reach);
+function strokesOf(shape: Shape): [Point, Point][] {
+  const { start, end, width } = shape;
+  const path = isCurved(shape)
+    ? Array.from({ length: 33 }, (_, step) => curvePoint(shape, step / 32))
+    : [start, end];
+  const strokes = path.slice(1).map((point, index): [Point, Point] => [path[index], point]);
+  if (shape.kind !== "arrow") return strokes;
+  const [from, to] = isCurved(shape) ? [controlOf(shape), controlOf(shape)] : [start, end];
+  for (const wing of arrowHeadPoints(from, end, width)) strokes.push([end, wing]);
+  if (shape.arrow === "double") {
+    for (const wing of arrowHeadPoints(to, start, width)) strokes.push([start, wing]);
   }
+  return strokes;
+}
+
+function hits(shape: Shape, at: Point, tolerance: number): boolean {
+  if (shape.hidden) return false;
+  if (isStraight(shape.kind)) {
+    const half = shape.arrow === "tapered" ? shape.width * 0.75 : shape.width / 2;
+    return strokesOf(shape).some(([a, b]) => segmentDistance(at, a, b) <= half + tolerance);
+  }
+  // Turn the point back, so the shape is measured upright.
+  const point = rotatePoint(at, centreOf(shape), -(shape.rotation ?? 0));
+  const reach = shape.width / 2 + tolerance;
   const b = boundsOf(shape);
   if (shape.kind === "ellipse") {
     const [rx, ry] = [Math.max(b.width / 2, 1), Math.max(b.height / 2, 1)];
@@ -98,33 +222,43 @@ export function shapeAt(shapes: Shape[], point: Point, tolerance: number): Shape
 
 export function moveShape(shape: Shape, dx: number, dy: number, image: Size): Shape {
   const b = boundsOf(shape);
-  const x = Math.round(Math.min(Math.max(dx, -b.x), image.width - 1 - b.x - b.width));
-  const y = Math.round(Math.min(Math.max(dy, -b.y), image.height - 1 - b.y - b.height));
+  // A shape already past an edge may stay there, but goes no further out.
+  const within = (by: number, low: number, high: number) =>
+    Math.round(Math.min(Math.max(by, Math.min(low, 0)), Math.max(high, 0)));
+  const x = within(dx, -b.x, image.width - 1 - b.x - b.width);
+  const y = within(dy, -b.y, image.height - 1 - b.y - b.height);
+  const by = (point: Point) => ({ x: point.x + x, y: point.y + y });
   return {
     ...shape,
-    start: { x: shape.start.x + x, y: shape.start.y + y },
-    end: { x: shape.end.x + x, y: shape.end.y + y }
+    start: by(shape.start),
+    end: by(shape.end),
+    ...(shape.control ? { control: by(shape.control) } : {})
   };
 }
 
-export function handlesOf(shape: Shape): { handle: Handle; point: Point }[] {
+/** `gap`, when given, adds the handle that turns a box or ellipse, that far above it. */
+export function handlesOf(shape: Shape, gap = 0): { handle: Handle; point: Point }[] {
   if (isStraight(shape.kind)) {
-    return [{ handle: "start", point: shape.start }, { handle: "end", point: shape.end }];
+    const ends: { handle: Handle; point: Point }[] = [{ handle: "start", point: shape.start }, { handle: "end", point: shape.end }];
+    if (isCurved(shape)) ends.push({ handle: "bend", point: curvePoint(shape, 0.5) });
+    return ends;
   }
   const { x, y, width, height } = boundsOf(shape);
-  const [middle, right, bottom] = [x + width / 2, x + width, y + height];
-  return [
+  const [centre, right, bottom] = [x + width / 2, x + width, y + height];
+  const upright: { handle: Handle; point: Point }[] = [
     { handle: "nw", point: { x, y } },
-    { handle: "n", point: { x: middle, y } },
+    { handle: "n", point: { x: centre, y } },
     { handle: "ne", point: { x: right, y } },
     { handle: "sw", point: { x, y: bottom } },
-    { handle: "s", point: { x: middle, y: bottom } },
+    { handle: "s", point: { x: centre, y: bottom } },
     { handle: "se", point: { x: right, y: bottom } }
   ];
+  if (gap > 0) upright.push({ handle: "rotate", point: { x: centre, y: y - gap } });
+  return upright.map(({ handle, point }) => ({ handle, point: rotatePoint(point, centreOf(shape), shape.rotation ?? 0) }));
 }
 
-export function handleAt(shape: Shape, point: Point, tolerance: number): Handle | null {
-  const near = handlesOf(shape).find(
+export function handleAt(shape: Shape, point: Point, tolerance: number, gap = 0): Handle | null {
+  const near = handlesOf(shape, gap).find(
     (candidate) => Math.hypot(candidate.point.x - point.x, candidate.point.y - point.y) <= tolerance
   );
   return near?.handle ?? null;
@@ -136,9 +270,22 @@ function apart(a: number, b: number): [number, number] {
   return a > 0 ? [a - 1, b] : [a, b + 1];
 }
 
-export function resizeShape(shape: Shape, handle: Handle, to: Point, image: Size): Shape {
-  const point = onImage(to, image);
-  if (handle === "start" || handle === "end") return { ...shape, [handle]: point };
+/** `steps` keeps a turn to multiples of 15 degrees. */
+export function resizeShape(shape: Shape, handle: Handle, to: Point, image: Size, steps = false): Shape {
+  const rotation = shape.rotation ?? 0;
+  if (handle === "rotate") {
+    const centre = centreOf(shape);
+    const angle = (Math.atan2(to.y - centre.y, to.x - centre.x) * 180) / Math.PI + 90;
+    return { ...shape, rotation: turnOf(steps ? Math.round(angle / 15) * 15 : angle) };
+  }
+  const pointer = onImage(to, image);
+  if (handle === "start" || handle === "end") return { ...shape, [handle]: pointer };
+  if (handle === "bend") {
+    const mid = middle(shape.start, shape.end);
+    return { ...shape, control: whole({ x: 2 * pointer.x - mid.x, y: 2 * pointer.y - mid.y }) };
+  }
+  const centre = centreOf(shape);
+  const point = whole(rotatePoint(pointer, centre, -rotation));
   const b = boundsOf(shape);
   let [left, top, right, bottom] = [b.x, b.y, b.x + b.width, b.y + b.height];
   if (handle.includes("w")) left = point.x;
@@ -149,11 +296,69 @@ export function resizeShape(shape: Shape, handle: Handle, to: Point, image: Size
     [left, right] = apart(left, right);
     [top, bottom] = apart(top, bottom);
   }
+  return reframe(
+    shape,
+    { x: Math.min(left, right), y: Math.min(top, bottom) },
+    { x: Math.max(left, right), y: Math.max(top, bottom) }
+  );
+}
+
+/** Give a box or ellipse new corners, measured upright about its old middle. */
+function reframe(shape: Shape, start: Point, end: Point): Shape {
+  // A turned shape turns about its new middle, so slide it to keep the far side put.
+  const next = middle(start, end);
+  const placed = rotatePoint(next, centreOf(shape), shape.rotation ?? 0);
+  const slide = (corner: Point) => whole({ x: corner.x + placed.x - next.x, y: corner.y + placed.y - next.y });
+  return { ...shape, start: slide(start), end: slide(end) };
+}
+
+export function turnShape(shape: Shape, degrees: number): Shape {
+  if (!isStraight(shape.kind)) return { ...shape, rotation: turnOf((shape.rotation ?? 0) + degrees) };
+  const centre = centreOf(shape);
+  const swing = (point: Point) => whole(rotatePoint(point, centre, degrees));
   return {
     ...shape,
-    start: { x: Math.min(left, right), y: Math.min(top, bottom) },
-    end: { x: Math.max(left, right), y: Math.max(top, bottom) }
+    start: swing(shape.start),
+    end: swing(shape.end),
+    ...(shape.control ? { control: swing(shape.control) } : {})
   };
+}
+
+/** Make a box or ellipse wider or taller, or move a line's far end. */
+export function growShape(shape: Shape, dx: number, dy: number, image: Size): Shape {
+  if (isStraight(shape.kind)) {
+    return { ...shape, end: onImage({ x: shape.end.x + dx, y: shape.end.y + dy }, image) };
+  }
+  const b = boundsOf(shape);
+  const end = onImage({ x: b.x + Math.max(b.width + dx, 1), y: b.y + Math.max(b.height + dy, 1) }, image);
+  return reframe(shape, { x: b.x, y: b.y }, end);
+}
+
+const COPY_OFFSET = 12;
+
+export function duplicateShape(shape: Shape, id: string, image: Size): Shape {
+  const b = boundsOf(shape);
+  // Off to the lower right, or the other way where there is no room.
+  const dx = b.x + b.width + COPY_OFFSET < image.width ? COPY_OFFSET : -COPY_OFFSET;
+  const dy = b.y + b.height + COPY_OFFSET < image.height ? COPY_OFFSET : -COPY_OFFSET;
+  return { ...moveShape(shape, dx, dy, image), id };
+}
+
+/** Put one shape at `index` in the pile; 0 is the bottom. */
+export function placeShape(shapes: Shape[], id: string, index: number): Shape[] {
+  const moving = shapes.find((shape) => shape.id === id);
+  if (!moving) return shapes;
+  const rest = shapes.filter((shape) => shape !== moving);
+  rest.splice(Math.min(Math.max(index, 0), rest.length), 0, moving);
+  return rest;
+}
+
+export type Order = "forward" | "backward" | "front" | "back";
+
+export function orderShape(shapes: Shape[], id: string, order: Order): Shape[] {
+  const index = shapes.findIndex((shape) => shape.id === id);
+  const target = { forward: index + 1, backward: index - 1, front: shapes.length, back: 0 }[order];
+  return placeShape(shapes, id, target);
 }
 
 export type Timeline = { past: Shape[][]; shapes: Shape[]; future: Shape[][] };
@@ -188,6 +393,9 @@ export type VectorShape = {
   rotation_degrees: number;
   drag_start: Point;
   drag_end: Point;
+  control?: Point;
+  arrow_style?: "Double" | "Tapered";
+  shadow?: boolean;
 };
 
 export function hexToRgba(hex: string): Rgba {
@@ -202,7 +410,7 @@ export function toVectorShape(shape: Shape): VectorShape {
   const kind: VectorShape["kind"] =
     shape.kind === "ellipse" ? "Ellipse"
     : shape.kind === "line" ? "Line"
-    : shape.kind === "arrow" ? { Arrow: { head_size: arrowHeadSize(shape.width), curved: false } }
+    : shape.kind === "arrow" ? { Arrow: { head_size: arrowHeadSize(shape.width), curved: isCurved(shape) } }
     : { Rectangle: { corner_radius: cornerRadius(shape) } };
   return {
     id: shape.id,
@@ -214,9 +422,13 @@ export function toVectorShape(shape: Shape): VectorShape {
       stroke_width: shape.width,
       opacity: shape.opacity
     },
-    rotation_degrees: 0,
+    rotation_degrees: isStraight(shape.kind) ? 0 : shape.rotation ?? 0,
     drag_start: shape.start,
-    drag_end: shape.end
+    drag_end: shape.end,
+    ...(isCurved(shape) ? { control: controlOf(shape) } : {}),
+    ...(shape.arrow === "double" ? { arrow_style: "Double" as const } : {}),
+    ...(shape.arrow === "tapered" ? { arrow_style: "Tapered" as const } : {}),
+    ...(shape.shadow ? { shadow: true } : {})
   };
 }
 

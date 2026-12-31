@@ -4,9 +4,9 @@ use crate::codec::RawImage;
 use crate::collage::CollageLayout;
 use crate::color_style::RgbaColor;
 use crate::geometry::RectI;
-use crate::vector_shapes::{VectorShape, VectorShapeKind};
+pub use crate::vector_raster::rasterize_vector;
 
-fn rgba(c: RgbaColor) -> [u8; 4] {
+pub(crate) fn rgba(c: RgbaColor) -> [u8; 4] {
     [c.r, c.g, c.b, c.a]
 }
 fn mix(a: RgbaColor, b: RgbaColor, t: f32) -> [u8; 4] {
@@ -59,7 +59,7 @@ fn rounded_contains(px: f32, py: f32, width: i32, height: i32, radius: i32) -> b
         None => true,
     }
 }
-fn blur_mask(mask: Vec<u8>, width: usize, height: usize, radius: usize) -> Vec<u8> {
+pub(crate) fn blur_mask(mask: Vec<u8>, width: usize, height: usize, radius: usize) -> Vec<u8> {
     let radius = radius.clamp(1, 32);
     let denominator = (radius * 2 + 1) as u64;
     let mut horizontal = vec![0u8; mask.len()];
@@ -358,7 +358,7 @@ pub fn render_background_with_uploaded(
     }
     RawImage::new(cw as u32, ch as u32, canvas).map_err(|_| "invalid canvas")
 }
-fn set_px(canvas: &mut RawImage, x: i32, y: i32, color: &[u8; 4]) {
+pub(crate) fn set_px(canvas: &mut RawImage, x: i32, y: i32, color: &[u8; 4]) {
     let (w, h) = (canvas.width() as i32, canvas.height() as i32);
     if x < 0 || y < 0 || x >= w || y >= h {
         return;
@@ -366,171 +366,6 @@ fn set_px(canvas: &mut RawImage, x: i32, y: i32, color: &[u8; 4]) {
     let idx = ((y * w + x) * 4) as usize;
     let data = &mut canvas.rgba_mut()[idx..idx + 4];
     blend_over(data, color);
-}
-/// Largest coordinate or size a shape may carry, so geometry stays exact.
-const MAX_SHAPE_EXTENT: i32 = 100_000;
-
-type Point = (f32, f32);
-
-fn segment_distance(p: Point, a: Point, b: Point) -> f32 {
-    let (abx, aby) = (b.0 - a.0, b.1 - a.1);
-    let length = abx * abx + aby * aby;
-    let t = if length > 0.0 {
-        (((p.0 - a.0) * abx + (p.1 - a.1) * aby) / length).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (p.0 - a.0 - abx * t).hypot(p.1 - a.1 - aby * t)
-}
-
-/// Signed distance from the ellipse edge, negative inside (close approximation).
-fn ellipse_distance(p: Point, centre: Point, radii: Point) -> f32 {
-    let (x, y) = (p.0 - centre.0, p.1 - centre.1);
-    let k0 = (x / radii.0).hypot(y / radii.1);
-    let k1 = (x / (radii.0 * radii.0)).hypot(y / (radii.1 * radii.1));
-    if k1 < 1e-6 {
-        return -radii.0.min(radii.1);
-    }
-    k0 * (k0 - 1.0) / k1
-}
-
-/// Blend `color` over one pixel in proportion to how much of it is covered.
-fn cover(canvas: &mut RawImage, x: i32, y: i32, color: [u8; 4], coverage: f32) {
-    let alpha = (f32::from(color[3]) * coverage.clamp(0.0, 1.0)) as u8;
-    if alpha > 0 {
-        set_px(canvas, x, y, &[color[0], color[1], color[2], alpha]);
-    }
-}
-
-/// Draw a box, ellipse, line or straight arrow with smoothed edges. Each pixel
-/// is blended once, so a see-through stroke has one shade where it overlaps.
-pub fn rasterize_vector(canvas: &mut RawImage, shape: &VectorShape) -> Result<(), &'static str> {
-    if shape.rotation_degrees != 0 {
-        return Err("rotated rasterization is not yet supported");
-    }
-    shape
-        .style
-        .validate()
-        .map_err(|_| "invalid stroke/opacity")?;
-    let b = shape.bounds;
-    let (start, end) = line_endpoints(shape);
-    let extent = -MAX_SHAPE_EXTENT..=MAX_SHAPE_EXTENT;
-    if b.width <= 0
-        || b.height <= 0
-        || ![b.x, b.y, b.width, b.height, start.0, start.1, end.0, end.1]
-            .iter()
-            .all(|value| extent.contains(value))
-    {
-        return Err("shape is outside the supported range");
-    }
-    if matches!(shape.kind, VectorShapeKind::Arrow { curved: true, .. }) {
-        return Err("curved arrow rasterization is not implemented");
-    }
-    let mut stroke = rgba(shape.style.stroke);
-    stroke[3] = ((u16::from(stroke[3]) * u16::from(shape.style.opacity)) / 100) as u8;
-    let fill = shape.style.fill.map(|color| {
-        let mut color = rgba(color);
-        color[3] = ((u16::from(color[3]) * u16::from(shape.style.opacity)) / 100) as u8;
-        color
-    });
-    let half = f32::from(shape.style.stroke_width) / 2.0;
-
-    // Pixel (x, y) is the point (x, y); the box spans its first and last pixel.
-    let (left, top) = (b.x as f32, b.y as f32);
-    let (right, bottom) = ((b.right() - 1) as f32, (b.bottom() - 1) as f32);
-    let centre = ((left + right) / 2.0, (top + bottom) / 2.0);
-    let radii = (
-        ((right - left) / 2.0).max(1.0),
-        ((bottom - top) / 2.0).max(1.0),
-    );
-    let tail = (start.0 as f32, start.1 as f32);
-    let tip = (end.0 as f32, end.1 as f32);
-    let mut segments: Vec<(Point, Point)> = Vec::new();
-    let mut reach = half + 1.0;
-    match shape.kind {
-        VectorShapeKind::Line => segments.push((tail, tip)),
-        VectorShapeKind::Arrow { head_size, .. } => {
-            let (dx, dy) = (tip.0 - tail.0, tip.1 - tail.1);
-            let length = dx.hypot(dy).max(1.0);
-            let (ux, uy) = (dx / length, dy / length);
-            let head = f32::from(head_size.max(4));
-            let (back_x, back_y) = (tip.0 - ux * head, tip.1 - uy * head);
-            let wing = head * 0.8;
-            segments.push((tail, tip));
-            segments.push((tip, (back_x - uy * wing, back_y + ux * wing)));
-            segments.push((tip, (back_x + uy * wing, back_y - ux * wing)));
-            reach += head * 1.3;
-        }
-        _ => {}
-    }
-
-    let limit = |value: f32, size: u32| (value as i64).clamp(0, i64::from(size)) as i32;
-    let x_from = limit(
-        (left.min(tail.0).min(tip.0) - reach).floor(),
-        canvas.width(),
-    );
-    let x_to = limit(
-        (right.max(tail.0).max(tip.0) + reach).ceil() + 1.0,
-        canvas.width(),
-    );
-    let y_from = limit(
-        (top.min(tail.1).min(tip.1) - reach).floor(),
-        canvas.height(),
-    );
-    let y_to = limit(
-        (bottom.max(tail.1).max(tip.1) + reach).ceil() + 1.0,
-        canvas.height(),
-    );
-
-    for y in y_from..y_to {
-        for x in x_from..x_to {
-            let p = (x as f32, y as f32);
-            let (inside, edge) = match shape.kind {
-                VectorShapeKind::Rectangle { corner_radius } => {
-                    let (width, height) = ((right - left) / 2.0, (bottom - top) / 2.0);
-                    let radius = f32::from(corner_radius).min(width).min(height);
-                    let dx = (p.0 - centre.0).abs() - (width - radius);
-                    let dy = (p.1 - centre.1).abs() - (height - radius);
-                    // Square corners stay sharp: the larger axis distance.
-                    let signed = if radius > 0.0 {
-                        dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius
-                    } else {
-                        dx.max(dy)
-                    };
-                    // A fill takes in the box's first and last pixels whole.
-                    (1.0 - signed, signed.abs())
-                }
-                VectorShapeKind::Ellipse => {
-                    let signed = ellipse_distance(p, centre, radii);
-                    (0.5 - signed, signed.abs())
-                }
-                _ => (
-                    0.0,
-                    segments
-                        .iter()
-                        .map(|&(a, z)| segment_distance(p, a, z))
-                        .fold(f32::MAX, f32::min),
-                ),
-            };
-            if let Some(color) = fill {
-                cover(canvas, x, y, color, inside);
-            }
-            cover(canvas, x, y, stroke, half + 0.5 - edge);
-        }
-    }
-    Ok(())
-}
-fn line_endpoints(shape: &VectorShape) -> ((i32, i32), (i32, i32)) {
-    match (shape.drag_start, shape.drag_end) {
-        (Some(start), Some(end)) => ((start.x, start.y), (end.x, end.y)),
-        _ => {
-            let b = shape.bounds;
-            (
-                (b.x, b.y.saturating_add(b.height).saturating_sub(1)),
-                (b.x.saturating_add(b.width).saturating_sub(1), b.y),
-            )
-        }
-    }
 }
 pub fn render_collage(
     images: &[RawImage],
@@ -588,7 +423,7 @@ mod tests {
     use super::*;
     use crate::color_style::AnnotationStyle;
     use crate::geometry::{PointI, RectI};
-    use crate::vector_shapes::from_drag;
+    use crate::vector_shapes::{VectorShape, VectorShapeKind, from_drag};
     fn raw(w: u32, h: u32, c: [u8; 4]) -> RawImage {
         RawImage::new(
             w,
@@ -639,7 +474,7 @@ mod tests {
         assert_ne!(g.rgba()[0], g.rgba()[g.rgba().len() - 4]);
     }
     #[test]
-    fn rectangle_rasterizes_fill_and_stroke_and_rotated_rejected() {
+    fn rectangle_rasterizes_fill_and_stroke_and_turns() {
         let mut canvas = raw(24, 20, [0, 0, 0, 255]);
         let style = AnnotationStyle {
             stroke: RgbaColor {
@@ -688,7 +523,7 @@ mod tests {
             rotation_degrees: 30,
             ..shape
         };
-        assert!(rasterize_vector(&mut canvas, &rot).is_err());
+        assert!(rasterize_vector(&mut canvas, &rot).is_ok());
         let _ = RectI::new(0, 0, 1, 1);
     }
     fn white_stroke(width: u16, opacity: u8) -> AnnotationStyle {

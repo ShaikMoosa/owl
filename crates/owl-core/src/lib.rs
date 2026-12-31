@@ -40,5 +40,6 @@ pub mod recording_state;
 pub mod settings;
 pub mod shortcuts;
 pub mod timer;
+mod vector_raster;
 pub mod vector_shapes;
 pub mod window_recipes;

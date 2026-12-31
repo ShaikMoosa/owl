@@ -238,6 +238,23 @@ try {
   await draw(0.2, 0.4);
   report.editorShapes = await until("a drawn shape",
     () => editor.run(`document.querySelectorAll("[data-shape]").length`));
+  // A curved arrow with a shadow goes through the same copy and save as any shape.
+  await press('[aria-label="Style"]');
+  await press('[aria-label="Curved arrow"]');
+  await press('[aria-label="Draw shadow"]');
+  await press('[aria-label="Style"]');
+  report.editorStyled = await editor.run(`(() => {
+    const shape = document.querySelector("[data-shape]");
+    return Boolean(shape.closest("g[filter]")) && shape.getAttribute("d").includes("Q");
+  })()`);
+  await press('[aria-label="Layers"]');
+  report.editorLayers = await until("layer icons", () => editor.run(`(() => {
+    const icons = [...document.querySelectorAll(".annotate-layers img")];
+    return icons.length && icons.every((i) => i.complete) ? {
+      rows: document.querySelectorAll(".annotate-layers li").length,
+      brokenIcons: icons.filter((i) => i.naturalWidth === 0).length
+    } : null;
+  })()`));
   await press('[aria-label="Copy"]');
   report.editorCopy = await editorStatus(/^(Copied|Copy failed)/);
   await press(".annotate-toolbar .annotate-primary");
@@ -327,6 +344,9 @@ if (report.cspViolations?.length !== 0) failed.push("cspViolations");
 if (!(report.editorCapture?.width > 0)) failed.push("editorCapture");
 if (report.editorBrokenIcons?.count !== 0) failed.push("editorBrokenIcons");
 if (report.editorViolations?.length !== 0) failed.push("editorViolations");
+if (!report.editorStyled) failed.push("editorStyled");
+// The arrow and the screenshot under it.
+if (report.editorLayers?.rows !== 2 || report.editorLayers.brokenIcons !== 0) failed.push("editorLayers");
 if (report.editorCopy !== "Copied to the clipboard.") failed.push("editorCopy");
 if (!(report.savedImage?.width > 0 && report.savedImage.width === report.editorCapture?.width)) failed.push("editorSave");
 if (!report.editorMaximized) failed.push("editorMaximized");

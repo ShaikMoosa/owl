@@ -33,7 +33,7 @@
 .annotate-toolbar { display: flex; align-items: center; gap: 10px; height: 52px; padding-left: 12px; background: var(--sidebar); }
 .annotate-group { display: flex; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--window); }
 .annotate .annotate-tool { display: flex; align-items: center; justify-content: center; width: 30px; height: 28px; border-radius: 6px; }
-.annotate .annotate-tool:not(:disabled):hover { background: var(--control); }
+.annotate .annotate-tool:not(:disabled, [aria-pressed="true"]):hover { background: var(--control); }
 .annotate .annotate-tool[aria-pressed="true"] { background: var(--accent); }
 /* The icons are dark; on the active tool the design has them white. */
 .annotate .annotate-tool[aria-pressed="true"] img { filter: brightness(0) invert(1); }
@@ -52,12 +52,24 @@
 .annotate .annotate-window-controls button { display: flex; align-items: center; justify-content: center; width: 44px; height: 32px; }
 .annotate .annotate-window-controls button:hover { background: var(--control); }
 
-.annotate-main { position: relative; flex: 1; min-height: 0; }
-.annotate-canvas { display: flex; width: 100%; height: 100%; overflow: auto; background: #ecedf0; }
+.annotate-main { position: relative; display: flex; flex: 1; min-height: 0; }
+.annotate-canvas { display: flex; flex: 1; min-width: 0; height: 100%; overflow: auto; background: #ecedf0; }
 .annotate-stage { position: relative; flex: none; margin: auto; box-shadow: 0 4px 14px #0000002e, 0 24px 60px #00000059; }
 .annotate-stage img { display: block; }
 .annotate-stage svg { position: absolute; inset: 0; touch-action: none; }
 .annotate-stage svg.is-drawing { cursor: crosshair; }
+.annotate-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.annotate-guide { stroke: var(--accent); stroke-dasharray: 4 3; pointer-events: none; vector-effect: non-scaling-stroke; }
+
+.annotate-side { display: flex; flex: none; min-height: 0; }
+.annotate-layers { display: flex; flex-direction: column; gap: 4px; width: 240px; padding: 12px; overflow: auto; background: var(--sidebar); }
+.annotate-layers ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.annotate-layers li { display: flex; flex: none; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border-radius: 7px; }
+.annotate-layers li.is-selected { background: var(--accent-soft); }
+.annotate-layers li.is-hidden .annotate-layer-name, .annotate-layers li.is-hidden .annotate-layer-eye { opacity: 0.45; }
+.annotate .annotate-layer-name { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; height: 100%; text-align: left; }
+.annotate .annotate-layer-eye, .annotate .annotate-layer-grip { display: flex; align-items: center; }
+.annotate .annotate-layer-grip { cursor: grab; touch-action: none; }
 .annotate-loading { margin: auto; }
 .annotate-notice { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 477px; margin: auto; padding: 28px; border-radius: 12px; background: var(--window); text-align: center; }
 .annotate-notice p { color: var(--text-secondary); }

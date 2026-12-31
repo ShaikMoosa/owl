@@ -1,7 +1,8 @@
 import golden from "../../contracts/annotate_shapes.golden.json";
 import {
   arrowHeadPoints, commit, emptyTimeline, handleAt, handlesOf, hexToHsv, hsvToHex, moveShape,
-  newShape, redo, resizeShape, shapeAt, toVectorShape, undo
+  duplicateShape, growShape, newShape, orderShape, placeShape, redo, resizeShape, shapeAt,
+  shapeInMiddle, toVectorShape, turnShape, undo
 } from "./annotate";
 import type { Shape, ShapeKind } from "./annotate";
 
@@ -18,7 +19,11 @@ test("shapes are sent to Rust in the shape the golden file records", () => {
     { ...shape("filledBox", undefined, undefined, "filled"), color: "#2F6BF2", opacity: 50 },
     shape("ellipse"),
     { ...shape("line", { x: 10, y: 20 }, { x: 110, y: 20 }), color: "#1F9D63" },
-    shape("arrow", { x: 10, y: 80 }, { x: 110, y: 20 })
+    shape("arrow", { x: 10, y: 80 }, { x: 110, y: 20 }),
+    { ...shape("ellipse", undefined, undefined, "turned"), rotation: 30 },
+    { ...shape("arrow", { x: 10, y: 80 }, { x: 110, y: 80 }, "curved"), arrow: "curved", control: { x: 60, y: 10 } },
+    { ...shape("arrow", { x: 10, y: 80 }, { x: 110, y: 20 }, "tapered"), arrow: "tapered", shadow: true },
+    { ...shape("arrow", { x: 10, y: 80 }, { x: 110, y: 20 }, "double"), arrow: "double" }
   ];
   expect(drawn.map(toVectorShape)).toEqual(golden);
 });
@@ -108,4 +113,114 @@ test("a box is never flat, since a flat one can't be seen but would be exported"
   expect(squashed.end.y - squashed.start.y).toBe(1);
   const top = newShape("box", { x: 0, y: 0 }, { x: 40, y: 40 }, style, image, "b")!;
   expect(resizeShape(top, "se", { x: 0, y: 0 }, image).end).toEqual({ x: 1, y: 1 });
+});
+
+const turned = (rotation: number): Shape => ({ ...shape("box", { x: 40, y: 40 }, { x: 80, y: 60 }), rotation });
+
+test("a turned box is picked where it is drawn", () => {
+  // Upright it covers y 40 to 60; a quarter turn about (60, 50) covers y 30 to 70.
+  expect(shapeAt([turned(90)], { x: 60, y: 30 }, 3)?.id).toBe("box");
+  expect(shapeAt([turned(90)], { x: 40, y: 50 }, 3)).toBeNull();
+});
+
+test("a turned box has its handles turned with it, and one to turn it by", () => {
+  const handles = handlesOf(turned(90), 10);
+  expect(handles.map((h) => h.handle)).toEqual(["nw", "n", "ne", "sw", "s", "se", "rotate"]);
+  expect(handles.find((h) => h.handle === "n")!.point).toEqual({ x: 70, y: 50 });
+  expect(handles.find((h) => h.handle === "rotate")!.point).toEqual({ x: 80, y: 50 });
+});
+
+test("the turning handle turns a shape to where it is dragged", () => {
+  const box = turned(0);
+  expect(resizeShape(box, "rotate", { x: 90, y: 50 }, image).rotation).toBe(90);
+  expect(resizeShape(box, "rotate", { x: 80, y: 31 }, image, true).rotation).toBe(45);
+});
+
+test("resizing a turned box keeps the opposite corner where it was", () => {
+  const before = turned(90);
+  const corner = handlesOf(before).find((h) => h.handle === "nw")!.point;
+  const grown = resizeShape(before, "se", { x: 40, y: 90 }, image);
+  const after = handlesOf(grown).find((h) => h.handle === "nw")!.point;
+  expect(after.x).toBeCloseTo(corner.x, 0);
+  expect(after.y).toBeCloseTo(corner.y, 0);
+  expect(grown.rotation).toBe(90);
+});
+
+test("turning a line swings its ends about its middle", () => {
+  const line = shape("line", { x: 40, y: 50 }, { x: 80, y: 50 });
+  expect(turnShape(line, 90)).toMatchObject({ start: { x: 60, y: 30 }, end: { x: 60, y: 70 } });
+  expect(turnShape(turned(170), 20).rotation).toBe(-170);
+});
+
+test("a curved arrow has a handle on its bend", () => {
+  const arrow: Shape = { ...shape("arrow", { x: 20, y: 60 }, { x: 100, y: 60 }), arrow: "curved" };
+  const bend = handlesOf(arrow).find((h) => h.handle === "bend")!.point;
+  expect(bend).toEqual({ x: 60, y: 50 });
+  const bent = resizeShape(arrow, "bend", { x: 60, y: 30 }, image);
+  expect(bent.control).toEqual({ x: 60, y: 0 });
+  expect(shapeAt([bent], { x: 60, y: 30 }, 3)?.id).toBe("arrow");
+  expect(moveShape(bent, 5, 0, image).control).toEqual({ x: 65, y: 0 });
+});
+
+test("only arrows keep an arrow style", () => {
+  const picked = { ...style, arrow: "double" as const, shadow: true };
+  expect(newShape("box", { x: 0, y: 0 }, { x: 40, y: 40 }, picked, image, "b")).not.toHaveProperty("arrow");
+  expect(newShape("arrow", { x: 0, y: 0 }, { x: 40, y: 40 }, picked, image, "a")).toMatchObject({ arrow: "double", shadow: true });
+});
+
+test("a hidden shape cannot be picked", () => {
+  expect(shapeAt([{ ...shape("filledBox"), hidden: true }], { x: 60, y: 50 }, 4)).toBeNull();
+});
+
+test("shapes move up and down the pile", () => {
+  const pile = [shape("box", undefined, undefined, "a"), shape("box", undefined, undefined, "b"), shape("box", undefined, undefined, "c")];
+  const ids = (shapes: Shape[]) => shapes.map((s) => s.id).join("");
+  expect(ids(orderShape(pile, "a", "forward"))).toBe("bac");
+  expect(ids(orderShape(pile, "c", "backward"))).toBe("acb");
+  expect(ids(orderShape(pile, "a", "front"))).toBe("bca");
+  expect(ids(orderShape(pile, "c", "back"))).toBe("cab");
+  expect(ids(orderShape(pile, "c", "forward"))).toBe("abc");
+  expect(ids(placeShape(pile, "c", 0))).toBe("cab");
+});
+
+test("a copy sits a little way off, and stays on the capture", () => {
+  const box = shape("box", { x: 10, y: 10 }, { x: 40, y: 40 });
+  expect(duplicateShape(box, "copy", image)).toMatchObject({ id: "copy", start: { x: 22, y: 22 } });
+  const corner = shape("box", { x: 160, y: 60 }, { x: 199, y: 99 });
+  expect(duplicateShape(corner, "copy", image)).toMatchObject({ start: { x: 148, y: 48 } });
+});
+
+test("the keyboard can make, grow and shrink a shape", () => {
+  const made = shapeInMiddle("box", { x: 100, y: 50 }, style, image, "k");
+  expect(made).toMatchObject({ start: { x: 75, y: 40 }, end: { x: 125, y: 60 } });
+  expect(growShape(made, 10, -5, image)).toMatchObject({ start: { x: 75, y: 40 }, end: { x: 135, y: 55 } });
+  expect(growShape(made, -500, 0, image).end.x).toBe(76);
+});
+
+test("new styles reach Rust, and upright defaults are left out", () => {
+  const curved = toVectorShape({ ...shape("arrow"), arrow: "curved", control: { x: 5, y: 6 }, shadow: true });
+  expect(curved).toMatchObject({ kind: { Arrow: { curved: true } }, control: { x: 5, y: 6 }, shadow: true });
+  expect(toVectorShape({ ...shape("arrow"), arrow: "tapered" }).arrow_style).toBe("Tapered");
+  expect(toVectorShape(turned(30)).rotation_degrees).toBe(30);
+  expect(Object.keys(toVectorShape(shape("arrow")))).not.toContain("shadow");
+});
+
+test("a shape that pokes past the edge does not jump when picked up", () => {
+  // Turning a line can leave an end off the capture.
+  const line = turnShape(shape("line", { x: 10, y: 10 }, { x: 90, y: 10 }), 90);
+  expect(line.start.y).toBeLessThan(0);
+  expect(moveShape(line, 0, 0, image)).toEqual(line);
+  // It may come back in, but not go further out.
+  expect(moveShape(line, 0, -5, image).start).toEqual(line.start);
+  expect(moveShape(line, 0, 5, image).start.y).toBe(line.start.y + 5);
+});
+
+test("growing a turned box from the keyboard keeps its first corner put", () => {
+  const before = turned(90);
+  const corner = handlesOf(before).find((h) => h.handle === "nw")!.point;
+  const grown = growShape(before, 20, 10, image);
+  const after = handlesOf(grown).find((h) => h.handle === "nw")!.point;
+  expect(after.x).toBeCloseTo(corner.x, 0);
+  expect(after.y).toBeCloseTo(corner.y, 0);
+  expect([Math.abs(grown.end.x - grown.start.x), Math.abs(grown.end.y - grown.start.y)]).toEqual([60, 30]);
 });

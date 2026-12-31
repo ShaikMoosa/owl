@@ -20,6 +20,23 @@ pub struct VectorShape {
     pub drag_start: Option<PointI>,
     #[serde(default)]
     pub drag_end: Option<PointI>,
+    /// The point a curved arrow bends towards.
+    #[serde(default)]
+    pub control: Option<PointI>,
+    #[serde(default)]
+    pub arrow_style: ArrowStyle,
+    #[serde(default)]
+    pub shadow: bool,
+}
+/// How an arrow is finished.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArrowStyle {
+    #[default]
+    Single,
+    /// A head at both ends.
+    Double,
+    /// A filled wedge that widens towards the head.
+    Tapered,
 }
 pub fn from_drag(
     id: impl Into<String>,
@@ -47,6 +64,9 @@ pub fn from_drag(
         rotation_degrees: 0,
         drag_start: Some(start),
         drag_end: Some(end),
+        control: None,
+        arrow_style: ArrowStyle::Single,
+        shadow: false,
     })
 }
 pub fn hit_test(shape: &VectorShape, point: PointI) -> bool {

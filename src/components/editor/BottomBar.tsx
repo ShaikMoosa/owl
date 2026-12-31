@@ -1,7 +1,7 @@
 import cloud from "../../assets/annotate/cloud.svg";
 import copy from "../../assets/annotate/copy.svg";
 import grip from "../../assets/annotate/grip.svg";
-import layers from "../../assets/annotate/layers.svg";
+import layersIcon from "../../assets/annotate/layers.svg";
 import pin from "../../assets/annotate/pin.svg";
 import share from "../../assets/annotate/share.svg";
 import updown from "../../assets/annotate/updown.svg";
@@ -9,13 +9,15 @@ import { Unbuilt } from "./Toolbar";
 
 export type Zoom = number | "fit";
 
-export default function BottomBar({ zoom, fitPercent, onZoom, status, canCopy, onCopy }: {
+export default function BottomBar({ zoom, fitPercent, onZoom, status, canCopy, onCopy, layers, onLayers }: {
   zoom: Zoom;
   fitPercent: number;
   onZoom: (zoom: Zoom) => void;
   status: string;
   canCopy: boolean;
   onCopy: () => void;
+  layers: boolean;
+  onLayers: () => void;
 }) {
   return (
     <footer className="annotate-bottom">
@@ -35,7 +37,9 @@ export default function BottomBar({ zoom, fitPercent, onZoom, status, canCopy, o
         <img src={grip} alt="" />
       </Unbuilt>
       <div className="annotate-group annotate-outputs">
-        <Unbuilt name="Layers" icon={layers} />
+        <button type="button" className="annotate-tool" aria-label="Layers" title="Layers" aria-pressed={layers} onClick={onLayers}>
+          <img src={layersIcon} alt="" />
+        </button>
         <Unbuilt name="Share" icon={share} />
         <Unbuilt name="Pin" icon={pin} />
         <button type="button" className="annotate-tool" aria-label="Copy" title="Copy (Ctrl+C)" disabled={!canCopy} onClick={onCopy}>
