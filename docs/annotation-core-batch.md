@@ -32,11 +32,16 @@ letters. Counters are numbered in the order they were made.
 The recovery tests ADR 0004 asks for are in
 `src-tauri/src/editor/recovery_tests.rs` and run in the Windows desktop job. They
 export two pictures of made-up secrets through the editor's export function, in
-every mode and framing. Windows' own OCR reads each export, after its resize,
-turn and flips are undone, and must find no secret; without a redaction the same
-steps must find them all. The two pictures, which differ only under the
-redaction, must also export the same bytes. That second check is the stronger
-one: OCR misses some weak mosaics that would still depend on what they cover.
+every mode and framing. Windows' own OCR reads each PNG and JPEG export, after
+its resize, turn and flips are undone, and must find no secret; without a
+redaction the same steps must find them all. The two pictures, which differ only
+under the redaction, must also export the same PNG, JPEG and WebP bytes. That
+second check is the stronger one: OCR misses some weak mosaics that would still
+depend on what they cover.
+
+Save as writes PNG, JPEG or WebP, chosen in the dialog; Copy is always PNG.
+Quality applies to JPEG only, because Owl's WebP is lossless. JPEG has no
+transparency, so the clear corners of a free turn are saved white.
 
 Cropping, flipping, turning and resizing (`SMO-386`) are kept apart from the
 shapes, as a frame that `image_transform::apply_frame` applies to the drawn

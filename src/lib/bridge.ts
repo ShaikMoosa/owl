@@ -144,12 +144,15 @@ export async function copyAnnotated(outputHash: string, shapes: VectorShape[], f
   return invoke<void>("copy_annotated", { outputHash, shapes, frame });
 }
 
+/** What Save as writes. `quality` (1–100) is JPEG's; PNG and WebP keep every pixel. */
+export type SaveOutput = { format: "png" | "jpeg" | "webp"; quality?: number };
+
 /** Save a capture with these shapes drawn on it; resolves to the new file's path. */
 export async function saveAnnotated(
-  outputHash: string, shapes: VectorShape[], name: string, frame?: Frame
+  outputHash: string, shapes: VectorShape[], name: string, frame?: Frame, output?: SaveOutput
 ): Promise<string> {
   if (!isTauriRuntime()) throw new Error("save requires the Owl desktop runtime");
-  return invoke<string>("save_annotated", { outputHash, shapes, name, frame });
+  return invoke<string>("save_annotated", { outputHash, shapes, name, frame, ...output });
 }
 
 /** A rectangle in the frozen image's physical pixels. */

@@ -4,6 +4,7 @@ import type { Frame } from "../../lib/frame";
 import { drawText } from "../../lib/textBitmap";
 import type { TextBitmap } from "../../lib/textBitmap";
 import { copyAnnotated, keepEditorOpen, readCapturePng, saveAnnotated } from "../../lib/bridge";
+import type { SaveOutput } from "../../lib/bridge";
 
 export type LoadedCapture = { url: string; width: number; height: number };
 
@@ -11,7 +12,7 @@ export type LoadedCapture = { url: string; width: number; height: number };
 export type EditorHost = {
   load: (outputHash: string) => Promise<LoadedCapture>;
   copy: (outputHash: string, shapes: VectorShape[], frame?: Frame) => Promise<void>;
-  save: (outputHash: string, shapes: VectorShape[], name: string, frame?: Frame) => Promise<string>;
+  save: (outputHash: string, shapes: VectorShape[], name: string, frame?: Frame, output?: SaveOutput) => Promise<string>;
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<void>;
   /** Ask to close, which runs the handler given to `onCloseRequested`. */

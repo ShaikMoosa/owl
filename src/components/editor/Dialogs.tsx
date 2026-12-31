@@ -1,16 +1,32 @@
 import { useState } from "react";
 import updown from "../../assets/annotate/updown.svg";
+import type { SaveOutput } from "../../lib/bridge";
 
-function Choice({ label, options }: { label: string; options: { label: string; built?: boolean }[] }) {
+/** An option without a `value` is not built yet. */
+type Option = { label: string; value?: string };
+
+const FORMATS: Option[] = [
+  { label: "PNG image", value: "png" },
+  { label: "Owl project (.owl)" },
+  { label: "JPEG image", value: "jpeg" },
+  { label: "WebP image", value: "webp" }
+];
+
+function Choice({ label, options, value, onChange }: {
+  label: string;
+  options: Option[];
+  value: string;
+  onChange?: (value: string) => void;
+}) {
   return (
     <label className="annotate-row">
       <span>{label}</span>
       <span className="annotate-field">
         <span className="annotate-select">
-          <select>
+          <select aria-label={label} value={value} onChange={(event) => onChange?.(event.target.value)}>
             {options.map((option) => (
-              <option key={option.label} disabled={!option.built}>
-                {option.built ? option.label : `${option.label} — not in this build yet`}
+              <option key={option.label} value={option.value ?? option.label} disabled={!option.value}>
+                {option.value ? option.label : `${option.label} — not in this build yet`}
               </option>
             ))}
           </select>
@@ -25,10 +41,14 @@ export function SaveAsDialog({ defaultName, error, busy, onSave, onCancel }: {
   defaultName: string;
   error: string | null;
   busy: boolean;
-  onSave: (name: string) => void;
+  onSave: (name: string, output: SaveOutput) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(defaultName);
+  const [format, setFormat] = useState<SaveOutput["format"]>("png");
+  const [quality, setQuality] = useState(90);
+  const lossy = format === "jpeg";
+  const shownQuality = lossy ? quality : 100;
   return (
     <div className="annotate-scrim">
       <form
@@ -38,7 +58,7 @@ export function SaveAsDialog({ defaultName, error, busy, onSave, onCancel }: {
         aria-label="Save as"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy) onSave(name);
+          if (!busy) onSave(name, lossy ? { format, quality } : { format });
         }}
       >
         <h2>Save as</h2>
@@ -46,16 +66,29 @@ export function SaveAsDialog({ defaultName, error, busy, onSave, onCancel }: {
           <span>Name</span>
           <input className="annotate-field annotate-name" autoFocus value={name} onChange={(event) => setName(event.target.value)} />
         </label>
-        <Choice label="Where" options={[{ label: "Pictures › Owl", built: true }]} />
+        <Choice label="Where" value="owl" options={[{ label: "Pictures › Owl", value: "owl" }]} />
         <Choice
           label="Format"
-          options={[{ label: "PNG image", built: true }, { label: "Owl project (.owl)" }, { label: "JPEG" }, { label: "WebP" }]}
+          value={format}
+          options={FORMATS}
+          onChange={(value) => setFormat(value as SaveOutput["format"])}
         />
         <label className="annotate-row">
           <span>Quality</span>
           <span className="annotate-field annotate-quality">
-            <input type="range" className="annotate-slider" value={100} disabled title="PNG keeps every pixel" readOnly />
-            <span className="annotate-caption">100%</span>
+            <input
+              type="range"
+              className="annotate-slider"
+              aria-label="Quality"
+              style={{ "--filled": `${((shownQuality - 1) / 99) * 100}%` } as Record<string, string>}
+              min={1}
+              max={100}
+              value={shownQuality}
+              disabled={!lossy}
+              title={lossy ? undefined : `${format === "png" ? "PNG" : "WebP"} keeps every pixel`}
+              onChange={(event) => setQuality(Number(event.target.value))}
+            />
+            <span className="annotate-caption">{shownQuality}%</span>
           </span>
         </label>
         <p className="annotate-note">PNG, JPEG and WebP exports are flattened. Redactions can never be undone from an export.</p>

@@ -15,6 +15,7 @@ import BottomBar from "./BottomBar";
 import { CropBar, FramePopover } from "./CropControls";
 import type { Zoom } from "./BottomBar";
 import { SaveAsDialog, UnsavedDialog } from "./Dialogs";
+import type { SaveOutput } from "../../lib/bridge";
 import { tauriHost } from "./host";
 import type { EditorHost, LoadedCapture } from "./host";
 import LayersPanel from "./LayersPanel";
@@ -553,11 +554,11 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     setDialog("save");
   }
 
-  async function save(name: string) {
+  async function save(name: string, output: SaveOutput) {
     const { shapes: kept, frame } = timeline;
     setSaving(true);
     try {
-      const path = await host.save(outputHash, drawable(kept), name, frame);
+      const path = await host.save(outputHash, drawable(kept), name, frame, output);
       setSaved({ shapes: kept, frame });
       setStatus(`Saved to ${path}`);
       setDialog(null);
@@ -840,7 +841,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             defaultName={defaultName}
             error={saveError}
             busy={saving}
-            onSave={(name) => void save(name)}
+            onSave={(name, output) => void save(name, output)}
             onCancel={dismiss}
           />
         )}
