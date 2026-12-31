@@ -33,11 +33,21 @@ pub fn save_png(
         .map_err(|error| format!("could not save the capture: {error}"))
 }
 
-/// Like [`save_png`], under a name the user typed.
-pub fn save_named_png(directory: &Path, name: String, png: &[u8]) -> Result<PathBuf, String> {
+/// Like [`save_png`], in any still format and under a name the user typed.
+pub fn save_named(
+    directory: &Path,
+    name: String,
+    format: OutputFormat,
+    file: &[u8],
+) -> Result<PathBuf, String> {
+    let ext = match format {
+        OutputFormat::Png => "png",
+        OutputFormat::Jpeg => "jpg",
+        OutputFormat::Webp => "webp",
+    };
     let context = NamingContext {
         name,
-        ext: "png".into(),
+        ext: ext.into(),
         date: String::new(),
         time: String::new(),
     };
@@ -46,7 +56,7 @@ pub fn save_named_png(directory: &Path, name: String, png: &[u8]) -> Result<Path
             service.save(
                 &context,
                 "{name}{counter}.{ext}",
-                png,
+                file,
                 OverwritePolicy::Unique,
             )
         })
@@ -82,11 +92,27 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_name_takes_the_extension_of_its_format() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        let root = tempfile::tempdir_in(base).unwrap();
+        for (format, file) in [
+            (OutputFormat::Png, "Overview.png"),
+            (OutputFormat::Jpeg, "Overview.jpg"),
+            (OutputFormat::Webp, "Overview.webp"),
+        ] {
+            let saved = save_named(root.path(), "Overview".into(), format, b"file").unwrap();
+            assert_eq!(saved.file_name().unwrap(), file);
+        }
+    }
+
+    #[test]
     fn a_typed_name_becomes_the_file_name_inside_the_folder() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
         std::fs::create_dir_all(&base).unwrap();
         let root = tempfile::tempdir_in(base).unwrap();
-        let save = |name: &str| save_named_png(root.path(), name.into(), &png()).unwrap();
+        let save =
+            |name: &str| save_named(root.path(), name.into(), OutputFormat::Png, &png()).unwrap();
 
         assert_eq!(save("Overview").file_name().unwrap(), "Overview.png");
         assert_eq!(save("Overview").file_name().unwrap(), "Overview 1.png");

@@ -32,7 +32,9 @@ Your captures stay on your computer.
   system-wide shortcut. **Previous area** takes the last area again.
   _(Previous area is on `main`; not in the v0.1.1 installer.)_
 - **Options** to include the mouse cursor or hide desktop icons.
-- **Copy** to the clipboard, or **save** as PNG to `Pictures\Owl`.
+- **Copy** to the clipboard, or **save** as PNG to `Pictures\Owl`. The drawing
+  editor also saves JPEG and WebP. _(JPEG and WebP are on `main`; not in the
+  v0.1.1 installer.)_
 - **History** to browse, preview, pin and delete earlier captures, and to search
   them by date, time or size. _(Search is on `main`; not in the v0.1.1
   installer.)_
@@ -42,7 +44,7 @@ Your captures stay on your computer.
   what you drew, with the mouse or the keyboard.
 - **Redact** with pixelate, blur or a solid block. The covered pixels are left
   out of what you copy or save, not just hidden.
-- **Crop, resize, rotate and flip**, then copy the result or save a new PNG. The
+- **Crop, resize, rotate and flip**, then copy the result or save a new file. The
   original is never changed. _(Drawing, redaction and cropping are on `main`;
   not in the v0.1.1 installer.)_
 - **Polish** any PNG on the **Annotate** screen: backgrounds and gradients,

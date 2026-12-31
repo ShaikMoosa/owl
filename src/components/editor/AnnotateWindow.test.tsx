@@ -136,9 +136,39 @@ test("Save as writes the annotated capture under the typed name", async () => {
   await userEvent.clear(name);
   await userEvent.type(name, "Overview");
   await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  expect(host.save).toHaveBeenCalledWith(hash, expect.arrayContaining([expect.anything()]), "Overview", { angle: 0 });
+  expect(host.save).toHaveBeenCalledWith(
+    hash, expect.arrayContaining([expect.anything()]), "Overview", { angle: 0 }, { format: "png" }
+  );
   expect(await screen.findByText("Saved to C:\\Pictures\\Owl\\Overview.png")).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+test.each([
+  ["JPEG image", "70", { format: "jpeg", quality: 70 }],
+  ["WebP image", null, { format: "webp" }]
+])("Save as can write a %s", async (label, quality, output) => {
+  const { host } = await open();
+  await userEvent.click(screen.getByRole("button", { name: "Save as…" }));
+  const dialog = screen.getByRole("dialog", { name: "Save as" });
+  await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: "Format" }), label);
+  if (quality) fireEvent.change(within(dialog).getByRole("slider", { name: "Quality" }), { target: { value: quality } });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(host.save).toHaveBeenCalledWith(hash, [], expect.any(String), { angle: 0 }, output);
+});
+
+test("quality is only asked for where it changes the file", async () => {
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "Save as…" }));
+  const dialog = screen.getByRole("dialog", { name: "Save as" });
+  const format = within(dialog).getByRole("combobox", { name: "Format" });
+  const quality = () => within(dialog).getByRole("slider", { name: "Quality" });
+  expect(quality()).toBeDisabled();
+  await userEvent.selectOptions(format, "JPEG image");
+  expect(quality()).toBeEnabled();
+  expect(quality()).toHaveValue("90");
+  await userEvent.selectOptions(format, "WebP image");
+  expect(quality()).toBeDisabled();
+  expect(quality()).toHaveValue("100");
 });
 
 test("a failed save keeps the dialog open and says why", async () => {
