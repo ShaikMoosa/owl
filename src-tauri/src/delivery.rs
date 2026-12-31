@@ -33,6 +33,27 @@ pub fn save_png(
         .map_err(|error| format!("could not save the capture: {error}"))
 }
 
+/// Like [`save_png`], under a name the user typed.
+pub fn save_named_png(directory: &Path, name: String, png: &[u8]) -> Result<PathBuf, String> {
+    let context = NamingContext {
+        name,
+        ext: "png".into(),
+        date: String::new(),
+        time: String::new(),
+    };
+    ExportService::open(directory)
+        .and_then(|service| {
+            service.save(
+                &context,
+                "{name}{counter}.{ext}",
+                png,
+                OverwritePolicy::Unique,
+            )
+        })
+        .map(|saved| saved.path)
+        .map_err(|error| format!("could not save the capture: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +79,18 @@ mod tests {
         assert_eq!(first.file_name().unwrap(), "Owl 2026-12-24 12-00-00.png");
         assert_eq!(second.file_name().unwrap(), "Owl 2026-12-24 12-00-00 1.png");
         assert_eq!(std::fs::read(first).unwrap(), png());
+    }
+
+    #[test]
+    fn a_typed_name_becomes_the_file_name_inside_the_folder() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        let root = tempfile::tempdir_in(base).unwrap();
+        let save = |name: &str| save_named_png(root.path(), name.into(), &png()).unwrap();
+
+        assert_eq!(save("Overview").file_name().unwrap(), "Overview.png");
+        assert_eq!(save("Overview").file_name().unwrap(), "Overview 1.png");
+        assert_eq!(save("../up").parent().unwrap(), root.path());
     }
 
     #[test]

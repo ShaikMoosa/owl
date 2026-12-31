@@ -32,9 +32,6 @@ pub fn from_drag(
     if matches!(&kind, VectorShapeKind::Rectangle { corner_radius } if *corner_radius > 512) {
         return Err("corner radius too large");
     }
-    if matches!(kind, VectorShapeKind::Rectangle { corner_radius } if corner_radius > 0) {
-        return Err("rounded rectangle rasterization is not implemented");
-    }
     if matches!(kind, VectorShapeKind::Arrow { curved: true, .. }) {
         return Err("curved arrow rasterization is not implemented");
     }
@@ -179,16 +176,6 @@ mod tests {
                     head_size: 8,
                     curved: true
                 },
-                PointI::new(0, 0),
-                PointI::new(5, 5),
-                style()
-            )
-            .is_err()
-        );
-        assert!(
-            from_drag(
-                "rounded",
-                VectorShapeKind::Rectangle { corner_radius: 8 },
                 PointI::new(0, 0),
                 PointI::new(5, 5),
                 style()

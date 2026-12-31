@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, onHistoryFailed, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
+import { captureAsset, beginAreaCapture, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
 import { Camera } from "lucide-react";
 import { fileStamp } from "../lib/fileStamp";
@@ -249,6 +249,12 @@ export default function LiveCapture({
               `Saved to ${await saveCapture(outputHash, ...fileStamp(new Date()))}`
             )}>
               Save
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void deliver("Annotate", async () => {
+              await openEditor(outputHash);
+              return "Opened in Annotate.";
+            })}>
+              Annotate
             </Button>
           </>
         )}

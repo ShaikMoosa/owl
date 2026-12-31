@@ -1,0 +1,46 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { VectorShape } from "../../lib/annotate";
+import { copyAnnotated, readCapturePng, saveAnnotated } from "../../lib/bridge";
+
+export type LoadedCapture = { url: string; width: number; height: number };
+
+/** Everything the editor asks of the desktop app, replaceable in tests. */
+export type EditorHost = {
+  load: (outputHash: string) => Promise<LoadedCapture>;
+  copy: (outputHash: string, shapes: VectorShape[]) => Promise<void>;
+  save: (outputHash: string, shapes: VectorShape[], name: string) => Promise<string>;
+  minimize: () => Promise<void>;
+  toggleMaximize: () => Promise<void>;
+  /** Ask to close, which runs the handler given to `onCloseRequested`. */
+  close: () => Promise<void>;
+  /** Close without asking. */
+  destroy: () => Promise<void>;
+  /** The handler returns true to keep the window open. */
+  onCloseRequested: (handler: () => boolean) => Promise<() => void>;
+};
+
+async function load(outputHash: string): Promise<LoadedCapture> {
+  const bytes = await readCapturePng(outputHash);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+  const image = new Image();
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () => reject(new Error("the capture could not be decoded"));
+    image.src = url;
+  });
+  return { url, width: image.naturalWidth, height: image.naturalHeight };
+}
+
+export const tauriHost: EditorHost = {
+  load,
+  copy: copyAnnotated,
+  save: saveAnnotated,
+  minimize: () => getCurrentWindow().minimize(),
+  toggleMaximize: () => getCurrentWindow().toggleMaximize(),
+  close: () => getCurrentWindow().close(),
+  destroy: () => getCurrentWindow().destroy(),
+  onCloseRequested: (handler) =>
+    getCurrentWindow().onCloseRequested((event) => {
+      if (handler()) event.preventDefault();
+    })
+};

@@ -1,9 +1,11 @@
-// Smoke test for image previews in a built Owl: `tauri dev` does not apply the
-// production CSP, so only a built app shows what users get.
+// Smoke test for image previews and the Annotate editor in a built Owl:
+// `tauri dev` does not apply the production CSP or the editor window's
+// permissions as users get them, so only a built app shows it.
 //
 //   node .github/scripts/smoke-previews.mjs target/release/owl-desktop.exe
 //
-// For CI runners: it takes real captures and adds them to the app's history.
+// For CI runners: it takes real captures and adds them to the app's history,
+// replaces the clipboard and saves a PNG to Pictures/Owl.
 // It prints image sizes, payload types and CSP violations, never pixels.
 //
 // The app's WebView2 must listen on PORT. See the built-app job in ci.yml.
@@ -97,6 +99,7 @@ const child = spawn(resolve(exe), [], { stdio: ["ignore", "ignore", openSync(std
 const report = {};
 let main;
 let overlay;
+let editor;
 try {
   main = await attach(await until("main window", async () =>
     (await targets()).find((t) => t.url.includes("tauri.localhost") && !t.url.includes("#area")), 90_000));
@@ -155,6 +158,87 @@ try {
     report.areaMessage = await captureStatus(/^(Captured the selected|Capture saved|Capture failed)/);
     report.areaPreview = await settled(main, 'img[alt="Latest desktop capture"]');
   }
+
+  // 5. The Annotate window: open it on that capture, draw, copy, save, close.
+  // The sidebar has its own "Annotate", so look inside the capture screen.
+  await until("Annotate button", () => main.run(`(() => {
+    const button = [...document.querySelectorAll('section[aria-label="Fullscreen capture"] button')]
+      .find((b) => b.textContent.trim() === "Annotate" && b.checkVisibility());
+    button?.click();
+    return Boolean(button);
+  })()`));
+  const editorTarget = async () => (await targets()).find((t) => t.url.includes("#annotate="));
+  editor = await attach(await until("editor window", editorTarget, 30_000));
+  const surface = '[data-testid="annotate-surface"]';
+  const shown = `document.querySelector('${surface}') !== null`;
+  await until("the editor to show the capture", () => editor.run(shown));
+  await editor.send("Page.enable");
+  await editor.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.__violations = [];
+    document.addEventListener("securitypolicyviolation",
+      (e) => window.__violations.push(e.effectiveDirective + " " + e.blockedURI));` });
+  await editor.send("Page.reload");
+  await until("editor reload", () => editor.run(`Array.isArray(window.__violations) && ${shown}`));
+  report.editorCapture = await settled(editor, 'img[alt="Capture being annotated"]');
+  report.editorBrokenIcons = await until("editor icons", () => editor.run(`(() => {
+    const icons = [...document.querySelectorAll(".annotate button img")];
+    return icons.every((i) => i.complete) ? { count: icons.filter((i) => i.naturalWidth === 0).length } : null;
+  })()`));
+
+  const box = (selector) => editor.run(`(() => {
+    const { x, y, width, height } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x, y, width, height };
+  })()`);
+  const mouse = (type, { x, y }) => editor.send("Input.dispatchMouseEvent",
+    { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  const drag = async (from, to) => {
+    await mouse("mousePressed", from);
+    await mouse("mouseMoved", to);
+    await mouse("mouseReleased", to);
+  };
+  const press = async (selector) => {
+    await until(selector, () => editor.run(`document.querySelector(${JSON.stringify(selector)}) !== null`));
+    const b = await box(selector);
+    const centre = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    await mouse("mousePressed", centre);
+    await mouse("mouseReleased", centre).catch(() => {}); // Revert closes the window
+  };
+  const draw = async (from, to) => {
+    const b = await box(surface);
+    await drag(
+      { x: b.x + b.width * from, y: b.y + b.height * from },
+      { x: b.x + b.width * to, y: b.y + b.height * to });
+  };
+  const editorStatus = (pattern) => until("editor status", async () => {
+    const text = await editor.run(`document.querySelector(".annotate-status").textContent`);
+    return pattern.test(text) ? text : null;
+  });
+
+  await draw(0.2, 0.4);
+  report.editorShapes = await until("a drawn shape",
+    () => editor.run(`document.querySelectorAll("[data-shape]").length`));
+  await press('[aria-label="Copy"]');
+  report.editorCopy = await editorStatus(/^(Copied|Copy failed)/);
+  await press(".annotate-toolbar .annotate-primary");
+  await press('[role="dialog"] [type="submit"]');
+  report.editorSave = await until("save result", () => editor.run(`(
+    document.querySelector('[role="dialog"] [role="alert"]')?.textContent
+    ?? [document.querySelector(".annotate-status").textContent].find((t) => t.startsWith("Saved")))`));
+  if (report.editorSave.startsWith("Saved to ")) {
+    const file = readFileSync(report.editorSave.slice("Saved to ".length));
+    report.savedImage = { width: file.readUInt32BE(16), height: file.readUInt32BE(20) };
+  }
+
+  await press('[aria-label="Maximize"]');
+  report.editorMaximized = await until("maximize",
+    () => editor.run(`window.__TAURI_INTERNALS__.invoke("plugin:window|is_maximized")`), 10_000).catch(() => false);
+  report.editorViolations = await editor.run("window.__violations");
+  await draw(0.6, 0.8);
+  await press('[aria-label="Close"]');
+  report.editorAskedBeforeClosing = await until("unsaved question",
+    () => editor.run(`document.querySelector('[role="dialog"]')?.getAttribute("aria-label")`), 10_000);
+  await press('[role="dialog"] .annotate-danger');
+  report.editorClosed = await until("the editor to close", async () => !(await editorTarget()), 15_000);
 } catch (error) {
   report.error = error.message;
   // What the page showed, so a failure can be diagnosed from the log.
@@ -167,7 +251,8 @@ try {
   })`).catch((failure) => failure.message);
 } finally {
   report.cspViolations = main ? await main.run("window.__violations").catch(() => null) : null;
-  report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? [])])].map((text) => text.slice(0, 200));
+  report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? []), ...(editor?.log ?? [])])]
+    .map((text) => text.slice(0, 200));
   report.appExitCode = child.exitCode;
   try {
     execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
@@ -180,6 +265,13 @@ const images = ["capturePreview", "historyThumbnail", "historyPreview", "overlay
 const failed = images.filter((name) => !(report[name]?.width > 0));
 if (report.thumbnailPayload !== "[object ArrayBuffer]") failed.push("thumbnailPayload");
 if (report.cspViolations?.length !== 0) failed.push("cspViolations");
+if (!(report.editorCapture?.width > 0)) failed.push("editorCapture");
+if (report.editorBrokenIcons?.count !== 0) failed.push("editorBrokenIcons");
+if (report.editorViolations?.length !== 0) failed.push("editorViolations");
+if (report.editorCopy !== "Copied to the clipboard.") failed.push("editorCopy");
+if (!(report.savedImage?.width > 0 && report.savedImage.width === report.editorCapture?.width)) failed.push("editorSave");
+if (!report.editorMaximized) failed.push("editorMaximized");
+if (report.editorAskedBeforeClosing !== "Keep your changes?" || !report.editorClosed) failed.push("editorClose");
 if (report.error) failed.push("error");
 
 console.log(JSON.stringify(report, null, 2));
@@ -187,7 +279,7 @@ if (failed.length) {
   console.log(readFileSync(stderrFile, "utf8"));
   console.error(`FAILED: ${failed.join(", ")}`);
 } else {
-  console.log("All previews loaded.");
+  console.log("All previews loaded and the editor works.");
 }
 // Open debugger sockets would keep Node alive.
 process.exit(failed.length ? 1 : 0);

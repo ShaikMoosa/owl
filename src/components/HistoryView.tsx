@@ -4,7 +4,7 @@ import { Pin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  copyCapture, deleteHistory, historyThumbnail, listHistory, pinHistory, readCapturePng,
+  copyCapture, deleteHistory, historyThumbnail, listHistory, openEditor, pinHistory, readCapturePng,
   resetHistory, saveCapture
 } from "../lib/bridge";
 import type { HistoryEntry } from "../lib/bridge";
@@ -19,6 +19,7 @@ export type HistoryApi = {
   reset: typeof resetHistory;
   copy: typeof copyCapture;
   save: typeof saveCapture;
+  annotate: typeof openEditor;
 };
 
 const nativeApi: HistoryApi = {
@@ -29,7 +30,8 @@ const nativeApi: HistoryApi = {
   remove: deleteHistory,
   reset: resetHistory,
   copy: copyCapture,
-  save: saveCapture
+  save: saveCapture,
+  annotate: openEditor
 };
 
 type Failure = { message: string; damaged: boolean };
@@ -268,6 +270,10 @@ export default function HistoryView({
               <Button variant="outline" size="sm" onClick={() => void act("Save", async () =>
                 `Saved to ${await api.save(selected.outputHash, ...fileStamp(new Date()))}`
               )}>Save</Button>
+              <Button variant="outline" size="sm" onClick={() => void act("Annotate", async () => {
+                await api.annotate(selected.outputHash);
+                return "";
+              })}>Annotate</Button>
               <Button variant="outline" size="sm" onClick={() => togglePin(selected)}>
                 {selected.pinned ? "Unpin" : "Pin"}
               </Button>

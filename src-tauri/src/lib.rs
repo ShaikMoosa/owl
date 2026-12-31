@@ -25,6 +25,7 @@ mod area;
 mod capture_ipc;
 mod capture_service;
 mod delivery;
+mod editor;
 mod history_commands;
 mod media_ipc;
 
@@ -353,6 +354,14 @@ pub fn run() {
         )
         .manage(area::AreaSession::default())
         .on_window_event(|window, event| {
+            // With an editor open, closing Owl's window would leave the app
+            // running without it, so it is hidden and the tray brings it back.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && editor::any_open(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
             // Closing the overlay any other way must still bring Owl back.
             if window.label() == area::AREA_WINDOW && matches!(event, tauri::WindowEvent::Destroyed)
             {
@@ -389,6 +398,9 @@ pub fn run() {
             export_settings,
             reset_settings,
             resolve_deep_link,
+            editor::open_editor,
+            editor::copy_annotated,
+            editor::save_annotated,
             media_ipc::transform_png,
             media_ipc::compose_background_png,
             media_ipc::compose_collage_png

@@ -12,6 +12,11 @@ mark_saved, locked source protection, failed-command no-mutation and
 render_plan filtering hidden layers. 100-layer test. Original source blob is
 only referenced by id and never edited. UI/canvas gestures/rendering remain follow-up.
 
+The Annotate editor window (`SMO-382`, `SMO-383`) draws boxes, ellipses, lines
+and arrows with `image_compose::rasterize_vector`. It keeps its shapes and undo
+history in the window; moving them into `AnnotationDocument` belongs with saved
+projects (ANN-11).
+
 ## `owl-core::color_style`
 
 RgbaColor parses/validates #RRGGBB and #RRGGBBAA, roundtrips lowercase hex.
