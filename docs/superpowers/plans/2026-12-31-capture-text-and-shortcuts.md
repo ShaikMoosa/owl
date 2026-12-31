@@ -1,20 +1,19 @@
 # Capture Text, area overlay and shortcut settings
 
-Issues: SMO-354, SMO-357, SMO-376, SMO-377, SMO-383, SMO-422. Designs: Figma
+Issues: SMO-354, SMO-376, SMO-377, SMO-383, SMO-422. Designs: Figma
 `MGdITAngeRUqqAdBOlNHG4`, nodes 14:466, 14:279, 14:1378, 14:1515, 19:1989,
 19:2257, 19:2526.
 
 Each task is test-first and ends in its own commit.
 
-## 1. Shortcut settings (SMO-422) and previous area (SMO-357)
+## 1. Shortcut settings (SMO-422)
 
 - `Settings.shortcuts`: saved bindings laid over the defaults.
 - Commands to read, set and reset them; the tray labels follow.
 - A "Settings" view in the main window with the Shortcuts page: search, groups,
   record, clear (which disables), reset one or all, and warnings for a shortcut
   Owl already uses, Windows reserves, or another app holds.
-- Only actions that work in this build are listed.
-- Previous area remembers one rectangle per display.
+- Only actions that work in this build are listed, previous area among them.
 
 ## 2. Area overlay (SMO-354)
 
