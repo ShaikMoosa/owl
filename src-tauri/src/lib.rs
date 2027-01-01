@@ -30,6 +30,7 @@ mod history_commands;
 mod media_ipc;
 mod shortcut_settings;
 mod text;
+mod updates;
 
 struct TauriHotkeys(AppHandle);
 
@@ -357,6 +358,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(on_shortcut)
@@ -364,6 +366,7 @@ pub fn run() {
         )
         .manage(area::AreaSession::default())
         .manage(editor::Editors::default())
+        .manage(updates::Pending::default())
         .on_window_event(|window, event| {
             editor::on_window_event(window, event);
             // Closing the overlay any other way must still bring Owl back.
@@ -420,6 +423,10 @@ pub fn run() {
             editor::read_annotated_text,
             editor::save_annotated,
             editor::keep_open,
+            updates::update_settings,
+            updates::set_update_check,
+            updates::check_for_update,
+            updates::install_update,
             media_ipc::transform_png,
             media_ipc::compose_background_png,
             media_ipc::compose_collage_png

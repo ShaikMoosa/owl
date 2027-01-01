@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "area",
+  "description": "The overlay drawn over the frozen display.",
+  "windows": [
+    "area"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-area-backdrop",
+    "allow-area-notice",
+    "allow-copy-text",
+    "allow-finish-area-capture",
+    "allow-read-area-text"
+  ]
+}

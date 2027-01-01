@@ -1,7 +1,44 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimal capabilities for the Owl main window and area overlay.",
-  "windows": ["main", "area"],
-  "permissions": ["core:default"]
+  "description": "What the Owl main window may call.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-list-actions",
+    "allow-capture-asset",
+    "allow-read-capture-png",
+    "allow-retry-capture",
+    "allow-copy-capture",
+    "allow-save-capture",
+    "allow-import-image",
+    "allow-begin-area-capture",
+    "allow-capture-previous-area",
+    "allow-begin-text-capture",
+    "allow-begin-all-in-one",
+    "allow-read-capture-text",
+    "allow-copy-text",
+    "allow-text-settings",
+    "allow-set-text-settings",
+    "allow-show-window",
+    "allow-history-list",
+    "allow-history-pin",
+    "allow-history-delete",
+    "allow-history-thumbnail",
+    "allow-history-reset",
+    "allow-shortcut-list",
+    "allow-set-shortcut",
+    "allow-reset-shortcuts",
+    "allow-record-shortcut",
+    "allow-open-editor",
+    "allow-update-settings",
+    "allow-set-update-check",
+    "allow-check-for-update",
+    "allow-install-update",
+    "allow-transform-png",
+    "allow-compose-background-png",
+    "allow-compose-collage-png"
+  ]
 }
