@@ -17,7 +17,7 @@ pub struct CaptureOptions {
 }
 
 #[cfg(windows)]
-mod imp {
+pub(crate) mod imp {
     use super::*;
     use crate::list_monitors;
     use owl_core::geometry::PointI;
@@ -46,9 +46,9 @@ mod imp {
 
     /// Temporarily promotes this thread to physical-pixel coordinates and restores
     /// the prior awareness context when dropped.
-    pub(super) struct DpiAwarenessGuard(Option<DPI_AWARENESS_CONTEXT>);
+    pub(crate) struct DpiAwarenessGuard(Option<DPI_AWARENESS_CONTEXT>);
     impl DpiAwarenessGuard {
-        pub(super) fn per_monitor_v2() -> Self {
+        pub(crate) fn per_monitor_v2() -> Self {
             // SAFETY: SetThreadDpiAwarenessContext only affects the current thread.
             let previous =
                 unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -407,15 +407,13 @@ mod imp {
         }
     }
 
-    /// Copy a rectangle from a source device context into an opaque RGBA image.
-    fn capture_rect_from_hdc(
-        source: HDC,
-        source_x: i32,
-        source_y: i32,
+    /// Draw into a bitmap made like `reference` and read its pixels back as
+    /// opaque RGBA.
+    pub(crate) fn render_bitmap(
+        reference: HDC,
         width: i32,
         height: i32,
-        include_cursor: bool,
-        cursor_size: Option<(i32, i32)>,
+        draw: impl FnOnce(HDC) -> Result<(), PlatformError>,
     ) -> Result<CapturedImage, PlatformError> {
         let (width_u32, height_u32, expected_bytes) = validate_capture_size(width, height)?;
         let mut bgra = Vec::new();
@@ -423,14 +421,15 @@ mod imp {
             .map_err(|error| PlatformError::CaptureAllocation(error.to_string()))?;
         bgra.resize(expected_bytes, 0);
 
-        // SAFETY: source is valid for the duration of this call; every GDI handle
-        // created below is owned by `GdiResources` and released on every exit path.
+        // SAFETY: reference is valid for the duration of this call; every GDI
+        // handle created below is owned by `GdiResources` and released on every
+        // exit path.
         unsafe {
-            let memory = CreateCompatibleDC(Some(source));
+            let memory = CreateCompatibleDC(Some(reference));
             if memory.0.is_null() {
                 return Err(PlatformError::Windows("CreateCompatibleDC failed".into()));
             }
-            let bitmap = CreateCompatibleBitmap(source, width, height);
+            let bitmap = CreateCompatibleBitmap(reference, width, height);
             if bitmap.0.is_null() {
                 let _ = DeleteDC(memory);
                 return Err(PlatformError::Windows(
@@ -447,21 +446,7 @@ mod imp {
                 return Err(PlatformError::Windows("SelectObject failed".into()));
             }
             resources.selected = Some(previous);
-            BitBlt(
-                memory,
-                0,
-                0,
-                width,
-                height,
-                Some(source),
-                source_x,
-                source_y,
-                SRCCOPY | CAPTUREBLT,
-            )
-            .map_err(|error| PlatformError::Windows(format!("BitBlt failed: {error}")))?;
-            if include_cursor {
-                draw_cursor(memory, source_x, source_y, width, height, cursor_size);
-            }
+            draw(memory)?;
             resources.deselect();
 
             let mut info = BITMAPINFO {
@@ -495,6 +480,39 @@ mod imp {
             width: width_u32,
             height: height_u32,
             rgba: convert_bgra_top_down(bgra)?,
+        })
+    }
+
+    /// Copy a rectangle from a source device context into an opaque RGBA image.
+    fn capture_rect_from_hdc(
+        source: HDC,
+        source_x: i32,
+        source_y: i32,
+        width: i32,
+        height: i32,
+        include_cursor: bool,
+        cursor_size: Option<(i32, i32)>,
+    ) -> Result<CapturedImage, PlatformError> {
+        render_bitmap(source, width, height, |memory| {
+            // SAFETY: both device contexts are valid while this runs.
+            unsafe {
+                BitBlt(
+                    memory,
+                    0,
+                    0,
+                    width,
+                    height,
+                    Some(source),
+                    source_x,
+                    source_y,
+                    SRCCOPY | CAPTUREBLT,
+                )
+                .map_err(|error| PlatformError::Windows(format!("BitBlt failed: {error}")))?;
+                if include_cursor {
+                    draw_cursor(memory, source_x, source_y, width, height, cursor_size);
+                }
+            }
+            Ok(())
         })
     }
 

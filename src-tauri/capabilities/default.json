@@ -17,6 +17,7 @@
     "allow-capture-previous-area",
     "allow-begin-text-capture",
     "allow-begin-all-in-one",
+    "allow-begin-window-capture",
     "allow-read-capture-text",
     "allow-copy-text",
     "allow-text-settings",

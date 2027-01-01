@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, beginAllInOne, beginAreaCapture, beginTextCapture, readCaptureText, capturePreviousArea, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
+import { captureAsset, beginAllInOne, beginAreaCapture, beginTextCapture, beginWindowCapture, readCaptureText, capturePreviousArea, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
 import TextCard from "./TextCard";
 import type { Reading } from "./TextCard";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
@@ -12,7 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 export const CAPTURE_LATENCY_TARGET_MS = 1500;
 
-export type CaptureMode = "fullscreen" | "area" | "text";
+export type CaptureMode = "fullscreen" | "area" | "window" | "text";
 
 type CaptureFailure = { message: string; raw: RawCapture | null };
 
@@ -83,7 +83,7 @@ export default function LiveCapture({
     setHistoryWarning(null);
     try {
       // The result arrives as an event once the pixels are taken.
-      await start(includeCursor, hideDesktopIcons);
+      await start(includeCursor && start !== beginWindowCapture, hideDesktopIcons);
     } catch (error) {
       setMessage(`Capture failed: ${errorMessage(error)}`);
       await reveal().catch(() => {});
@@ -166,6 +166,18 @@ export default function LiveCapture({
     }
   }
 
+  /** What opens the overlay for each kind of capture that uses it. */
+  const starts = {
+    area: beginAreaCapture,
+    previous: capturePreviousArea,
+    window: beginWindowCapture,
+    all: beginAllInOne,
+    text: beginTextCapture
+  };
+
+  // A window draws its own picture, which the cursor is never part of.
+  const cursorApplies = mode !== "window";
+
   // The subscription is made once, so it reaches the latest options through a ref.
   const requested = useRef<(kind: CaptureMode | "previous" | "all") => void>(() => {});
   const areaDone = useRef<(produce: () => Promise<CaptureAsset>) => void>(() => {});
@@ -175,7 +187,7 @@ export default function LiveCapture({
       if (kind === "text") return void selectArea(beginTextCapture);
       onRequested?.();
       if (kind === "fullscreen") void capture(true);
-      else void selectArea(kind === "previous" ? capturePreviousArea : kind === "all" ? beginAllInOne : beginAreaCapture);
+      else void selectArea(starts[kind]);
     };
     areaDone.current = (produce) => {
       onRequested?.();
@@ -205,6 +217,7 @@ export default function LiveCapture({
       if (actionId === "capture.fullscreen") requested.current("fullscreen");
       if (actionId === "capture.all_in_one") requested.current("all");
       if (actionId === "capture.area") requested.current("area");
+      if (actionId === "capture.window") requested.current("window");
       if (actionId === "capture.previous_area") requested.current("previous");
       if (actionId === "capture.text") requested.current("text");
     }).then((unlisten) => {
@@ -231,20 +244,23 @@ export default function LiveCapture({
   }, [subscribeHistory]);
 
   const options = [
-    { label: "Include mouse cursor", checked: includeCursor, set: setIncludeCursor },
-    { label: "Hide desktop icons", checked: hideDesktopIcons, set: setHideDesktopIcons }
+    {
+      label: "Include mouse cursor", checked: includeCursor && cursorApplies, set: setIncludeCursor,
+      unavailable: cursorApplies ? undefined : "Window captures never include the cursor"
+    },
+    { label: "Hide desktop icons", checked: hideDesktopIcons, set: setHideDesktopIcons, unavailable: undefined }
   ];
 
   return (
     <section className="flex flex-col gap-3" aria-label="Fullscreen capture">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         {options.map((option) => (
-          <label key={option.label} className="flex items-center gap-2 text-sm">
+          <label key={option.label} title={option.unavailable} className="flex items-center gap-2 text-sm has-[:disabled]:opacity-50">
             <Checkbox
               nativeButton
               render={<button type="button" />}
               checked={option.checked}
-              disabled={busy}
+              disabled={busy || option.unavailable !== undefined}
               aria-label={option.label}
               onCheckedChange={(checked) => option.set(checked)}
             />
@@ -258,7 +274,7 @@ export default function LiveCapture({
           </Button>
         )}
         <Button className={mode === "area" ? undefined : "ml-auto"} size="lg" disabled={busy}
-          onClick={() => void (mode === "fullscreen" ? capture() : selectArea(mode === "text" ? beginTextCapture : beginAreaCapture))}>
+          onClick={() => void (mode === "fullscreen" ? capture() : selectArea(starts[mode]))}>
           <Camera /> Capture {mode === "fullscreen" ? "fullscreen" : mode}
         </Button>
       </div>

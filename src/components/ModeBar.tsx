@@ -1,12 +1,12 @@
 import { AppWindow, Monitor, Scan, ScanText, SquareArrowDown, Timer, Video } from "lucide-react";
 
-export type BarMode = "area" | "fullscreen" | "text";
+export type BarMode = "area" | "fullscreen" | "window" | "text";
 
 /** In the design's order. A mode without an `id` is not in this build. */
 const MODES: { label: string; icon: typeof Scan; id?: BarMode }[] = [
   { id: "area", label: "Area", icon: Scan },
   { id: "fullscreen", label: "Fullscreen", icon: Monitor },
-  { label: "Window", icon: AppWindow },
+  { id: "window", label: "Window", icon: AppWindow },
   { label: "Scrolling", icon: SquareArrowDown },
   { label: "Timer", icon: Timer },
   { id: "text", label: "Text", icon: ScanText },

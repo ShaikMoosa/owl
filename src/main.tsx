@@ -15,6 +15,7 @@ function Page() {
   if (hash === "#area") return <AreaOverlay />;
   if (hash === "#area-text") return <AreaOverlay mode="text" />;
   if (hash === "#area-all") return <AreaOverlay mode="all" />;
+  if (hash === "#area-window") return <AreaOverlay mode="window" />;
   // A capture's name, or why the editor has none.
   const editor = /^#annotate=([0-9a-f]+|empty|missing|error)$/i.exec(hash)?.[1];
   return editor ? <EditorWindow address={editor} /> : <App />;

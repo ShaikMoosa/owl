@@ -303,6 +303,7 @@ fn in_this_build(id: &str) -> bool {
         id,
         "capture.all_in_one"
             | "capture.area"
+            | "capture.window"
             | "capture.previous_area"
             | "capture.fullscreen"
             | "capture.text"
@@ -439,6 +440,9 @@ pub fn run() {
             area::area_notice,
             area::area_backdrop,
             area::finish_area_capture,
+            area::window_pick::begin_window_capture,
+            area::window_pick::area_windows,
+            area::window_pick::capture_area_window,
             show_window,
             history_commands::history_list,
             history_commands::history_pin,
@@ -563,6 +567,7 @@ mod tests {
                 "capture.area",
                 "capture.previous_area",
                 "capture.fullscreen",
+                "capture.window",
                 "capture.text",
                 "history.open",
                 "overlay.hide",
@@ -570,8 +575,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            menu_label("capture.window", None),
-            "Capture window (not in this build)"
+            menu_label("capture.scrolling", None),
+            "Scrolling capture (not in this build)"
         );
     }
 
@@ -608,6 +613,7 @@ mod tests {
                 "capture.all_in_one",
                 "capture.area",
                 "capture.fullscreen",
+                "capture.window",
                 "capture.text"
             ]
         );

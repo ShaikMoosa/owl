@@ -13,7 +13,7 @@ use owl_core::previous_area::{
 #[cfg(windows)]
 use owl_platform_windows::disable_window_transitions;
 use owl_platform_windows::{
-    CaptureOptions, CapturedImage, capture_display_with_options, list_monitors,
+    CaptureOptions, CapturedImage, WindowGeometry, capture_display_with_options, list_monitors,
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,8 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
     WebviewWindowBuilder,
 };
+
+pub mod window_pick;
 
 pub const AREA_WINDOW: &str = "area";
 /// Time for the main window to leave the screen before it is frozen.
@@ -43,12 +45,16 @@ enum Purpose {
     Text,
     /// The overlay with the mode bar, for either.
     AllInOne,
+    /// One window rather than an area.
+    Window,
 }
 
 /// The frozen display while the overlay is open.
 #[derive(Default)]
 pub struct AreaSession {
     frozen: Mutex<Option<Frozen>>,
+    /// The windows last offered to the picker, front first.
+    windows: Mutex<Vec<WindowGeometry>>,
     /// Why the overlay is open, when it was not what was asked for.
     notice: Mutex<Option<&'static str>>,
     starting: AtomicBool,
@@ -72,6 +78,25 @@ impl AreaSession {
     /// second start in that gap has to be refused here.
     pub fn claim_start(&self) -> Option<StartClaim<'_>> {
         (!self.starting.swap(true, Ordering::SeqCst)).then(|| StartClaim(&self.starting))
+    }
+
+    fn offer(&self, windows: Vec<WindowGeometry>) {
+        if let Ok(mut offered) = self.windows.lock() {
+            *offered = windows;
+        }
+    }
+
+    fn windows(&self) -> Vec<WindowGeometry> {
+        self.windows
+            .lock()
+            .map(|windows| windows.clone())
+            .unwrap_or_default()
+    }
+
+    /// Where the frozen display is among the others.
+    fn display(&self) -> Option<RectI> {
+        let frozen = self.frozen.lock().ok()?;
+        frozen.as_ref().map(|frozen| frozen.monitor.bounds)
     }
 
     /// The selected pixels of the frozen display, which stays in place.
@@ -438,6 +463,7 @@ fn open_overlay(
         Purpose::Capture => "index.html#area",
         Purpose::Text => "index.html#area-text",
         Purpose::AllInOne => "index.html#area-all",
+        Purpose::Window => "index.html#area-window",
     };
     let window = WebviewWindowBuilder::new(app, AREA_WINDOW, WebviewUrl::App(page.into()))
         .title("Owl area selection")
@@ -507,20 +533,7 @@ pub async fn finish_area_capture(
     selection: Option<Selection>,
     remember: Option<bool>,
 ) -> Result<(), String> {
-    let session = app.state::<AreaSession>();
-    let frozen = session
-        .frozen
-        .lock()
-        .map_err(|_| "area state unavailable")?
-        .take();
-    if let Some(window) = app.get_webview_window(AREA_WINDOW) {
-        let _ = window.destroy();
-    }
-    if selection.is_some() {
-        session.keeping_a_capture();
-    }
-    session.bring_back(&app);
-    let editor = awaiting_editor(&app);
+    let (frozen, editor) = close_overlay(&app, selection.is_some())?;
     let (Some(Frozen { monitor, image }), Some(selection)) = (frozen, selection) else {
         show_awaiting_editor(&app, editor);
         return Ok(());
@@ -538,7 +551,39 @@ pub async fn finish_area_capture(
     {
         eprintln!("OWL_CAPTURE_WARNING could not remember the area: {error}");
     }
-    match (publish(&app, image, selection).await?, editor) {
+    deliver(&app, image, selection, editor).await
+}
+
+/// Take the overlay down and bring Owl back. Gives what was frozen, if it was
+/// still there, and the empty editor this capture was started from.
+fn close_overlay(
+    app: &AppHandle,
+    keeping: bool,
+) -> Result<(Option<Frozen>, Option<String>), String> {
+    let session = app.state::<AreaSession>();
+    let frozen = session
+        .frozen
+        .lock()
+        .map_err(|_| "area state unavailable")?
+        .take();
+    if let Some(window) = app.get_webview_window(AREA_WINDOW) {
+        let _ = window.destroy();
+    }
+    if keeping {
+        session.keeping_a_capture();
+    }
+    session.bring_back(app);
+    Ok((frozen, awaiting_editor(app)))
+}
+
+/// Publish what was captured, into the waiting editor if there is one.
+async fn deliver(
+    app: &AppHandle,
+    image: CapturedImage,
+    selection: Selection,
+    editor: Option<String>,
+) -> Result<(), String> {
+    match (publish(app, image, selection).await?, editor) {
         (Some(hash), Some(label)) => match crate::editor::open_editor(app.clone(), hash).await {
             Ok(()) => {
                 if let Some(window) = app.get_webview_window(&label) {
@@ -547,11 +592,11 @@ pub async fn finish_area_capture(
             }
             // The empty editor must not stay hidden.
             Err(error) => {
-                show_awaiting_editor(&app, Some(label));
+                show_awaiting_editor(app, Some(label));
                 return Err(error);
             }
         },
-        (_, editor) => show_awaiting_editor(&app, editor),
+        (_, editor) => show_awaiting_editor(app, editor),
     }
     Ok(())
 }

@@ -272,7 +272,7 @@ describe("AreaOverlay All-In-One bar", () => {
     expect([...bar.querySelectorAll("button")].map((button) => button.textContent))
       .toEqual(["Area", "Fullscreen", "Window", "Scrolling", "Timer", "Text", "Record"]);
     expect(mode("Area")).toHaveAttribute("aria-pressed", "true");
-    for (const name of ["Window", "Scrolling", "Timer", "Record"]) expect(mode(name)).toBeDisabled();
+    for (const name of ["Scrolling", "Timer", "Record"]) expect(mode(name)).toBeDisabled();
   });
 
   it("is not shown by a plain area capture", async () => {

@@ -297,6 +297,33 @@ export async function areaBackdrop(): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("area_backdrop");
 }
 
+/** Freeze the display under the cursor and open the overlay to pick a window. */
+export async function beginWindowCapture(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("window capture requires the Owl desktop runtime");
+  return invoke<void>("begin_window_capture", { includeCursor, hideDesktopIcons });
+}
+
+/** A window on the frozen display, measured in its pixels; `icon` is a PNG. */
+export type WindowChoice = {
+  id: number;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  icon: number[] | null;
+};
+
+/** The windows that can be picked on the frozen display, front first. */
+export async function areaWindows(): Promise<WindowChoice[]> {
+  return invoke<WindowChoice[]>("area_windows");
+}
+
+/** Capture a picked window; rejects, leaving the overlay open, if it cannot be. */
+export async function captureAreaWindow(id: number): Promise<void> {
+  return invoke<void>("capture_area_window", { id });
+}
+
 /**
  * Close the overlay; `null` cancels without capturing. `remember` keeps the
  * selection for Capture previous area.
