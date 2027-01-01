@@ -10,7 +10,7 @@
 ![Platform: Windows 10 and 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 
-[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.2.0) ·
+[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.3.0) ·
 [Features](#features) ·
 [Build from source](#build-from-source) ·
 [Documentation](#documentation)
@@ -49,9 +49,9 @@ Your captures stay on your computer.
   them by date, time or size.
 - **Projects:** save a drawing as an Owl project (`.owl`) and keep editing it
   later. A project holds the drawing and a flattened preview, never the original
-  picture, and opens on the PC that made it. _(Not in the v0.2.0 installer.)_
+  picture, and opens on the PC that made it.
 - **Autosave:** unsaved drawings are kept as you work, and offered back if Owl or
-  Windows closes unexpectedly. _(Not in the v0.2.0 installer.)_
+  Windows closes unexpectedly.
 - **Draw** on a capture: press **Annotate** on it to add boxes, ellipses, lines,
   straight, curved, tapered or double arrows, text, numbered counters, pencil
   strokes, highlights and spotlights. Turn, line up, layer, duplicate and hide
@@ -85,12 +85,12 @@ overwritten.
 
 ## Install
 
-1. Download `Owl_0.2.0_x64-setup.exe` from the
-   [v0.2.0 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.2.0).
+1. Download `Owl_0.3.0_x64-setup.exe` from the
+   [v0.3.0 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.3.0).
 2. Optionally, check it against the `.sha256` file from the same release:
 
    ```powershell
-   Get-FileHash .\Owl_0.2.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Owl_0.3.0_x64-setup.exe -Algorithm SHA256
    ```
 
 3. Run the installer. It installs for the current user only.
