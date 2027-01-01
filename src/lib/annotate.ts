@@ -52,6 +52,12 @@ export type Shape = Omit<Style, "highlight"> & {
 export type Handle = "start" | "end" | "bend" | "rotate" | "nw" | "n" | "ne" | "sw" | "s" | "se";
 
 export const HIGHLIGHT = "#FFD84D";
+
+/** How strongly a shape is drawn, in percent. A highlight is always the
+ * design's wash (Figma 16:1931), not the drawing opacity in hand. */
+export const opacityOf = ({ kind, opacity }: { kind: ShapeKind; opacity: number }) =>
+  kind === "highlighter" ? 45 : opacity;
+
 export const isStraight = (kind: ShapeKind) => kind === "line" || kind === "arrow";
 export const canTurn = (kind: ShapeKind) => kind === "box" || kind === "filledBox" || kind === "ellipse";
 /** Marks that cover an area, so need some of both width and height. */
@@ -576,7 +582,7 @@ export function toVectorShape(shape: Shape): VectorShape {
       stroke: filled ? { ...color, a: 0 } : color,
       fill: filled ? color : null,
       stroke_width: shape.width,
-      opacity: shape.opacity
+      opacity: opacityOf(shape)
     },
     rotation_degrees: canTurn(shape.kind) ? shape.rotation ?? 0 : 0,
     drag_start: shape.start,

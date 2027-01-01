@@ -780,7 +780,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
             setSelectedId(null);
           }}
           styleIcon={kind === "redact" ? "redact" : kind === "text" ? "text" : kind === "arrow" ? "arrow"
-            : kind === "counter" ? "counter" : "line"}
+            : kind === "counter" ? "counter" : kind === "spotlight" ? "spotlight" : "line"}
           color={color}
           size={sizeName === "Numbering" ? "1, 2, 3"
             : sizeName === "Width" ? `${style.width} px`
