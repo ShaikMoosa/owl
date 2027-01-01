@@ -54,6 +54,13 @@ describe("TextSettings", () => {
     expect(screen.getByRole("option", { name: "French (France), not installed" })).toBeInTheDocument();
   });
 
+  it("shows a language written wrongly in the settings file as it is", async () => {
+    render(<TextSettings api={fakeApi({}, { ...OPTIONS, language: "en_GB" })} />);
+    await toggle("Detect links");
+    expect(language()).toHaveValue("en_GB");
+    expect(screen.getByRole("option", { name: "en_GB, not installed" })).toBeInTheDocument();
+  });
+
   it("shows nothing when there is no app to ask", async () => {
     const api = fakeApi({ load: vi.fn(async () => null) });
     const { container } = render(<TextSettings api={api} />);

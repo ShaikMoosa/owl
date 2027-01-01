@@ -10,6 +10,15 @@ const textSettingsApi: TextSettingsApi = { load: loadTextSettings, set: saveText
 
 const names = new Intl.DisplayNames(["en"], { type: "language", languageDisplay: "standard" });
 
+/** "de-DE" as "German (Germany)". A settings file can hold anything, and `of` throws on that. */
+function languageName(tag: string): string {
+  try {
+    return names.of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
 const TOGGLES = [
   { key: "keepLineBreaks", label: "Keep line breaks" },
   { key: "detectLinks", label: "Detect links" }
@@ -58,8 +67,8 @@ export default function TextSettings({ api = textSettingsApi }: { api?: TextSett
               onChange={(event) => void change({ language: event.target.value })}
             >
               <option value="auto">Automatically detect</option>
-              {options.languages.map((tag) => <option key={tag} value={tag}>{names.of(tag) ?? tag}</option>)}
-              {missing && <option value={options.language}>{names.of(options.language) ?? options.language}, not installed</option>}
+              {options.languages.map((tag) => <option key={tag} value={tag}>{languageName(tag)}</option>)}
+              {missing && <option value={options.language}>{languageName(options.language)}, not installed</option>}
             </select>
           </li>
           {TOGGLES.map(({ key, label }) => (
