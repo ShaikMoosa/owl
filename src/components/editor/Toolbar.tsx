@@ -49,7 +49,7 @@ const TOOLS: { name: string; icon: string; tool: Tool }[] = [
   { name: "Highlighter", icon: highlighter, tool: "highlighter" }
 ];
 
-const STYLE_ICONS = { arrow: styleArrow, line: styleLine, redact: pixelate, text };
+const STYLE_ICONS = { arrow: styleArrow, line: styleLine, redact: pixelate, text, counter };
 
 export type PopoverName = "color" | "width" | "style";
 /** One toolbar menu; `disabled` when the tool in hand ignores it. */
@@ -65,7 +65,7 @@ export default function Toolbar({ tool, onTool, cropping, onCrop, styleIcon, col
   cropping: boolean;
   onCrop: () => void;
   /** What the style button shows for the thing it styles. */
-  styleIcon: "arrow" | "line" | "redact" | "text";
+  styleIcon: keyof typeof STYLE_ICONS;
   color: string;
   /** What the size button reads: a width, a text size, a strength or a dim. */
   size: string;

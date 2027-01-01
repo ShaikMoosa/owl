@@ -180,3 +180,9 @@
 .annotate .annotate-recovery strong { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .annotate .annotate-recovery small { color: var(--text-secondary); font-size: 11px; line-height: 15px; }
 .annotate .annotate-recovery input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+.annotate .annotate-size-field { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.annotate .annotate-size-field input { width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: right; appearance: textfield; }
+.annotate-size-field input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.annotate .annotate-counter-popover { width: max-content; }
+.annotate-canvas.is-cropping { padding-bottom: 72px; }

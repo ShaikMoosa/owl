@@ -263,7 +263,7 @@ test("the scene a project stores is the one Rust reads", () => {
       made("highlighter", "s8"),
       made("spotlight", "s9"),
       pencilShape([{ x: 10, y: 20 }, { x: 60, y: 80 }, { x: 110, y: 20 }], style, image, "s10")!,
-      made("counter", "s11"),
+      { ...made("counter", "s11"), restart: true },
       { ...textShape({ x: 200, y: 100 }, { x: 400, y: 140 }, style, image, "s12"), text: "Grüße 日本 👋\nsecond line" }
     ],
     frame: { crop: { x: 5, y: 6, width: 700, height: 500 }, flipH: true, angle: 90, size: { width: 350, height: 490 } }

@@ -72,8 +72,11 @@ export function FramePopover({ frame, capture, onFrame, onReset, onApply }: {
   const field = (side: "width" | "height", name: string) => (
     <label className="annotate-row">
       <span>{name}</span>
-      <input type="number" className="annotate-size" min={1} max={MAX_SIDE} aria-label={name}
-        value={size[side]} onChange={(event) => setSide(side, event.target.value)} />
+      <span className="annotate-size annotate-size-field">
+        <input type="number" min={1} max={MAX_SIDE} aria-label={name}
+          value={size[side]} onChange={(event) => setSide(side, event.target.value)} />
+        px
+      </span>
     </label>
   );
   const action = (name: string, Icon: typeof RotateCw, onClick: () => void) => (

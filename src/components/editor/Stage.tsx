@@ -12,6 +12,9 @@ import type { MarkData } from "./Marks";
 
 export type Modifiers = { alt: boolean; shift: boolean };
 
+/** The crop box's corners: which side of it each is on. */
+const CORNERS = [["nw", false, false], ["ne", true, false], ["sw", false, true], ["se", true, true]] as const;
+
 /** How far above a box or ellipse its turning handle stands, in screen pixels. */
 export const ROTATE_GAP = 24;
 
@@ -143,9 +146,22 @@ export default function Stage({
             <g aria-hidden="true">
               <path fill="#000" fillOpacity={0.45} fillRule="evenodd"
                 d={`M-0.5 -0.5h${capture.width}v${capture.height}h${-capture.width}z M${crop.x - 0.5} ${crop.y - 0.5}h${crop.width}v${crop.height}h${-crop.width}z`} />
-              <rect fill="none" stroke="#FFF" strokeWidth={2 * px} x={crop.x - 0.5} y={crop.y - 0.5} width={crop.width} height={crop.height} />
+              {/* Thirds, to line things up by. */}
+              {[1, 2].map((third) => (
+                <g key={third} stroke="#FFF" strokeOpacity={0.5} strokeWidth={px}>
+                  <line x1={crop.x - 0.5 + (crop.width * third) / 3} x2={crop.x - 0.5 + (crop.width * third) / 3}
+                    y1={crop.y - 0.5} y2={crop.y - 0.5 + crop.height} />
+                  <line y1={crop.y - 0.5 + (crop.height * third) / 3} y2={crop.y - 0.5 + (crop.height * third) / 3}
+                    x1={crop.x - 0.5} x2={crop.x - 0.5 + crop.width} />
+                </g>
+              ))}
+              {CORNERS.map(([corner, right, down]) => (
+                // A bracket 22 long and 5 thick, reaching 2 outside the corner.
+                <path key={corner} data-bracket={corner} fill="#FFF" d="M-2 -2h22v5h-17v17h-5z"
+                  transform={`translate(${crop.x - 0.5 + (right ? crop.width : 0)} ${crop.y - 0.5 + (down ? crop.height : 0)}) scale(${right ? -px : px} ${down ? -px : px})`} />
+              ))}
               {cropHandles.map((item) => (
-                <rect key={item.handle} data-handle={item.handle} fill="#FFF" stroke="#2F6BF2" strokeWidth={px}
+                <rect key={item.handle} data-handle={item.handle} fill="transparent"
                   x={item.centre.x - CROP_HANDLE * px} y={item.centre.y - CROP_HANDLE * px}
                   width={2 * CROP_HANDLE * px} height={2 * CROP_HANDLE * px} />
               ))}

@@ -46,6 +46,8 @@ export type Shape = Omit<Style, "highlight"> & {
   points?: Point[];
   text?: string;
   hidden?: boolean;
+  /** A counter that starts the numbering again at 1. */
+  restart?: boolean;
 };
 export type Handle = "start" | "end" | "bend" | "rotate" | "nw" | "n" | "ne" | "sw" | "s" | "se";
 
@@ -454,7 +456,7 @@ export function cropEdges({ x, y, width, height }: Rect): Shape {
 }
 
 /** Half the side of a crop handle's square, in screen pixels. */
-export const CROP_HANDLE = 5;
+export const CROP_HANDLE = 11;
 
 /**
  * The crop handles: the point each one moves, and the middle of its square,
@@ -475,7 +477,10 @@ export function duplicateShape(shape: Shape, id: string, image: Size): Shape {
   // Off to the lower right, or the other way where there is no room.
   const dx = b.x + b.width + COPY_OFFSET < image.width ? COPY_OFFSET : -COPY_OFFSET;
   const dy = b.y + b.height + COPY_OFFSET < image.height ? COPY_OFFSET : -COPY_OFFSET;
-  return { ...moveShape(shape, dx, dy, image), id };
+  const copy = { ...moveShape(shape, dx, dy, image), id };
+  // The copy carries on the count; only the one chosen starts it again.
+  delete copy.restart;
+  return copy;
 }
 
 /** Put one shape at `index` in the pile; 0 is the bottom. */

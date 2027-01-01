@@ -21,7 +21,7 @@ import type { SaveAsOutput } from "./Dialogs";
 import { tauriHost } from "./host";
 import type { EditorHost, LoadedCapture } from "./host";
 import LayersPanel from "./LayersPanel";
-import { ColorPopover, RedactionPopover, SizePopover, StylePopover, TextPopover } from "./Popovers";
+import { ColorPopover, CounterPopover, RedactionPopover, SizePopover, StylePopover, TextPopover } from "./Popovers";
 import { counterNumbers } from "../../lib/strokes";
 import Stage, { ROTATE_GAP } from "./Stage";
 import type { Modifiers } from "./Stage";
@@ -127,6 +127,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
   // A turn or size being tried, before it is applied.
   const [framing, setFraming] = useState<Frame | null>(null);
   const [tool, setTool] = useState<Tool>("arrow");
+  // The next counter placed starts the numbering again.
+  const [restartNext, setRestartNext] = useState(false);
   const [preferences, setPreferences] = useState(loadPreferences);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -318,6 +320,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
 
   const newId = () => `s${nextId.current++}`;
 
+  const counted = (made: Shape | null) =>
+    made?.kind === "counter" && restartNext ? { ...made, restart: true } : made;
+
   function previewAt(active: Drag, point: Point, held: Modifiers): Preview {
     if (!capture) return active;
     const reach = REACH / scale;
@@ -330,7 +335,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
         : held.alt ? free : snapPoint(point, targets(active.id), reach);
       const made = tool === "select" ? null
         : tool === "pencil" ? pencilShape([...active.points, point], preferences, capture, active.id)
-        : newShape(tool, active.from, to.point, preferences, capture, active.id);
+        : counted(newShape(tool, active.from, to.point, preferences, capture, active.id));
       return { preview: made ? [...timeline.shapes, made] : timeline.shapes, guides: made && tool !== "pencil" ? to.guides : [] };
     }
     const { original } = active;
@@ -529,6 +534,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
     if (made) {
       nextId.current += 1;
       setSelectedId(made.id);
+      if (made.kind === "counter") setRestartNext(false);
       used(made);
     }
   }
@@ -537,9 +543,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
   function drawInMiddle() {
     if (!capture || tool === "select") return;
     const middle = { x: (capture.width - 1) / 2, y: (capture.height - 1) / 2 };
-    const made = shapeInMiddle(tool, middle, preferences, capture, `s${nextId.current}`);
+    const made = counted(shapeInMiddle(tool, middle, preferences, capture, `s${nextId.current}`));
     if (!made) return;
     nextId.current += 1;
+    if (made.kind === "counter") setRestartNext(false);
     if (made.kind === "text") write(made);
     else add(made);
   }
@@ -749,7 +756,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
   const added = timeline.shapes.filter((shape) => !project.saved?.shapes.some((old) => old.id === shape.id)).length;
   const modal = dialog !== null;
 
-  const sizeName = kind === "text" ? "Size" : kind === "redact" ? "Strength" : kind === "spotlight" ? "Dim" : "Width";
+  // A counter's size is in its style; where a width would be, it is numbering.
+  const sizeName = kind === "text" ? "Size" : kind === "redact" ? "Strength" : kind === "spotlight" ? "Dim"
+    : kind === "counter" ? "Numbering" : "Width";
   const sizeValue = sizeName === "Size" ? style.fontSize ?? 24
     : sizeName === "Strength" ? style.strength ?? 70
     // A selected spotlight shows the dimming in effect, which is the last one's.
@@ -770,9 +779,11 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
             setTool(next);
             setSelectedId(null);
           }}
-          styleIcon={kind === "redact" ? "redact" : kind === "text" ? "text" : kind === "arrow" ? "arrow" : "line"}
+          styleIcon={kind === "redact" ? "redact" : kind === "text" ? "text" : kind === "arrow" ? "arrow"
+            : kind === "counter" ? "counter" : "line"}
           color={color}
-          size={sizeName === "Width" ? `${style.width} px`
+          size={sizeName === "Numbering" ? "1, 2, 3"
+            : sizeName === "Width" ? `${style.width} px`
             : sizeName === "Size" ? `${sizeValue} pt`
             : sizeName === "Dim" ? `Dim ${sizeValue}%`
             : strengthName(sizeValue)}
@@ -800,7 +811,16 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
                 onGestureEnd={() => { gesture.current = null; }}
               />
             ),
-            width: (
+            width: sizeName === "Numbering" ? (
+              <CounterPopover
+                next={restartNext}
+                onNext={() => setRestartNext((armed) => !armed)}
+                restarted={target?.kind === "counter" ? target.restart === true : null}
+                onRestart={() => {
+                  if (target) change(replace({ ...target, restart: target.restart ? undefined : true }));
+                }}
+              />
+            ) : (
               <SizePopover
                 label={sizeName}
                 options={SIZES[sizeName]}
@@ -842,7 +862,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
         />
       </div>
       <main className="annotate-main">
-        <div className="annotate-canvas" ref={canvas}>
+        {/* Room to scroll the bottom handle out from under the crop bar. */}
+        <div className={`annotate-canvas${cropping && !framing ? " is-cropping" : ""}`} ref={canvas}>
           {capture ? (
             <Stage
               capture={capture}

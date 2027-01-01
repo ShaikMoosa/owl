@@ -541,6 +541,64 @@ mod tests {
     }
 
     /// A busy picture must still export without a wait (SMO-381).
+    /// Two pixels of the capture, `left` and `right` halves.
+    fn two_tone(left: [u8; 4], right: [u8; 4]) -> Vec<u8> {
+        let row: Vec<u8> = [left.repeat(8), right.repeat(8)].concat();
+        let raw = RawImage::new(16, 16, row.repeat(16)).unwrap();
+        let mut options = EncodeOptions::new(OutputFormat::Png);
+        options.max_thumbnail_edge = 0;
+        encode_still(&raw, &options).unwrap().bytes
+    }
+
+    fn pixel(png: &[u8], x: usize, y: usize) -> [u8; 4] {
+        let image = decode_still(png, OutputFormat::Png, MAX_CAPTURE_PIXELS).unwrap();
+        image.rgba[(y * 16 + x) * 4..][..4].try_into().unwrap()
+    }
+
+    fn covering(kind: VectorShapeKind, color: [u8; 3]) -> VectorShape {
+        let [r, g, b] = color;
+        let color = RgbaColor { r, g, b, a: 255 };
+        from_drag(
+            "cover",
+            kind,
+            PointI::new(0, 0),
+            PointI::new(15, 15),
+            AnnotationStyle {
+                stroke: color,
+                fill: Some(color),
+                stroke_width: 1,
+                opacity: 100,
+            },
+        )
+        .unwrap()
+    }
+
+    /// SMO-384: a highlighter colours what is light and leaves dark text dark.
+    #[test]
+    fn black_stays_black_under_a_highlight() {
+        let png = two_tone([0, 0, 0, 255], [255, 255, 255, 255]);
+        let highlight = covering(VectorShapeKind::Highlight, [255, 216, 77]);
+        let out = annotate_png(png, &[highlight], &Frame::default()).unwrap();
+        assert_eq!(pixel(&out, 3, 8), [0, 0, 0, 255]);
+        let tinted = pixel(&out, 12, 8);
+        assert_ne!(tinted, [255, 255, 255, 255]);
+        assert!(tinted[0] > tinted[2], "{tinted:?}");
+    }
+
+    /// SMO-385: what the eyedropper picked is the colour that gets exported.
+    #[test]
+    fn a_picked_colour_is_the_exported_colour() {
+        let png = two_tone([0, 0, 0, 255], [255, 255, 255, 255]);
+        let filled = covering(
+            VectorShapeKind::Rectangle { corner_radius: 0 },
+            [58, 123, 213],
+        );
+        let out = annotate_png(png, &[filled], &Frame::default()).unwrap();
+        for x in [3, 12] {
+            assert_eq!(pixel(&out, x, 8), [58, 123, 213, 255]);
+        }
+    }
+
     #[test]
     fn a_hundred_shapes_export_quickly() {
         let raw = RawImage::new(1920, 1080, [128, 128, 128, 255].repeat(1920 * 1080)).unwrap();

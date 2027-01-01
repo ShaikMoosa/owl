@@ -39,10 +39,11 @@ export function simplify(points: Point[], tolerance: number): Point[] {
 }
 
 /** Counters are numbered in the order they were made, so a delete closes the gap. */
-export function counterNumbers(shapes: { id: string; kind: string }[]): Map<string, number> {
+export function counterNumbers(shapes: { id: string; kind: string; restart?: boolean }[]): Map<string, number> {
   const age = (id: string) => Number(id.replace(/\D/g, ""));
   const counters = shapes.filter((shape) => shape.kind === "counter").sort((a, b) => age(a.id) - age(b.id));
-  return new Map(counters.map((shape, i) => [shape.id, i + 1]));
+  let last = 0;
+  return new Map(counters.map((shape) => [shape.id, (last = shape.restart ? 1 : last + 1)]));
 }
 
 export const counterRadius = (width: number) => Math.max(12, width * 4);

@@ -104,6 +104,9 @@ pub struct SceneShape {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
+    /// A counter that starts the numbering again at 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<bool>,
 }
 
 fn is_color(value: &str) -> bool {
