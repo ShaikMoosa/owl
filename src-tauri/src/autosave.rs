@@ -204,6 +204,28 @@ mod tests {
         assert_eq!(drafts.read(&id).unwrap(), Some(draft(2)));
     }
 
+    /// SMO-450: what is kept on disk names the capture and never holds it.
+    #[test]
+    fn a_kept_drawing_holds_no_picture() {
+        let root = folder();
+        let drafts = Drafts::under(root.path());
+        let id = new_id().unwrap();
+        drafts.write(&id, &draft(1)).unwrap();
+        let mut files = 0;
+        for entry in std::fs::read_dir(root.path().join("autosave").join(&id)).unwrap() {
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            for picture in [&b"PNG\r\n"[..], b"iVBOR", b"JFIF", b"WEBP"] {
+                assert!(
+                    !bytes.windows(picture.len()).any(|at| at == picture),
+                    "{picture:?}"
+                );
+            }
+            assert!(bytes.len() < 64 * 1024);
+            files += 1;
+        }
+        assert!(files > 0);
+    }
+
     #[test]
     fn two_editors_keep_their_drawings_apart() {
         let root = folder();
