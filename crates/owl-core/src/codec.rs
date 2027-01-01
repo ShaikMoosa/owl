@@ -148,7 +148,12 @@ pub fn encode_still(raw: &RawImage, options: &EncodeOptions) -> Result<EncodedSt
     }
     let image = RgbaImage::from_raw(raw.width, raw.height, raw.rgba.clone())
         .ok_or(CodecError::InvalidDimensions)?;
-    let has_alpha = raw.rgba.chunks_exact(4).any(|pixel| pixel[3] < 255);
+    let has_alpha = raw
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[3] < 255);
     if options.format == OutputFormat::Jpeg && has_alpha {
         return Err(CodecError::TransparentJpeg);
     }
@@ -196,7 +201,13 @@ pub fn encode_thumbnail(
     if options.max_thumbnail_edge == 0 {
         return Ok(None);
     }
-    if options.format == OutputFormat::Jpeg && raw.rgba.chunks_exact(4).any(|pixel| pixel[3] < 255)
+    if options.format == OutputFormat::Jpeg
+        && raw
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] < 255)
     {
         return Err(CodecError::TransparentJpeg);
     }
@@ -259,7 +270,7 @@ pub fn decode_still(
     }
     let (width, height) = (image.width(), image.height());
     let rgba = image.to_rgba8().into_raw();
-    let has_alpha = rgba.chunks_exact(4).any(|pixel| pixel[3] < 255);
+    let has_alpha = rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] < 255);
     Ok(DecodedStill {
         width,
         height,

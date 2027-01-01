@@ -75,10 +75,10 @@ impl BackgroundStyle {
         if let Some(a) = &self.aspect {
             a.validate()?;
         }
-        if let BackgroundPaint::Wallpaper { preset } = &self.paint {
-            if preset.trim().is_empty() {
-                return Err("wallpaper preset empty");
-            }
+        if let BackgroundPaint::Wallpaper { preset } = &self.paint
+            && preset.trim().is_empty()
+        {
+            return Err("wallpaper preset empty");
         }
         Ok(())
     }

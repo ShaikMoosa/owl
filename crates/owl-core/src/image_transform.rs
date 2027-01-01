@@ -291,7 +291,14 @@ mod pixel_tests {
         assert_eq!(original.rgba(), before.as_slice());
         assert_eq!((rotated.width(), rotated.height()), (3, 3));
         assert_eq!(&rotated.rgba()[0..4], &[0, 0, 0, 0]);
-        assert!(rotated.rgba().chunks_exact(4).any(|p| p[3] == 255));
+        assert!(
+            rotated
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] == 255)
+        );
     }
     #[test]
     fn resize_preserves_bounds_and_aspect_request() {
@@ -378,7 +385,13 @@ mod frame_tests {
     }
 
     fn reds(image: &RawImage) -> Vec<u8> {
-        image.rgba().chunks_exact(4).map(|p| p[0]).collect()
+        image
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0])
+            .collect()
     }
 
     fn frame(json: &str) -> Frame {

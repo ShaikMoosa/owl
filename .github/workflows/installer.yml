@@ -1,13 +1,21 @@
 name: Windows installer
 
-# Builds an unsigned NSIS installer for trying Owl on a real PC. Code signing,
-# auto-update and publishing a release are not part of this (SMO-456, SMO-457).
+# Builds the installer and proves it: install, update to the next version from
+# inside the app, refuse a changed download, keep settings, uninstall. Both
+# builds are signed with a key made here and thrown away with the runner.
+# Releases come from release.yml.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - .github/workflows/installer.yml
-      - src-tauri/tauri.conf.json
+      - .github/scripts/update-test.mjs
+      - .github/scripts/latest-json.mjs
+      - .github/scripts/cdp.mjs
+      - src-tauri/**
+      - src/components/Updates.tsx
+      - package-lock.json
+      - Cargo.lock
 
 permissions:
   contents: read
@@ -18,9 +26,9 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows installer (unsigned)
+    name: Installer — install, update, uninstall
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -28,20 +36,43 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run tauri -- build --bundles nsis -- --locked
-        shell: bash
-      - name: Write checksum
+
+      - name: Build this version and the next, with a throwaway key
         shell: pwsh
         run: |
-          Get-ChildItem target/release/bundle/nsis/*-setup.exe | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            Set-Content -Path "$($_.FullName).sha256" -Value "$hash  $($_.Name)"
+          $key = Join-Path $env:RUNNER_TEMP "test.key"
+          npm.cmd run tauri -- signer generate --ci -p "throwaway" -w $key
+          $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $key -Raw
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "throwaway"
+          $config = @{
+            bundle = @{ createUpdaterArtifacts = $true }
+            plugins = @{ updater = @{
+              pubkey = (Get-Content "$key.pub" -Raw).Trim()
+              endpoints = @("http://127.0.0.1:8765/latest.json")
+              dangerousInsecureTransportProtocol = $true
+            } }
           }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: owl-windows-installer
-          path: |
-            target/release/bundle/nsis/*-setup.exe
-            target/release/bundle/nsis/*-setup.exe.sha256
-          if-no-files-found: error
-          retention-days: 14
+          $version = [version](Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $next = "$($version.Major).$($version.Minor).$($version.Build + 1)"
+          foreach ($build in "$version", $next) {
+            $config.version = $build
+            $file = Join-Path $env:RUNNER_TEMP "build-$build.json"
+            $config | ConvertTo-Json -Depth 6 | Set-Content $file -Encoding utf8NoBOM
+            npm.cmd run tauri -- build --bundles nsis --config $file -- --locked
+            if ($LASTEXITCODE -ne 0) { throw "build $build failed" }
+          }
+          $bundle = "target/release/bundle/nsis"
+          "OLD_SETUP=$bundle/Owl_$($version)_x64-setup.exe" >> $env:GITHUB_ENV
+          "NEW_SETUP=$bundle/Owl_$($next)_x64-setup.exe" >> $env:GITHUB_ENV
+
+      - name: Open the WebView2 debug port
+        shell: pwsh
+        run: |
+          foreach ($hive in "HKLM", "HKCU") {
+            $key = "${hive}:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name owl-desktop.exe -Value "--remote-debugging-port=9333"
+          }
+      - name: Install, update and uninstall
+        shell: bash
+        run: node .github/scripts/update-test.mjs "$OLD_SETUP" "$NEW_SETUP"

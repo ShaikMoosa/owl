@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # release.yml runs all of this before it builds an installer.
+  workflow_call:
 
 permissions:
   contents: read
@@ -25,8 +27,31 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm run test
+      - run: npm run test:coverage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-screens
+          path: coverage/
+          retention-days: 14
       - run: npm run build
+
+  audit:
+    name: Dependencies — no known high or critical advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: cargo install cargo-audit --locked
+      # Fails on any published vulnerability; unmaintained crates only warn.
+      - run: cargo audit
 
   core:
     name: Rust core — format, clippy, tests
@@ -40,6 +65,13 @@ jobs:
       - run: cargo test -p owl-core --all-targets
       - run: cargo run -q -p owl-core --bin export-contracts -- contracts/actions.golden.json
       - run: git diff --exit-code -- contracts/actions.golden.json
+      - name: Measure what the core tests cover
+        # bash, named, fails the step when the command before the pipe fails.
+        shell: bash
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --locked
+          cargo llvm-cov -p owl-core --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
 
   desktop-windows:
     name: Tauri desktop — Windows check
@@ -55,7 +87,11 @@ jobs:
       - run: cargo check -p owl-desktop --locked
       - run: cargo clippy -p owl-platform-windows -p owl-desktop --all-targets --locked -- -D warnings
       - run: cargo test -p owl-platform-windows --locked
-      - run: cargo test -p owl-platform-windows --locked -- --ignored
+      # A script outside the Latin alphabet, for the Japanese fixture below.
+      - name: Install the Japanese text recognition language
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Language.OCR~~~ja-JP~0.0.1.0"
+      - run: cargo test -p owl-platform-windows --locked -- --ignored --nocapture
       - run: cargo test -p owl-desktop --lib --locked
       - run: cargo test -p owl-core --all-targets --locked
 

@@ -11,23 +11,16 @@
 // It prints image sizes, payload types and CSP violations, never pixels, nor text
 // read from the screen: only whether the words it put there were found.
 //
-// The app's WebView2 must listen on PORT. See the built-app job in ci.yml.
+// The app's WebView2 must listen on cdp.mjs's PORT. See the built-app job in ci.yml.
 import { spawn, execFileSync } from "node:child_process";
 import { openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
-const PORT = 9333;
+import { attach, click, powershell, sleep, targets, until } from "./cdp.mjs";
 
 if (!process.env.CI) throw new Error("this captures the screen; run it on a CI runner");
 const [exe] = process.argv.slice(2);
 if (!exe) throw new Error("usage: smoke-previews.mjs <path to owl-desktop.exe>");
-
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-const powershell = (command) => execFileSync("powershell",
-  ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(command, "utf16le").toString("base64")],
-  { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 
 /** Press keys as a keyboard would, so a system-wide shortcut sees them. */
 const pressSystemWide = (...keys) => powershell(`
@@ -51,72 +44,6 @@ Start-Sleep -Seconds 2
 "$($window -ne [System.IntPtr]::Zero) $([Owl.Win]::IsWindowVisible($window))"`;
   return powershell(script);
 }
-
-async function until(what, probe, timeout = 60_000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    const value = await probe().catch(() => null);
-    if (value) return value;
-    await sleep(250);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-const targets = async () => {
-  const response = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(5_000) });
-  return (await response.json()).filter((target) => target.type === "page");
-};
-
-/** A DevTools protocol session with one page. */
-async function attach(target) {
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((done, fail) => {
-    socket.onopen = done;
-    socket.onerror = () => fail(new Error("debugger socket failed"));
-  });
-  let id = 0;
-  const pending = new Map();
-  const log = [];
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data);
-    if (message.id) {
-      pending.get(message.id)?.(message);
-      pending.delete(message.id);
-      return;
-    }
-    let text = "";
-    if (message.method === "Log.entryAdded") text = message.params.entry.text;
-    if (message.method === "Runtime.consoleAPICalled") {
-      text = message.params.args.map((arg) => arg.value ?? arg.description ?? "").join(" ");
-    }
-    if (/IPC custom protocol failed|Content Security Policy/i.test(text)) log.push(text);
-    if (message.method === "Runtime.exceptionThrown") {
-      const details = message.params.exceptionDetails;
-      log.push(`uncaught: ${details.exception?.description ?? details.text}`);
-    }
-  };
-  const send = (method, params = {}) => new Promise((done, fail) => {
-    const mine = ++id;
-    pending.set(mine, (reply) => (reply.error ? fail(new Error(reply.error.message)) : done(reply.result)));
-    socket.send(JSON.stringify({ id: mine, method, params }));
-    setTimeout(() => fail(new Error(`${method} timed out`)), 60_000).unref();
-  });
-  const run = async (expression) => {
-    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  };
-  await send("Runtime.enable");
-  await send("Log.enable");
-  return { send, run, log };
-}
-
-const click = (page, label) => until(`button ${label}`, () => page.run(`(() => {
-  const button = [...document.querySelectorAll("button")].find(
-    (b) => b.textContent.trim() === ${JSON.stringify(label)} && b.checkVisibility() && !b.disabled);
-  button?.click();
-  return Boolean(button);
-})()`));
 
 /** The decoded size of an image once it has finished loading; 0 × 0 if broken. */
 const settled = (page, selector) => until(`image ${selector}`, () => page.run(`(() => {
@@ -291,6 +218,9 @@ try {
   report.editorMaximized = await until("maximize",
     () => editor.run(`window.__TAURI_INTERNALS__.invoke("plugin:window|is_maximized")`), 10_000).catch(() => false);
   report.editorViolations = await editor.run("window.__violations");
+  // An editor asks for something only Owl's own window may do.
+  report.editorRefused = await editor.run(`window.__TAURI_INTERNALS__.invoke("history_reset")
+    .then(() => "", String)`);
   await draw(0.6, 0.8);
   await press('[aria-label="Close"]');
   report.editorAskedBeforeClosing = await until("unsaved question",
@@ -412,6 +342,98 @@ try {
   await click(main, "Restore defaults");
   report.shortcutRestored = await until("the default shortcuts",
     async () => (await label(historyKeys)) === "Record shortcut", 15_000).catch(() => false);
+
+  // Keys another action holds are refused, and say so.
+  const alertsNow = () => main.run(
+    `[...document.querySelectorAll('[role="alert"]')].map((e) => e.textContent).join(" ")`);
+  await main.run(`(() => {
+    const button = document.querySelector(${JSON.stringify(historyKeys)});
+    button.focus();
+    button.click();
+  })()`);
+  await until("recording again", async () => (await label(historyKeys)) === "Type shortcut…");
+  // Ctrl and Shift are 2 and 8; Ctrl+Shift+4 is Capture area's.
+  await main.send("Input.dispatchKeyEvent",
+    { type: "rawKeyDown", modifiers: 10, key: "4", code: "Digit4", windowsVirtualKeyCode: 52 });
+  report.shortcutConflict = await until("the refusal", alertsNow, 15_000).catch(() => "");
+  await click(main, "Restore defaults");
+
+  // The shortcut rows arrive a moment after Settings is opened.
+  const openSettings = async () => {
+    await click(main, "Settings");
+    await until("the shortcut rows",
+      () => main.run(`document.querySelector(${JSON.stringify(historyKeys)}) !== null`), 15_000);
+  };
+
+  // Capture Text switched off does nothing when pressed; switched on, it opens.
+  const textSwitch = '[aria-label="Use shortcut for Capture text"]';
+  const textSwitched = (value) => until(`the switch to be ${value}`, async () =>
+    (await main.run(`document.querySelector('${textSwitch}')?.getAttribute("aria-checked")`)) === value, 15_000);
+  const textOverlayOpen = async () => (await targets()).find((t) => t.url.includes("#area-text"));
+  // Ctrl, Shift, T.
+  const pressTextShortcut = () => pressSystemWide(0x11, 0x10, 0x54);
+  await main.run(`document.querySelector('${textSwitch}').click()`);
+  await textSwitched("false");
+  await click(main, "Capture");
+  pressTextShortcut();
+  await sleep(3_000);
+  report.shortcutOff = !(await textOverlayOpen());
+  await openSettings();
+  await main.run(`document.querySelector('${textSwitch}').click()`);
+  await textSwitched("true");
+  await click(main, "Capture");
+  pressTextShortcut();
+  textOverlay = await attach(await until("the text overlay from its shortcut", textOverlayOpen, 30_000));
+  report.shortcutOn = true;
+  await textOverlay.send("Input.dispatchKeyEvent",
+    { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+    .catch(() => {});
+  await until("the text overlay to close", async () => !(await textOverlayOpen()), 15_000);
+
+  // Resetting one shortcut brings back only its default.
+  await openSettings();
+  await main.run(`(() => {
+    const button = document.querySelector(${JSON.stringify(historyKeys)});
+    button.focus();
+    button.click();
+  })()`);
+  await until("recording for the reset", async () => (await label(historyKeys)) === "Type shortcut…");
+  await main.send("Input.dispatchKeyEvent",
+    { type: "rawKeyDown", modifiers: 7, key: "F9", code: "F9", windowsVirtualKeyCode: 120 });
+  await until("the new keys", async () => (await label(historyKeys))?.includes("F9"));
+  await until("Reset", () => main.run(`(() => {
+    const reset = document.querySelector('[aria-label="Reset Open capture history"]');
+    reset?.click();
+    return Boolean(reset);
+  })()`));
+  report.shortcutReset = await until("the default back",
+    async () => (await label(historyKeys)) === "Record shortcut", 15_000).catch(() => false);
+
+  // Text read from the All-In-One bar.
+  setClipboard();
+  await click(main, "Capture");
+  pressSystemWide(0x11, 0x10, 0x31);
+  const barOverlay = await attach(await until("All-In-One overlay", async () =>
+    (await targets()).find((t) => t.url.includes("#area-all")), 30_000));
+  await settled(barOverlay, '[role="application"] img');
+  await barOverlay.run(`[...document.querySelectorAll('[aria-label="Capture modes"] button')]
+    .find((b) => b.textContent === "Text").click()`);
+  const bar = await barOverlay.run("({ width: innerWidth, height: innerHeight })");
+  const barPointer = (type, x, y, buttons) =>
+    barOverlay.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+  await barPointer("mousePressed", 2, 2, 1);
+  await barPointer("mouseMoved", bar.width - 3, bar.height - 3, 1);
+  await barPointer("mouseReleased", bar.width - 3, bar.height - 3, 0);
+  // What is on the screen now is Owl itself, so look for the read, not for words.
+  report.barText = await until("text to be read from the bar", () => barOverlay.run(
+    `[...document.querySelectorAll('[role="status"]')].map((e) => e.textContent)
+      .find((t) => /^(Text |No text)/.test(t)) ?? null`), 30_000);
+  await barOverlay.send("Input.dispatchKeyEvent",
+    { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+    .catch(() => {});
+  await until("the bar's overlay to close",
+    async () => !(await targets()).some((t) => t.url.includes("#area-all")), 15_000);
+  await click(main, "Settings");
 
   // A text setting is still changed after the page is left and read again.
   const detect = '[role="switch"][aria-label="Detect links"]';
@@ -547,6 +569,11 @@ if (!report.modeBarCapture?.startsWith("Captured the selected area") || !report.
 if (report.shortcutRecorded !== "Ctrl + Alt + Win + F9" || report.shortcutAlert !== "") failed.push("shortcutRecorded");
 if (!report.shortcutOpenedHistory) failed.push("shortcutOpenedHistory");
 if (!report.shortcutRestored) failed.push("shortcutRestored");
+if (!report.shortcutConflict) failed.push("shortcutConflict");
+if (!report.shortcutOff || !report.shortcutOn) failed.push("shortcutSwitch");
+if (!report.shortcutReset) failed.push("shortcutReset");
+if (report.barText !== "Text copied to clipboard") failed.push("barText");
+if (!/not allowed|not found/i.test(report.editorRefused ?? "")) failed.push("editorRefused");
 if (report.mainWindowClosed !== "True False" || !report.stayedForEditor) failed.push("mainWindowClosed");
 if (!report.endedWithLastEditor) failed.push("endedWithLastEditor");
 if (report.error) failed.push("error");

@@ -105,7 +105,7 @@ pub fn read_text(
 fn prepare(image: &RawImage, max_side: u32) -> Result<(RawImage, f64, f64), OcrError> {
     let engine_error = |error: &dyn std::fmt::Display| OcrError::Engine(error.to_string());
     let mut paper = image.clone();
-    for pixel in paper.rgba_mut().chunks_exact_mut(4) {
+    for pixel in paper.rgba_mut().as_chunks_mut::<4>().0 {
         let alpha = u16::from(pixel[3]);
         for channel in &mut pixel[..3] {
             *channel = ((u16::from(*channel) * alpha + 255 * (255 - alpha)) / 255) as u8;

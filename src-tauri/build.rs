@@ -1,3 +1,67 @@
+/// Every command the app registers. Naming them here makes Tauri refuse a command
+/// to any window whose capability does not grant it (SMO-449). The test in
+/// `src/lib/capabilities.test.ts` keeps this and `generate_handler!` the same.
+const COMMANDS: &[&str] = &[
+    "list_actions",
+    "describe_action",
+    "list_monitors",
+    "list_windows",
+    "capture_asset",
+    "read_capture_png",
+    "retry_capture",
+    "copy_capture",
+    "save_capture",
+    "import_image",
+    "begin_area_capture",
+    "capture_previous_area",
+    "begin_text_capture",
+    "begin_all_in_one",
+    "read_area_text",
+    "read_capture_text",
+    "copy_text",
+    "text_settings",
+    "set_text_settings",
+    "area_notice",
+    "area_backdrop",
+    "finish_area_capture",
+    "show_window",
+    "history_list",
+    "history_pin",
+    "history_delete",
+    "history_thumbnail",
+    "history_reset",
+    "shortcut_defaults",
+    "active_shortcuts",
+    "shortcut_conflicts",
+    "shortcut_list",
+    "set_shortcut",
+    "reset_shortcuts",
+    "record_shortcut",
+    "set_autostart_enabled",
+    "load_settings",
+    "save_settings",
+    "import_settings",
+    "export_settings",
+    "reset_settings",
+    "resolve_deep_link",
+    "open_editor",
+    "copy_annotated",
+    "read_annotated_text",
+    "save_annotated",
+    "keep_open",
+    "update_settings",
+    "set_update_check",
+    "check_for_update",
+    "install_update",
+    "transform_png",
+    "compose_background_png",
+    "compose_collage_png",
+];
+
 fn main() {
-    tauri_build::build()
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run the Tauri build script");
 }

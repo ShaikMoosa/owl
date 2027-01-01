@@ -104,6 +104,21 @@ fn a_very_large_picture_is_shrunk_and_read() {
 }
 
 #[test]
+#[ignore = "needs the Japanese OCR language, which CI installs"]
+fn japanese_is_read_when_windows_has_it() {
+    let (image, wanted) = fixture("japanese");
+    let found = read_text(&WindowsOcr, &image, &["ja".to_string()]).unwrap();
+    let text = assemble(&found.lines, true, &found.language);
+    let score = accuracy(&text, &wanted);
+    println!(
+        "japanese: {:.1}% with {}\n{text}",
+        score * 100.0,
+        found.language
+    );
+    assert!(score >= 0.8, "{score:.3}: {text}");
+}
+
+#[test]
 fn a_language_windows_lacks_is_named() {
     let (image, _) = fixture("small-ui");
     let error = read_text(&WindowsOcr, &image, &["zu-ZA".to_string()]).unwrap_err();

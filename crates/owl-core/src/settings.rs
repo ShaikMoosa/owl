@@ -64,6 +64,8 @@ pub struct GeneralSettings {
     pub show_menu_bar_icon: bool,
     pub hide_desktop_icons_while_capturing: bool,
     pub export_directory: String,
+    /// Look for a newer version when Owl starts.
+    pub check_for_updates: bool,
 }
 
 impl Default for GeneralSettings {
@@ -73,6 +75,7 @@ impl Default for GeneralSettings {
             show_menu_bar_icon: true,
             hide_desktop_icons_while_capturing: true,
             export_directory: "Pictures/Owl".into(),
+            check_for_updates: true,
         }
     }
 }
@@ -188,12 +191,12 @@ impl Settings {
                 "retention must be at most 3650 days".into(),
             ));
         }
-        if let Some(seconds) = self.quick_access.auto_close_seconds {
-            if seconds == 0 || seconds > 3600 {
-                return Err(SettingsError::Validation(
-                    "auto-close must be between 1 and 3600 seconds".into(),
-                ));
-            }
+        if let Some(seconds) = self.quick_access.auto_close_seconds
+            && (seconds == 0 || seconds > 3600)
+        {
+            return Err(SettingsError::Validation(
+                "auto-close must be between 1 and 3600 seconds".into(),
+            ));
         }
         if self.advanced.ocr_languages.is_empty()
             || self

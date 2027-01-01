@@ -2,13 +2,21 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "editor",
   "description": "Annotate editor windows, which draw their own title bar.",
-  "windows": ["editor-*"],
+  "windows": [
+    "editor-*"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-start-dragging",
     "core:window:allow-close",
-    "core:window:allow-destroy"
+    "core:window:allow-destroy",
+    "allow-copy-annotated",
+    "allow-copy-text",
+    "allow-keep-open",
+    "allow-read-annotated-text",
+    "allow-read-capture-png",
+    "allow-save-annotated"
   ]
 }

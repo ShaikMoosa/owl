@@ -295,7 +295,9 @@ mod tests {
         assert!(
             decoded
                 .rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[0] > 100 && p[1] < 100)
         );
         assert!(compose_collage_png_blocking(vec![first.clone()], 100, 50, 4, 4, color).is_err());

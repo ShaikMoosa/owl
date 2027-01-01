@@ -63,6 +63,28 @@ export async function transformPng(png: number[], op: TransformOp): Promise<numb
   return invoke<number[]>("transform_png", { png, op });
 }
 
+export type UpdateSettings = { currentVersion: string; configured: boolean; checkAutomatically: boolean };
+export type AvailableUpdate = { version: string; notes: string | null };
+
+/** Null in a browser, where there is no app to update. */
+export async function loadUpdateSettings(): Promise<UpdateSettings | null> {
+  return isTauriRuntime() ? invoke<UpdateSettings>("update_settings") : null;
+}
+
+export function setUpdateCheck(automatic: boolean): Promise<UpdateSettings> {
+  return invoke<UpdateSettings>("set_update_check", { automatic });
+}
+
+/** The newer version, or null when this one is the latest. */
+export function checkForUpdate(): Promise<AvailableUpdate | null> {
+  return invoke<AvailableUpdate | null>("check_for_update");
+}
+
+/** Download and run the installer. On Windows Owl ends before this returns. */
+export function installUpdate(): Promise<void> {
+  return invoke<void>("install_update");
+}
+
 /** Ask the Rust host to compose PNG bytes over a validated background. */
 export async function composeBackgroundPng(png: number[], style: BackgroundStyle, backgroundPng?: number[]): Promise<number[]> {
   if (!isTauriRuntime()) throw new Error("image composition requires the Owl desktop runtime");

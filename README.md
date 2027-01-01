@@ -97,6 +97,9 @@ overwritten.
 The installer is **not code-signed**, so Windows or your antivirus may warn you
 before it runs. You need Windows 10 or 11 (x64).
 
+From 0.2.0, Owl offers newer versions itself, in the sidebar and in
+**Settings**. 0.1.1 cannot, so install 0.2.0 by hand.
+
 ## Usage
 
 Open **Owl** from the Start menu. It lives in the system tray.
@@ -128,9 +131,13 @@ Captures and history are stored on your computer, under your Windows user
 profile. This version has no cloud service or upload feature. A capture records
 whatever is on screen, so check for private information before you share one.
 
+When it starts, Owl asks GitHub whether there is a newer version, and sends
+nothing about you or your captures. Switch **Check when Owl starts** off in
+**Settings** to stop that. _(Not in the v0.1.1 installer.)_
+
 ## Build from source
 
-**Prerequisites:** Node.js 24, npm 11+, Rust 1.85+ with the MSVC build tools, and
+**Prerequisites:** Node.js 24, npm 11+, Rust 1.89+ with the MSVC build tools, and
 [Tauri's Windows prerequisites](https://v2.tauri.app/start/prerequisites/)
 (including WebView2).
 
