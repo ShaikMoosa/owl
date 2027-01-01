@@ -44,6 +44,29 @@ impl CopyOrder {
         }
         copy().err()
     }
+
+    /// Ask for the clipboard now, for a copy that is made later.
+    pub(crate) fn request(&self) -> CopyRequest {
+        CopyRequest {
+            order: self.clone(),
+            ticket: self.claim(),
+        }
+    }
+}
+
+/// A copy that has been asked for but not yet made.
+pub(crate) struct CopyRequest {
+    order: CopyOrder,
+    ticket: u64,
+}
+
+impl CopyRequest {
+    /// Run `copy` unless something newer has been asked for since.
+    pub(crate) fn copy(self, copy: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.order
+            .copy_if_newest(self.ticket, copy)
+            .map_or(Ok(()), Err)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -240,14 +263,10 @@ pub async fn copy_text(
     text: String,
 ) -> Result<(), String> {
     let owner = handle(&window)?;
-    let order = order.inner().clone();
     // A read still running must not replace what was just asked for.
-    let ticket = order.claim();
+    let request = order.request();
     tauri::async_runtime::spawn_blocking(move || {
-        let refused = order.copy_if_newest(ticket, || {
-            clipboard::copy_text(owner, &text).map_err(|error| error.to_string())
-        });
-        refused.map_or(Ok(()), Err)
+        request.copy(|| clipboard::copy_text(owner, &text).map_err(|error| error.to_string()))
     })
     .await
     .map_err(|error| format!("copy task failed: {error}"))?
@@ -333,6 +352,34 @@ mod tests {
         });
         assert_eq!(refused.as_deref(), Some(REPLACED));
         assert_eq!(clipboard, ["new"]);
+    }
+
+    #[test]
+    fn copying_an_image_counts_as_the_newer_copy() {
+        let order = CopyOrder::default();
+        let mut clipboard = Vec::new();
+        let read = order.claim();
+        let image = order.request();
+        image
+            .copy(|| {
+                clipboard.push("image");
+                Ok(())
+            })
+            .unwrap();
+        let refused = order.copy_if_newest(read, || {
+            clipboard.push("text");
+            Ok(())
+        });
+        assert_eq!(refused.as_deref(), Some(REPLACED));
+        // Nor does a slow image copy replace something asked for after it.
+        let slow = order.request();
+        order.request();
+        let refused = slow.copy(|| {
+            clipboard.push("old image");
+            Ok(())
+        });
+        assert_eq!(refused, Err(REPLACED.into()));
+        assert_eq!(clipboard, ["image"]);
     }
 
     #[test]

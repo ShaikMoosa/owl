@@ -3,7 +3,7 @@
 //! The stored capture is only ever read.
 use crate::capture_ipc::{blob_root, read_png_blocking};
 use crate::delivery;
-use crate::text::{TextResult, read_png_and_copy};
+use crate::text::{CopyOrder, TextResult, read_png_and_copy};
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, decode_still, encode_still};
 use owl_core::image_compose::draw_annotations;
 use owl_core::image_transform::{Frame, apply_frame};
@@ -273,12 +273,16 @@ pub async fn copy_annotated(
         let _ = window;
         0
     };
+    // Claimed now, so a text read still running cannot replace the picture.
+    let request = app.state::<CopyOrder>().request();
     tauri::async_runtime::spawn_blocking(move || {
         let frame = frame.unwrap_or_default();
         let png = annotate_png(capture_png(held, root, output_hash)?, &shapes, &frame)?;
         let payload = delivery::clipboard_payload(png)?;
-        clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
-            .map_err(|error| error.to_string())
+        request.copy(|| {
+            clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
+                .map_err(|error| error.to_string())
+        })
     })
     .await
     .map_err(|error| format!("copy task failed: {error}"))?
