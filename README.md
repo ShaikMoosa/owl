@@ -47,6 +47,11 @@ Your captures stay on your computer.
   editor also saves JPEG and WebP.
 - **History** to browse, preview, pin and delete earlier captures, and to search
   them by date, time or size.
+- **Projects:** save a drawing as an Owl project (`.owl`) and keep editing it
+  later. A project holds the drawing and a flattened preview, never the original
+  picture, and opens on the PC that made it. _(Not in the v0.2.0 installer.)_
+- **Autosave:** unsaved drawings are kept as you work, and offered back if Owl or
+  Windows closes unexpectedly. _(Not in the v0.2.0 installer.)_
 - **Draw** on a capture: press **Annotate** on it to add boxes, ellipses, lines,
   straight, curved, tapered or double arrows, text, numbered counters, pencil
   strokes, highlights and spotlights. Turn, line up, layer, duplicate and hide
@@ -63,8 +68,8 @@ Your captures stay on your computer.
 
 Window, scrolling and timed capture, screen recording (Studio), automatic
 detection of things to redact, combining and backgrounds inside the drawing
-editor, saved editable projects, settings other than shortcuts, text recognition
-and the update check, and cloud sharing.
+editor, opening a project on another PC, settings other than shortcuts, text
+recognition and the update check, and cloud sharing.
 
 ## Screenshots
 
@@ -123,8 +128,8 @@ Capture text reads the languages installed in Windows. See
 
 ## Privacy
 
-Captures and history are stored on your computer, under your Windows user
-profile. This version has no cloud service or upload feature. A capture records
+Captures, history and autosaved drawings are stored on your computer, under your
+Windows user profile. This version has no cloud service or upload feature. A capture records
 whatever is on screen, so check for private information before you share one.
 
 When it starts, Owl asks GitHub whether there is a newer version, and sends

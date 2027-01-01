@@ -284,7 +284,7 @@ fn paired_pictures_export_the_same_bytes_and_project_preview() {
     let cases: usize = std::thread::scope(|threads| {
         let running: Vec<_> = PAIRS
             .iter()
-            .map(|(name, scale, a, b)| threads.spawn(|| compare_pair(name, *scale, *a, *b)))
+            .map(|(name, scale, a, b)| threads.spawn(|| compare_pair(name, *scale, a, b)))
             .collect();
         running.into_iter().map(|pair| pair.join().unwrap()).sum()
     });
