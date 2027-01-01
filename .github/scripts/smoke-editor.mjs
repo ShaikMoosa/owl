@@ -3,7 +3,8 @@
 // looks, with its pencil, text, spotlight and ready-made styles; keeping the
 // editor when a capture is already up; drawing at 150 % scaling; the saved
 // palette after a restart; work kept through a forced end; and a project opened
-// again from its file.
+// again from its file, also when its stored original is damaged. It also times
+// the editor with a hundred layers.
 //
 //   node .github/scripts/smoke-editor.mjs target/release/owl-desktop.exe [--update]
 //
@@ -254,6 +255,50 @@ async function markUp(editor) {
   await editor.draw(0.75, 0.75, 0.5, 0.45);
 }
 
+/** The longest wait, in milliseconds, from an input to the frame showing it,
+ * for each thing done among the marks. Where the input changes the picture, the
+ * wait is for that change; one that never comes counts as two seconds. */
+async function workAmong(editor, cell) {
+  const { page } = editor;
+  const surface = await editor.box(SURFACE);
+  const at = ([x, y]) => ({ x: surface.x + surface.width * x, y: surface.y + surface.height * y });
+  const slowest = {};
+  const frame = "requestAnimationFrame(() => setTimeout(done, 0))";
+  const timed = async (what, send, changes = false) => {
+    if (changes) await page.run(`window.__changed = new Promise((done) => {
+      const seen = new MutationObserver(() => { seen.disconnect(); ${frame}; });
+      seen.observe(document.querySelector(".annotate-sheet"), { subtree: true, childList: true, attributes: true });
+      setTimeout(done, 2000);
+    }); true`);
+    const from = performance.now();
+    await send();
+    await page.run(changes ? "window.__changed" : `new Promise((done) => ${frame})`);
+    slowest[what] = Math.max(slowest[what] ?? 0, Math.round(performance.now() - from));
+  };
+  const mouse = (type, point) => page.send("Input.dispatchMouseEvent",
+    { type, ...point, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  const drag = async (what, from, to) => {
+    await timed(`${what}Press`, () => mouse("mousePressed", at(from)));
+    for (let step = 1; step <= 10; step++) {
+      const point = [from[0] + (to[0] - from[0]) * step / 10, from[1] + (to[1] - from[1]) * step / 10];
+      await timed(`${what}Move`, () => mouse("mouseMoved", at(point)), true);
+    }
+    await timed(`${what}Release`, () => mouse("mouseReleased", at(to)));
+  };
+  // Draw one more, then select a filled box, move it, and undo both.
+  await editor.tool("Box");
+  await drag("draw", [0.3, 0.1], [0.6, 0.5]);
+  await editor.tool("Select");
+  const [x, y] = cell(1, 2);
+  await drag("move", [x + 0.035, y + 0.03], [x + 0.2, y + 0.2]);
+  for (let i = 0; i < 2; i++) {
+    await timed("undo", () => page.send("Input.dispatchKeyEvent",
+      { type: "keyDown", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }), true);
+  }
+  slowest.layersAfterUndo = await editor.shapes();
+  return slowest;
+}
+
 const PALETTE_COLOUR = "#3A7BD5";
 
 /** Draw with the default colour and style again, keeping the saved palette. */
@@ -377,6 +422,25 @@ try {
   report.fitsAt150 = close.x + close.width <= 1240;
   await editor.close();
 
+  // A hundred layers stay responsive (SMO-381): ten each of ten kinds of mark,
+  // then the time from input to the next frame while working among them.
+  await defaultStyle();
+  editor = await open("choose", "image/png", "smoke.png");
+  const kinds = ["Box", "Filled box", "Ellipse", "Line", "Arrow", "Pixelate", "Counter", "Highlighter", "Pencil", "Spotlight"];
+  const cell = (row, column) => [0.02 + column * 0.097, 0.02 + row * 0.097];
+  for (const [row, kind] of kinds.entries()) {
+    await editor.tool(kind);
+    for (let column = 0; column < 10; column++) {
+      const [x, y] = cell(row, column);
+      if (kind === "Counter") await editor.draw(x + 0.03, y + 0.03);
+      else if (kind === "Pencil") await editor.stroke([[x, y], [x + 0.03, y + 0.05], [x + 0.06, y + 0.01]]);
+      else await editor.draw(x, y, x + 0.07, y + 0.06);
+    }
+  }
+  report.layers = await editor.shapes();
+  report.slowest = await workAmong(editor, cell);
+  await editor.close();
+
   // 4. Work not saved survives the app being ended.
   await defaultStyle();
   editor = await open("choose", "image/png", "smoke.png");
@@ -406,6 +470,28 @@ try {
   editor = await editorWindow();
   report.projectShapes = await editor.shapes();
   report.projectExportsTheSame = (await editor.save("png")).bytes.equals(recovered.bytes);
+  const hash = await editor.page.run(`location.hash.split("=")[1]`);
+  const data = await editor.page.run('window.__TAURI_INTERNALS__.invoke("plugin:path|resolve_directory", { directory: 14 })');
+  await editor.close();
+
+  // A damaged original: the project still opens, and locating the picture it
+  // was drawn on mends the stored capture.
+  const stored = join(data, "assets", "blobs", hash.slice(0, 2), hash);
+  const intact = readFileSync(stored);
+  writeFileSync(stored, "rotted");
+  start([project.path]);
+  const lost = await attach(await until("the missing original screen", target("#annotate=missing"), 30_000));
+  await until("the offer to locate it", () => lost.run(
+    `document.querySelector('input[aria-label="Original image"]') !== null`));
+  const { result } = await lost.send("Runtime.evaluate",
+    { expression: 'document.querySelector(\'input[aria-label="Original image"]\')' });
+  await lost.send("DOM.setFileInputFiles", { files: [join(output, "smoke.png")], objectId: result.objectId });
+  await until("only the found picture's editor", async () =>
+    !(await target("#annotate=missing")()) && Boolean(await editorTarget()), 30_000);
+  editor = await editorWindow();
+  report.damagedOriginalRepaired = readFileSync(stored).equals(intact)
+    && await editor.shapes() === 2
+    && (await editor.save("png")).bytes.equals(recovered.bytes);
   await editor.close();
 
   // The recovered drawing exports what a drawing made afresh does.
@@ -433,12 +519,16 @@ try {
 console.log(JSON.stringify(report, null, 2));
 const expected = {
   droppedJpeg: "800 x 500", pastedWebp: "800 x 500", chosenPng: "800 x 500",
-  drawn: 7, presetWidth: "8 px", markedTools: 3, recoveredShapes: 2, projectShapes: 2,
+  drawn: 7, presetWidth: "8 px", markedTools: 3, layers: 100, recoveredShapes: 2, projectShapes: 2,
   eyedropperOffered: true, editorStaysWhileCapturing: true, fitsAt150: true, recoveryFits: true, paletteAfterRestart: true,
-  projectExportsTheSame: true, recoveredExportsTheSame: true, offeredAgain: false
+  projectExportsTheSame: true, damagedOriginalRepaired: true, recoveredExportsTheSame: true, offeredAgain: false
 };
 const wrong = Object.entries(expected).filter(([name, value]) => report[name] !== value).map(([name]) => name);
 if (!(report.offAt150 <= 4)) wrong.push("offAt150");
+// A tenth of a second feels immediate; twice that allows for a slow machine.
+const { layersAfterUndo, ...waits } = report.slowest ?? {};
+if (layersAfterUndo !== 100) wrong.push("layersAfterUndo");
+wrong.push(...Object.entries(waits).filter(([, ms]) => ms > 200).map(([name]) => `slowest ${name}`));
 // A changed control moves far more than this; smoothing of edges moves less.
 wrong.push(...Object.entries(report.screens).filter(([, value]) => value !== "written" && value > 0.02).map(([name]) => name));
 if (report.error || wrong.length) {

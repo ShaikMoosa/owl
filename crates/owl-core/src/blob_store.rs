@@ -148,12 +148,13 @@ impl BlobStore {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
         }
-        if destination.exists() {
+        // A copy that no longer matches its name is replaced by these bytes.
+        if destination.exists() && self.verify(&hash).is_ok() {
             let _ = fs::remove_file(&temp_path);
-            self.verify(&hash)?;
         } else if let Err(error) = fs::rename(&temp_path, &destination) {
             let _ = fs::remove_file(&temp_path);
-            if !destination.exists() {
+            // Another writer may have got there first; its copy must be good.
+            if self.verify(&hash).is_err() {
                 return Err(error.into());
             }
         }
@@ -386,6 +387,28 @@ mod tests {
         assert_eq!(a.size, 11);
         assert_eq!(store.read_verified(&a.hash).unwrap(), b"owl-capture");
         assert_eq!(store.verify_all().unwrap().corrupt.len(), 0);
+    }
+
+    #[test]
+    fn storing_the_same_bytes_again_repairs_a_damaged_blob() {
+        let (_dir, store) = store();
+        let record = store.put_bytes(b"original").unwrap();
+        fs::write(store.blob_path(&record.hash).unwrap(), b"rotted").unwrap();
+
+        assert_eq!(store.put_bytes(b"original").unwrap(), record);
+        assert_eq!(store.read_verified(&record.hash).unwrap(), b"original");
+    }
+
+    #[test]
+    fn a_damaged_blob_that_cannot_be_replaced_is_an_error() {
+        let (_dir, store) = store();
+        let record = store.put_bytes(b"original").unwrap();
+        let path = store.blob_path(&record.hash).unwrap();
+        // A folder in the way can neither be read nor written over.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        assert!(store.put_bytes(b"original").is_err());
     }
 
     #[test]
