@@ -1,16 +1,19 @@
-// Smoke test for image previews and the Annotate editor in a built Owl:
-// `tauri dev` does not apply the production CSP or the editor window's
-// permissions as users get them, so only a built app shows it.
+// Smoke test for a built Owl: image previews, the Annotate editor, opening an
+// image, reading text and changing a shortcut. `tauri dev` does not apply the
+// production CSP or the editor window's permissions as users get them, so only a
+// built app shows it.
 //
 //   node .github/scripts/smoke-previews.mjs target/release/owl-desktop.exe
 //
 // For CI runners: it takes real captures and adds them to the app's history,
-// replaces the clipboard and saves a PNG to Pictures/Owl.
-// It prints image sizes, payload types and CSP violations, never pixels.
+// replaces the clipboard, saves a PNG to Pictures/Owl, presses a system-wide
+// shortcut and puts the default shortcuts back.
+// It prints image sizes, payload types and CSP violations, never pixels, nor text
+// read from the screen: only whether the words it put there were found.
 //
 // The app's WebView2 must listen on PORT. See the built-app job in ci.yml.
 import { spawn, execFileSync } from "node:child_process";
-import { openSync, readFileSync } from "node:fs";
+import { openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -21,6 +24,18 @@ const [exe] = process.argv.slice(2);
 if (!exe) throw new Error("usage: smoke-previews.mjs <path to owl-desktop.exe>");
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+const powershell = (command) => execFileSync("powershell",
+  ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(command, "utf16le").toString("base64")],
+  { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+/** Press keys as a keyboard would, so a system-wide shortcut sees them. */
+const pressSystemWide = (...keys) => powershell(`
+Add-Type -Namespace Owl -Name Keys -MemberDefinition '
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
+'
+foreach ($key in ${keys.join(",")}) { [Owl.Keys]::keybd_event($key, 0, 0, [System.UIntPtr]::Zero) }
+foreach ($key in ${[...keys].reverse().join(",")}) { [Owl.Keys]::keybd_event($key, 0, 2, [System.UIntPtr]::Zero) }`);
 
 /** Press the X of the window with this title: "<found> <still visible>". */
 function closeWindow(title) {
@@ -34,10 +49,7 @@ $window = [Owl.Win]::FindWindow([NullString]::Value, "${title}")
 [void][Owl.Win]::PostMessage($window, 0x10, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
 Start-Sleep -Seconds 2
 "$($window -ne [System.IntPtr]::Zero) $([Owl.Win]::IsWindowVisible($window))"`;
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {
-    encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]
-  }).trim();
+  return powershell(script);
 }
 
 async function until(what, probe, timeout = 60_000) {
@@ -118,6 +130,7 @@ const report = {};
 let main;
 let overlay;
 let editor;
+let textOverlay;
 const editorLogs = [];
 try {
   main = await attach(await until("main window", async () =>
@@ -285,7 +298,106 @@ try {
   report.editorClosed = await until("the editor to close", async () => !(await editorTarget()), 15_000);
   editorLogs.push(...editor.log);
 
-  // 6. Delete the capture while an editor is on it, fit the narrowest window,
+  // 6. Open an image file through the input behind "Open file…". The file's
+  // bytes go to the app as a raw request, which only a built app sends for real.
+  const words = await main.run(`(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 240 });
+    const pen = canvas.getContext("2d");
+    pen.fillStyle = "white";
+    pen.fillRect(0, 0, 640, 240);
+    pen.fillStyle = "black";
+    pen.font = "bold 72px Arial";
+    pen.fillText("SMOKE TEST", 90, 145);
+    return canvas.toDataURL("image/png").split(",")[1];
+  })()`);
+  const wordsFile = join(tmpdir(), "owl-smoke-words.png");
+  writeFileSync(wordsFile, Buffer.from(words, "base64"));
+  await click(main, "Annotate");
+  const chooser = `document.querySelector('input[aria-label="Image file"]')`;
+  await until("the file chooser", () => main.run(`${chooser} !== null`));
+  const { result: input } = await main.send("Runtime.evaluate", { expression: chooser });
+  await main.send("DOM.setFileInputFiles", { files: [wordsFile], objectId: input.objectId });
+  editor = await attach(await until("an editor on the opened image", editorTarget, 30_000));
+  await until("the editor to show the opened image", () => editor.run(shown));
+  report.openedImage = await settled(editor, 'img[alt="Capture being annotated"]');
+
+  // 7. Copy text from a capture, with those words on screen in the editor.
+  const setClipboard = () => powershell("Set-Clipboard -Value untouched");
+  const clipboardHasWords = () => /SMOKE/i.test(powershell("Get-Clipboard -Raw"));
+  const textRead = (page) => until("the text to be read", () => page.run(`(() => {
+    const title = [...document.querySelectorAll('[role="status"]')]
+      .map((e) => e.textContent).find((t) => /^(Text |No text)/.test(t));
+    return title ? {
+      title,
+      found: /SMOKE/i.test(document.querySelector('[aria-label="Text found"]')?.textContent ?? ""),
+      alert: [...document.querySelectorAll('[role="alert"]')].map((e) => e.textContent).join(" ")
+    } : null;
+  })()`), 30_000);
+  setClipboard();
+  await click(main, "Capture");
+  await click(main, "Fullscreen");
+  await click(main, "Capture fullscreen");
+  await captureStatus(/^(Captured in|Capture saved|Capture failed)/);
+  await click(main, "Copy text");
+  report.captureText = { ...await textRead(main), copied: clipboardHasWords() };
+
+  // 8. Capture Text: drag over the whole screen, which reads on release.
+  setClipboard();
+  await click(main, "Text");
+  await click(main, "Capture text");
+  textOverlay = await attach(await until("text overlay", async () =>
+    (await targets()).find((t) => t.url.includes("#area-text")), 30_000));
+  await settled(textOverlay, '[role="application"] img');
+  const screen = await textOverlay.run("({ width: innerWidth, height: innerHeight })");
+  const pointer = (type, x, y, buttons) =>
+    textOverlay.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+  await pointer("mousePressed", 2, 2, 1);
+  await pointer("mouseMoved", screen.width - 3, screen.height - 3, 1);
+  await pointer("mouseReleased", screen.width - 3, screen.height - 3, 0);
+  report.areaText = { ...await textRead(textOverlay), copied: clipboardHasWords() };
+  await textOverlay.send("Input.dispatchKeyEvent",
+    { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+    .catch(() => {}); // the overlay closes itself
+  report.textOverlayClosed = await until("the text overlay to close",
+    async () => !(await targets()).some((t) => t.url.includes("#area-text")), 15_000);
+  editorLogs.push(...editor.log);
+  await press('[aria-label="Close"]');
+  await until("the opened image's editor to close", async () => !(await editorTarget()), 15_000);
+
+  // 9. Record a shortcut with the Windows key, press it for real, restore.
+  const historyKeys = 'button[aria-label^="Shortcut for Open capture history:"]';
+  const label = (selector) => main.run(`document.querySelector(${JSON.stringify(selector)})?.textContent`);
+  await click(main, "Settings");
+  report.areaShortcut = await until("the shortcut list",
+    () => label('button[aria-label^="Shortcut for Capture area:"]'));
+  await main.run(`(() => {
+    const button = document.querySelector(${JSON.stringify(historyKeys)});
+    button.focus();
+    button.click();
+  })()`);
+  await until("recording", async () => (await label(historyKeys)) === "Type shortcut…");
+  // Ctrl, Alt and Win are 2, 1 and 4.
+  await main.send("Input.dispatchKeyEvent",
+    { type: "rawKeyDown", modifiers: 7, key: "F9", code: "F9", windowsVirtualKeyCode: 120 });
+  report.shortcutRecorded = await until("the shortcut to be taken", async () => {
+    const text = await label(historyKeys);
+    return text?.includes("F9") ? text : null;
+  });
+  await sleep(1_000); // a refusal shows after the keys do
+  report.shortcutAlert = await main.run(
+    `[...document.querySelectorAll('[role="alert"]')].map((e) => e.textContent).join(" ")`);
+  await click(main, "Capture");
+  // Ctrl, Alt, left Win, F9.
+  pressSystemWide(0x11, 0x12, 0x5b, 0x78);
+  report.shortcutOpenedHistory = await until("History to open", () => main.run(
+    `[...document.querySelectorAll("h1")].some((h) => h.textContent === "History" && h.checkVisibility())`),
+  15_000).catch(() => false);
+  await click(main, "Settings");
+  await click(main, "Restore defaults");
+  report.shortcutRestored = await until("the default shortcuts",
+    async () => (await label(historyKeys)) === "Record shortcut", 15_000).catch(() => false);
+
+  // 10. Delete the capture while an editor is on it, fit the narrowest window,
   // then close Owl's window: Owl must end with the last editor, not before.
   report.cspViolations = await main.run("window.__violations");
   // Asked twice at once, one editor opens and neither request fails.
@@ -329,11 +441,13 @@ try {
     readyState: document.readyState,
     buttons: [...document.querySelectorAll("button")].map((b) =>
       b.textContent.trim() + (b.disabled ? " (disabled)" : "") + (b.checkVisibility() ? "" : " (hidden)")),
-    text: document.body?.innerText.slice(0, 200)
+    text: document.body?.innerText.slice(0, 200),
+    alerts: [...document.querySelectorAll('[role="alert"]')].map((e) => e.textContent.slice(0, 200))
   })`).catch((failure) => failure.message);
 } finally {
   report.cspViolations ??= main ? await main.run("window.__violations").catch(() => null) : null;
-  report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? []), ...editorLogs, ...(editor?.log ?? [])])]
+  report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? []), ...(textOverlay?.log ?? []),
+    ...editorLogs, ...(editor?.log ?? [])])]
     .map((text) => text.slice(0, 200));
   report.appExitCode = child.exitCode;
   try {
@@ -360,6 +474,16 @@ if (report.editorAskedBeforeClosing !== "Keep your changes?" || !report.editorCl
 if (report.openedTwice !== "ok") failed.push("openedTwice");
 if (!report.captureDeleted || report.copyAfterDelete !== "Copied to the clipboard.") failed.push("copyAfterDelete");
 if (!(report.stylePanel?.right <= report.stylePanel?.room)) failed.push("stylePanel");
+if (!(report.openedImage?.width === 640 && report.openedImage.height === 240)) failed.push("openedImage");
+for (const name of ["captureText", "areaText"]) {
+  const read = report[name];
+  if (read?.title !== "Text copied to clipboard" || !read.found || !read.copied) failed.push(name);
+}
+if (!report.textOverlayClosed) failed.push("textOverlayClosed");
+if (report.areaShortcut !== "Ctrl + Shift + 4") failed.push("areaShortcut");
+if (report.shortcutRecorded !== "Ctrl + Alt + Win + F9" || report.shortcutAlert !== "") failed.push("shortcutRecorded");
+if (!report.shortcutOpenedHistory) failed.push("shortcutOpenedHistory");
+if (!report.shortcutRestored) failed.push("shortcutRestored");
 if (report.mainWindowClosed !== "True False" || !report.stayedForEditor) failed.push("mainWindowClosed");
 if (!report.endedWithLastEditor) failed.push("endedWithLastEditor");
 if (report.error) failed.push("error");
@@ -369,7 +493,7 @@ if (failed.length) {
   console.log(readFileSync(stderrFile, "utf8"));
   console.error(`FAILED: ${failed.join(", ")}`);
 } else {
-  console.log("All previews loaded and the editor works.");
+  console.log("All previews loaded; the editor, text reading and shortcuts work.");
 }
 // Open debugger sockets would keep Node alive.
 process.exit(failed.length ? 1 : 0);
