@@ -358,6 +358,13 @@ try {
   report.shortcutConflict = await until("the refusal", alertsNow, 15_000).catch(() => "");
   await click(main, "Restore defaults");
 
+  // The shortcut rows arrive a moment after Settings is opened.
+  const openSettings = async () => {
+    await click(main, "Settings");
+    await until("the shortcut rows",
+      () => main.run(`document.querySelector(${JSON.stringify(historyKeys)}) !== null`), 15_000);
+  };
+
   // Capture Text switched off does nothing when pressed; switched on, it opens.
   const textSwitch = '[aria-label="Use shortcut for Capture text"]';
   const textSwitched = (value) => until(`the switch to be ${value}`, async () =>
@@ -371,7 +378,7 @@ try {
   pressTextShortcut();
   await sleep(3_000);
   report.shortcutOff = !(await textOverlayOpen());
-  await click(main, "Settings");
+  await openSettings();
   await main.run(`document.querySelector('${textSwitch}').click()`);
   await textSwitched("true");
   await click(main, "Capture");
@@ -384,7 +391,7 @@ try {
   await until("the text overlay to close", async () => !(await textOverlayOpen()), 15_000);
 
   // Resetting one shortcut brings back only its default.
-  await click(main, "Settings");
+  await openSettings();
   await main.run(`(() => {
     const button = document.querySelector(${JSON.stringify(historyKeys)});
     button.focus();

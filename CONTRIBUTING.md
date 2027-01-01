@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Node.js 24 and npm 11+
-- Rust 1.85+ (current toolchain is 1.100) with MSVC build tools on Windows
+- Rust 1.89+ (current toolchain is 1.100) with MSVC build tools on Windows
 - Tauri CLI is installed through the local npm dev dependency
 
 ## Setup

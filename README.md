@@ -137,7 +137,7 @@ nothing about you or your captures. Switch **Check when Owl starts** off in
 
 ## Build from source
 
-**Prerequisites:** Node.js 24, npm 11+, Rust 1.85+ with the MSVC build tools, and
+**Prerequisites:** Node.js 24, npm 11+, Rust 1.89+ with the MSVC build tools, and
 [Tauri's Windows prerequisites](https://v2.tauri.app/start/prerequisites/)
 (including WebView2).
 
