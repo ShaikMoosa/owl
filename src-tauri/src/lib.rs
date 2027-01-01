@@ -413,6 +413,7 @@ pub fn run() {
             resolve_deep_link,
             editor::open_editor,
             editor::copy_annotated,
+            editor::read_annotated_text,
             editor::save_annotated,
             editor::keep_open,
             media_ipc::transform_png,

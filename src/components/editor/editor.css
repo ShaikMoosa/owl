@@ -61,6 +61,7 @@
 .annotate-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .annotate-guide { stroke: var(--accent); stroke-dasharray: 4 3; pointer-events: none; vector-effect: non-scaling-stroke; }
 
+.annotate-text { position: absolute; z-index: 3; bottom: 16px; left: 16px; }
 .annotate-side { display: flex; flex: none; min-height: 0; }
 .annotate-layers { display: flex; flex-direction: column; gap: 4px; width: 240px; padding: 12px; overflow: auto; background: var(--sidebar); }
 .annotate-layers ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }

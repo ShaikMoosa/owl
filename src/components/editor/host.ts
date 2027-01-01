@@ -3,8 +3,8 @@ import type { Shape, VectorShape } from "../../lib/annotate";
 import type { Frame } from "../../lib/frame";
 import { drawText } from "../../lib/textBitmap";
 import type { TextBitmap } from "../../lib/textBitmap";
-import { copyAnnotated, keepEditorOpen, readCapturePng, saveAnnotated } from "../../lib/bridge";
-import type { SaveOutput } from "../../lib/bridge";
+import { copyAnnotated, keepEditorOpen, readAnnotatedText, readCapturePng, saveAnnotated } from "../../lib/bridge";
+import type { SaveOutput, TextResult } from "../../lib/bridge";
 
 export type LoadedCapture = { url: string; width: number; height: number };
 
@@ -12,6 +12,8 @@ export type LoadedCapture = { url: string; width: number; height: number };
 export type EditorHost = {
   load: (outputHash: string) => Promise<LoadedCapture>;
   copy: (outputHash: string, shapes: VectorShape[], frame?: Frame) => Promise<void>;
+  /** Read and copy the text of the picture as it would be exported. */
+  readText: (outputHash: string, shapes: VectorShape[], frame?: Frame) => Promise<TextResult>;
   save: (outputHash: string, shapes: VectorShape[], name: string, frame?: Frame, output?: SaveOutput) => Promise<string>;
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<void>;
@@ -43,6 +45,7 @@ export const tauriHost: EditorHost = {
   load,
   copy: copyAnnotated,
   save: saveAnnotated,
+  readText: readAnnotatedText,
   minimize: () => getCurrentWindow().minimize(),
   toggleMaximize: () => getCurrentWindow().toggleMaximize(),
   close: () => getCurrentWindow().close(),

@@ -144,6 +144,12 @@ export async function copyAnnotated(outputHash: string, shapes: VectorShape[], f
   return invoke<void>("copy_annotated", { outputHash, shapes, frame });
 }
 
+/** Read the capture with these shapes on it, as it would be exported, and copy what it says. */
+export async function readAnnotatedText(outputHash: string, shapes: VectorShape[], frame?: Frame): Promise<TextResult> {
+  if (!isTauriRuntime()) throw new Error("reading text requires the Owl desktop runtime");
+  return invoke<TextResult>("read_annotated_text", { outputHash, shapes, frame });
+}
+
 /** What Save as writes. `quality` (1–100) is JPEG's; PNG and WebP keep every pixel. */
 export type SaveOutput = { format: "png" | "jpeg" | "webp"; quality?: number };
 

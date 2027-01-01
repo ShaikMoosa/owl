@@ -131,6 +131,22 @@ pub async fn read_area_text(
     .await
 }
 
+/// Read the picture `png` gives, off the main thread, and copy what it says.
+pub(crate) async fn read_png_and_copy(
+    window: &WebviewWindow,
+    app: &AppHandle,
+    png: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+) -> Result<TextResult, String> {
+    let settings = advanced(&app.state::<SettingsStore>());
+    let order = app.state::<CopyOrder>().inner().clone();
+    read_and_copy(handle(window)?, order, settings, move || {
+        let still = decode_still(&png()?, OutputFormat::Png, MAX_CAPTURE_PIXELS)
+            .map_err(|error| error.to_string())?;
+        RawImage::new(still.width, still.height, still.rgba).map_err(|error| error.to_string())
+    })
+    .await
+}
+
 /// Read a capture that is already saved.
 #[tauri::command]
 pub async fn read_capture_text(
@@ -139,15 +155,7 @@ pub async fn read_capture_text(
     output_hash: String,
 ) -> Result<TextResult, String> {
     let root = blob_root(&app)?;
-    let settings = advanced(&app.state::<SettingsStore>());
-    let order = app.state::<CopyOrder>().inner().clone();
-    read_and_copy(handle(&window)?, order, settings, move || {
-        let png = read_png_blocking(root, output_hash)?;
-        let still = decode_still(&png, OutputFormat::Png, MAX_CAPTURE_PIXELS)
-            .map_err(|error| error.to_string())?;
-        RawImage::new(still.width, still.height, still.rgba).map_err(|error| error.to_string())
-    })
-    .await
+    read_png_and_copy(&window, &app, move || read_png_blocking(root, output_hash)).await
 }
 
 /// Put text the user has read, or edited, on the clipboard.

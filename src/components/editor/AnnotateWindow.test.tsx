@@ -11,6 +11,7 @@ function fakeHost(overrides: Partial<EditorHost> = {}) {
   const base = {
     load: vi.fn(async () => ({ url: "blob:capture", width: 400, height: 300 })),
     copy: vi.fn(async () => {}),
+    readText: vi.fn(async () => ({ text: "", lines: [], language: "en-GB", links: [] as string[], copyError: null })),
     save: vi.fn(async () => "C:\\Pictures\\Owl\\Overview.png"),
     minimize: vi.fn(async () => {}),
     toggleMaximize: vi.fn(async () => {}),
@@ -794,4 +795,41 @@ test("a channel value typed digit by digit is one step to undo", async () => {
   expect(await green()).toBe(255);
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(await green()).toBe(before);
+});
+
+const found = { text: "Owl words", lines: [], language: "en-GB", links: [], copyError: null };
+const copyText = () => userEvent.click(screen.getByRole("button", { name: "Copy text" }));
+
+test("Copy text reads the picture as drawn, not the capture under it", async () => {
+  const { host } = await open({ readText: vi.fn(async () => found) });
+  await userEvent.click(screen.getByRole("button", { name: "Box" }));
+  drag([20, 30], [120, 90]);
+  await copyText();
+  expect(host.readText).toHaveBeenCalledWith(hash, [expect.objectContaining({ drag_start: { x: 20, y: 30 } })], { angle: 0 });
+  expect(await screen.findByText("Text copied to clipboard")).toBeInTheDocument();
+  expect(screen.getByText("Owl words")).toBeInTheDocument();
+});
+
+test("with the text card open, Ctrl+C is for the text and Escape closes the card", async () => {
+  const { host } = await open({ readText: vi.fn(async () => found) });
+  await copyText();
+  await screen.findByText("Owl words");
+  await userEvent.keyboard("{Control>}c{/Control}");
+  expect(host.copy).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByText("Owl words")).not.toBeInTheDocument();
+});
+
+test("a change to the picture puts away text read from it before", async () => {
+  await open({ readText: vi.fn(async () => found) });
+  await copyText();
+  await screen.findByText("Owl words");
+  drag([20, 30], [120, 90]);
+  expect(screen.queryByText("Owl words")).not.toBeInTheDocument();
+});
+
+test("a failed read says why", async () => {
+  await open({ readText: vi.fn(async () => { throw "No language is installed"; }) });
+  await copyText();
+  expect(await screen.findByRole("alert")).toHaveTextContent("No language is installed");
 });
