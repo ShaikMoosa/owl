@@ -4,6 +4,7 @@ use crate::capture_service::{
 };
 use crate::delivery;
 use crate::history_commands::{Library, warn_unrecorded};
+use crate::text::CopyOrder;
 use owl_core::blob_store::BlobStore;
 use owl_core::capture_state::{CaptureAsset, CaptureMachine, RawCapture};
 use owl_core::codec::{OutputFormat, decode_still};
@@ -170,10 +171,14 @@ pub async fn copy_capture(app: AppHandle, output_hash: String) -> Result<(), Str
         .0 as isize;
     #[cfg(not(windows))]
     let owner = 0;
+    // Claimed now, so a text read still running cannot replace the picture.
+    let request = app.state::<CopyOrder>().request();
     tauri::async_runtime::spawn_blocking(move || {
         let payload = delivery::clipboard_payload(read_png_blocking(root, output_hash)?)?;
-        clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
-            .map_err(|error| error.to_string())
+        request.copy(|| {
+            clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
+                .map_err(|error| error.to_string())
+        })
     })
     .await
     .map_err(|error| format!("copy task failed: {error}"))?

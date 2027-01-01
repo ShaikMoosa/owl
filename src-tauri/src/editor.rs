@@ -3,6 +3,7 @@
 //! The stored capture is only ever read.
 use crate::capture_ipc::{blob_root, read_png_blocking};
 use crate::delivery;
+use crate::text::{CopyOrder, TextResult, read_png_and_copy};
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, decode_still, encode_still};
 use owl_core::image_compose::draw_annotations;
 use owl_core::image_transform::{Frame, apply_frame};
@@ -272,15 +273,38 @@ pub async fn copy_annotated(
         let _ = window;
         0
     };
+    // Claimed now, so a text read still running cannot replace the picture.
+    let request = app.state::<CopyOrder>().request();
     tauri::async_runtime::spawn_blocking(move || {
         let frame = frame.unwrap_or_default();
         let png = annotate_png(capture_png(held, root, output_hash)?, &shapes, &frame)?;
         let payload = delivery::clipboard_payload(png)?;
-        clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
-            .map_err(|error| error.to_string())
+        request.copy(|| {
+            clipboard::copy_image(owner, &payload.dib_v5, &payload.png)
+                .map_err(|error| error.to_string())
+        })
     })
     .await
     .map_err(|error| format!("copy task failed: {error}"))?
+}
+
+/// Read the annotated capture and copy what it says. It reads what would be
+/// exported, so words under a redaction stay unread.
+#[tauri::command]
+pub async fn read_annotated_text(
+    app: AppHandle,
+    window: WebviewWindow,
+    output_hash: String,
+    shapes: Vec<VectorShape>,
+    frame: Option<Frame>,
+) -> Result<TextResult, String> {
+    let root = blob_root(&app)?;
+    let held = app.state::<Editors>().held(&window_label(&output_hash)?);
+    read_png_and_copy(&window, &app, move || {
+        let png = capture_png(held, root, output_hash)?;
+        annotate_png(png, &shapes, &frame.unwrap_or_default())
+    })
+    .await
 }
 
 /// Save the annotated capture as a new file in Pictures/Owl and return its path.

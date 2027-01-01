@@ -1,3 +1,4 @@
+import { ScanText } from "lucide-react";
 import cloud from "../../assets/annotate/cloud.svg";
 import copy from "../../assets/annotate/copy.svg";
 import grip from "../../assets/annotate/grip.svg";
@@ -9,13 +10,14 @@ import { Unbuilt } from "./Toolbar";
 
 export type Zoom = number | "fit";
 
-export default function BottomBar({ zoom, fitPercent, onZoom, status, canCopy, onCopy, layers, onLayers }: {
+export default function BottomBar({ zoom, fitPercent, onZoom, status, canCopy, onCopy, onCopyText, layers, onLayers }: {
   zoom: Zoom;
   fitPercent: number;
   onZoom: (zoom: Zoom) => void;
   status: string;
   canCopy: boolean;
   onCopy: () => void;
+  onCopyText: () => void;
   layers: boolean;
   onLayers: () => void;
 }) {
@@ -44,6 +46,9 @@ export default function BottomBar({ zoom, fitPercent, onZoom, status, canCopy, o
         <Unbuilt name="Pin" icon={pin} />
         <button type="button" className="annotate-tool" aria-label="Copy" title="Copy (Ctrl+C)" disabled={!canCopy} onClick={onCopy}>
           <img src={copy} alt="" />
+        </button>
+        <button type="button" className="annotate-tool" aria-label="Copy text" title="Copy text" disabled={!canCopy} onClick={onCopyText}>
+          <ScanText size={16} />
         </button>
         <Unbuilt name="Upload" icon={cloud} />
       </div>

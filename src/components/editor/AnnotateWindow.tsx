@@ -11,6 +11,8 @@ import { fileStamp } from "../../lib/fileStamp";
 import { strengthName } from "../../lib/redaction";
 import { snapExtent, snapPoint, snapTargets } from "../../lib/snap";
 import type { Guide } from "../../lib/snap";
+import TextCard from "../TextCard";
+import type { Reading } from "../TextCard";
 import BottomBar from "./BottomBar";
 import { CropBar, FramePopover } from "./CropControls";
 import type { Zoom } from "./BottomBar";
@@ -119,6 +121,9 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   const [popover, setPopover] = useState<PopoverName | null>(null);
   const [dialog, setDialog] = useState<"save" | "unsaved" | null>(null);
   const [status, setStatus] = useState("");
+  // Text read from the picture, with the drawing it was read from.
+  const [reading, setReading] = useState<(Reading & { id: number; shapes: Shape[]; frame: Frame }) | null>(null);
+  const reads = useRef(0);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [zoom, setZoom] = useState<Zoom>("fit");
@@ -545,6 +550,30 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     }
   }
 
+  function copyText() {
+    const shapes = finishText();
+    const { frame } = timeline;
+    const id = ++reads.current;
+    // An answer to an earlier request is dropped.
+    const settle = (next: Reading) => {
+      if (reads.current === id) setReading({ ...next, id, shapes, frame });
+    };
+    setPopover(null);
+    setReading({ status: "reading", id, shapes, frame });
+    host.readText(outputHash, drawable(shapes), frame).then(
+      (result) => settle({ status: "done", result }),
+      (error) => settle({ status: "failed", reason: message(error) })
+    );
+  }
+
+  function closeText() {
+    reads.current += 1;
+    setReading(null);
+  }
+
+  // Words read before a change may no longer be what the picture shows.
+  const textCard = reading && reading.shapes === timeline.shapes && reading.frame === timeline.frame ? reading : null;
+
   function openSaveAs(thenClose: boolean) {
     finishText();
     closeAfterSave.current = thenClose;
@@ -622,7 +651,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
         return;
       }
       if (event.key === "Escape") {
-        if (popover) setPopover(null);
+        if (textCard) closeText();
+        else if (popover) setPopover(null);
         else if (drag) setDrag(null);
         else setSelectedId(null);
         return;
@@ -632,7 +662,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       if (command && (key === "z" || key === "y")) gesture.current = null;
       if (command && key === "z" && !event.shiftKey) setTimeline(undo);
       else if (command && (key === "y" || (key === "z" && event.shiftKey))) setTimeline(redo);
-      else if (command && key === "c" && !window.getSelection()?.toString()) void copy();
+      // With the text card open, Ctrl+C is the card's.
+      else if (command && key === "c" && !textCard && !window.getSelection()?.toString()) void copy();
       else if (command && key === "s") openSaveAs(false);
       else if (adjusting || drag || !target || !editKey(event, target)) return;
       event.preventDefault();
@@ -836,6 +867,11 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             />
           </div>
         )}
+        {textCard && (
+          <div className="annotate-text" inert={modal}>
+            <TextCard key={textCard.id} reading={textCard} onClose={closeText} />
+          </div>
+        )}
         {dialog === "save" && (
           <SaveAsDialog
             defaultName={defaultName}
@@ -862,6 +898,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
           status={status}
           canCopy={capture !== null}
           onCopy={() => void copy()}
+          onCopyText={copyText}
           layers={layers}
           onLayers={() => setLayers((shown) => !shown)}
         />

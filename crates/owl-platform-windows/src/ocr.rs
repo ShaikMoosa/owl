@@ -6,6 +6,16 @@ use owl_core::ocr::{EngineText, OcrError, TextRecognizer};
 
 pub struct WindowsOcr;
 
+impl WindowsOcr {
+    /// The language tags that can be read on this computer.
+    pub fn installed_languages() -> Vec<String> {
+        #[cfg(windows)]
+        return imp::languages();
+        #[cfg(not(windows))]
+        Vec::new()
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{EngineText, OcrError, RawImage};
@@ -25,17 +35,25 @@ mod imp {
     }
 
     /// The language tags Windows can read here.
+    pub fn languages() -> Vec<String> {
+        OcrEngine::AvailableRecognizerLanguages()
+            .map(|languages| {
+                languages
+                    .into_iter()
+                    .filter_map(|language| language.LanguageTag().ok())
+                    .map(|tag| tag.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// [`languages`] as an error message says them.
     fn installed() -> String {
-        let tags = OcrEngine::AvailableRecognizerLanguages().map(|languages| {
-            languages
-                .into_iter()
-                .filter_map(|language| language.LanguageTag().ok())
-                .map(|tag| tag.to_string())
-                .collect::<Vec<_>>()
-        });
-        match tags {
-            Ok(tags) if !tags.is_empty() => tags.join(", "),
-            _ => "none".into(),
+        let tags = languages();
+        if tags.is_empty() {
+            "none".into()
+        } else {
+            tags.join(", ")
         }
     }
 

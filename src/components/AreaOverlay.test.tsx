@@ -26,7 +26,7 @@ const found = (text: string, extra: Partial<TextResult> = {}): TextResult => ({
 });
 
 /** A 1920×1080 display shown at 150%, so 1280×720 CSS pixels. */
-async function open(mode?: "text") {
+async function open(mode?: "text" | "all") {
   vi.mocked(areaBackdrop).mockResolvedValueOnce(new ArrayBuffer(8));
   const view = render(<AreaOverlay mode={mode} />);
   const image = await waitFor(() => {
@@ -244,5 +244,74 @@ describe("AreaOverlay reading text", () => {
     key("Enter");
     expect(readAreaText).toHaveBeenCalledWith({ x: 480, y: 270, width: 960, height: 540 });
     expect(await screen.findByText("Text copied to clipboard")).toBeInTheDocument();
+  });
+});
+
+describe("AreaOverlay All-In-One bar", () => {
+  beforeEach(() => {
+    vi.mocked(finishAreaCapture).mockReset();
+    vi.mocked(readAreaText).mockReset().mockResolvedValue(found("Owl"));
+    URL.createObjectURL = vi.fn(() => "blob:test");
+    URL.revokeObjectURL = vi.fn();
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray([47, 107, 242, 255]) })
+    })) as unknown as HTMLCanvasElement["getContext"];
+  });
+
+  const mode = (name: string) => screen.getByRole("button", { name });
+  const click = (name: string) => {
+    fireEvent.pointerDown(mode(name), at(0, 0));
+    fireEvent.click(mode(name), { detail: 1 });
+  };
+
+  it("offers the design's modes, with those this build lacks switched off", async () => {
+    await open("all");
+    const bar = screen.getByRole("group", { name: "Capture modes" });
+    expect([...bar.querySelectorAll("button")].map((button) => button.textContent))
+      .toEqual(["Area", "Fullscreen", "Window", "Scrolling", "Timer", "Text", "Record"]);
+    expect(mode("Area")).toHaveAttribute("aria-pressed", "true");
+    for (const name of ["Window", "Scrolling", "Timer", "Record"]) expect(mode(name)).toBeDisabled();
+  });
+
+  it("is not shown by a plain area capture", async () => {
+    await open();
+    expect(screen.queryByRole("group", { name: "Capture modes" })).not.toBeInTheDocument();
+  });
+
+  it("keeps an area chosen by dragging, and Enter captures it", async () => {
+    await open("all");
+    drag([100, 100], [300, 200]);
+    key("Enter");
+    expect(vi.mocked(finishAreaCapture).mock.calls).toEqual([[{ x: 150, y: 150, width: 300, height: 150 }]]);
+  });
+
+  it("captures the whole display without making it the previous area", async () => {
+    await open("all");
+    drag([100, 100], [300, 200]);
+    click("Fullscreen");
+    expect(vi.mocked(finishAreaCapture).mock.calls).toEqual([[{ x: 0, y: 0, width: 1920, height: 1080 }, false]]);
+  });
+
+  it("reads the chosen area when Text is picked", async () => {
+    await open("all");
+    drag([100, 100], [300, 200]);
+    click("Text");
+    expect(readAreaText).toHaveBeenCalledWith({ x: 150, y: 150, width: 300, height: 150 });
+    expect(await screen.findByText("Text copied to clipboard")).toBeInTheDocument();
+    expect(finishAreaCapture).not.toHaveBeenCalled();
+  });
+
+  it("reads on release after Text is picked first, and goes back to Area", async () => {
+    await open("all");
+    click("Text");
+    expect(mode("Text")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Select the text to copy")).toBeInTheDocument();
+    click("Area");
+    drag([100, 100], [300, 200]);
+    expect(readAreaText).not.toHaveBeenCalled();
+    click("Text");
+    expect(readAreaText).toHaveBeenCalledTimes(1);
   });
 });

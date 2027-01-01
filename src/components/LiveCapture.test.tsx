@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
-import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture, capturePreviousArea, openEditor, beginTextCapture, readCaptureText } from "../lib/bridge";
+import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture, capturePreviousArea, openEditor, beginTextCapture, readCaptureText, beginAllInOne } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), capturePreviousArea: vi.fn(), openEditor: vi.fn(), beginTextCapture: vi.fn(), readCaptureText: vi.fn(), copyText: vi.fn(), showWindow: vi.fn(async () => {}) }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), beginAllInOne: vi.fn(async () => {}), capturePreviousArea: vi.fn(), openEditor: vi.fn(), beginTextCapture: vi.fn(), readCaptureText: vi.fn(), copyText: vi.fn(), showWindow: vi.fn(async () => {}) }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -250,5 +250,21 @@ describe("LiveCapture previous area", () => {
     expect(readCaptureText).toHaveBeenCalledWith("out");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByText("Text copied to clipboard")).not.toBeInTheDocument();
+  });
+});
+
+describe("LiveCapture All-In-One", () => {
+  it("opens the overlay with the mode bar when it is asked for", async () => {
+    let ask: (id: string) => void = () => {};
+    const subscribe = vi.fn(async (handler: (id: string) => void) => {
+      ask = handler;
+      return () => {};
+    });
+    const onRequested = vi.fn();
+    render(<LiveCapture subscribe={subscribe} onRequested={onRequested} />);
+    await waitFor(() => expect(subscribe).toHaveBeenCalled());
+    act(() => ask("capture.all_in_one"));
+    expect(beginAllInOne).toHaveBeenCalledWith(false, false);
+    expect(onRequested).toHaveBeenCalled();
   });
 });

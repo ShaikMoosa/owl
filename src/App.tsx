@@ -12,6 +12,7 @@ import { EVERYTHING } from "./lib/historyFilter";
 import LiveCapture from "./components/LiveCapture";
 import ShortcutSettings from "./components/ShortcutSettings";
 import OpenImage from "./components/OpenImage";
+import TextSettings from "./components/TextSettings";
 import { onAction, showWindow } from "./lib/bridge";
 import type { CaptureMode } from "./components/LiveCapture";
 
@@ -113,7 +114,12 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
         {view === "history" && (
           <HistoryView pinnedOnly={pinnedOnly} onPinnedOnly={setPinnedOnly} filter={historyFilter} onFilter={setHistoryFilter} />
         )}
-        {view === "settings" && <ShortcutSettings />}
+        {view === "settings" && (
+          <div className="flex flex-col gap-6">
+            <ShortcutSettings />
+            <TextSettings />
+          </div>
+        )}
         {/* Stays mounted so the shortcut works from any view. */}
         <div hidden={view !== "capture"}>
           <div className="mx-auto flex max-w-5xl flex-col gap-4">

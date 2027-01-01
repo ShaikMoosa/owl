@@ -113,3 +113,12 @@ fn a_language_windows_lacks_is_named() {
         "{error}"
     );
 }
+
+#[test]
+fn the_languages_windows_can_read_are_listed() {
+    let languages = WindowsOcr::installed_languages();
+    assert!(
+        languages.iter().any(|tag| tag.starts_with("en-")),
+        "{languages:?}"
+    );
+}

@@ -265,6 +265,7 @@ mod tests {
         assert_eq!(
             listed,
             [
+                ("Screenshots", "capture.all_in_one"),
                 ("Screenshots", "capture.area"),
                 ("Screenshots", "capture.previous_area"),
                 ("Screenshots", "capture.fullscreen"),

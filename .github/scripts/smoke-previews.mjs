@@ -1,13 +1,13 @@
 // Smoke test for a built Owl: image previews, the Annotate editor, opening an
-// image, reading text and changing a shortcut. `tauri dev` does not apply the
+// image, reading text, the settings and the All-In-One bar. `tauri dev` does not apply the
 // production CSP or the editor window's permissions as users get them, so only a
 // built app shows it.
 //
 //   node .github/scripts/smoke-previews.mjs target/release/owl-desktop.exe
 //
 // For CI runners: it takes real captures and adds them to the app's history,
-// replaces the clipboard, saves a PNG to Pictures/Owl, presses a system-wide
-// shortcut and puts the default shortcuts back.
+// replaces the clipboard, saves a PNG to Pictures/Owl, presses system-wide
+// shortcuts, and changes settings before putting them back.
 // It prints image sizes, payload types and CSP violations, never pixels, nor text
 // read from the screen: only whether the words it put there were found.
 //
@@ -131,6 +131,7 @@ let main;
 let overlay;
 let editor;
 let textOverlay;
+let modeOverlay;
 const editorLogs = [];
 try {
   main = await attach(await until("main window", async () =>
@@ -360,6 +361,21 @@ try {
     .catch(() => {}); // the overlay closes itself
   report.textOverlayClosed = await until("the text overlay to close",
     async () => !(await targets()).some((t) => t.url.includes("#area-text")), 15_000);
+  // Copy text in the editor reads the picture as drawn: a box over the words
+  // must leave nothing to read.
+  setClipboard();
+  await press('[aria-label="Copy text"]');
+  report.editorText = { ...await textRead(editor), copied: clipboardHasWords() };
+  await press('[aria-label="Filled box"]');
+  await draw(0.01, 0.99);
+  await until("the box over the words", () => editor.run(`document.querySelectorAll("[data-shape]").length === 1`));
+  setClipboard();
+  await press('[aria-label="Copy text"]');
+  report.coveredText = { ...await textRead(editor), copied: clipboardHasWords() };
+  // Undone, so closing asks nothing.
+  await editor.send("Input.dispatchKeyEvent",
+    { type: "rawKeyDown", modifiers: 2, key: "z", code: "KeyZ", windowsVirtualKeyCode: 90 });
+  await until("the box to be undone", () => editor.run(`document.querySelectorAll("[data-shape]").length === 0`));
   editorLogs.push(...editor.log);
   await press('[aria-label="Close"]');
   await until("the opened image's editor to close", async () => !(await editorTarget()), 15_000);
@@ -396,6 +412,42 @@ try {
   await click(main, "Restore defaults");
   report.shortcutRestored = await until("the default shortcuts",
     async () => (await label(historyKeys)) === "Record shortcut", 15_000).catch(() => false);
+
+  // A text setting is still changed after the page is left and read again.
+  const detect = '[role="switch"][aria-label="Detect links"]';
+  const detects = () => main.run(`document.querySelector('${detect}')?.getAttribute("aria-checked")`);
+  const toggleDetect = () => main.run(`document.querySelector('${detect}').click()`);
+  const becomes = (value) => until(`Detect links to be ${value}`, async () => (await detects()) === value, 15_000)
+    .catch(() => false);
+  report.textLanguages = await until("the text settings", () => main.run(
+    `[...document.querySelectorAll('select[aria-label="Language"] option')].map((o) => o.value).join(" ")`));
+  await toggleDetect();
+  await becomes("false");
+  await click(main, "Capture");
+  await click(main, "Settings");
+  report.textSettingKept = await becomes("false");
+  await toggleDetect();
+  report.textSettingRestored = await becomes("true");
+
+  // All-In-One by its real shortcut: the bar, then Fullscreen from it.
+  await click(main, "Capture");
+  // Ctrl, Shift, 1.
+  pressSystemWide(0x11, 0x10, 0x31);
+  modeOverlay = await attach(await until("All-In-One overlay", async () =>
+    (await targets()).find((t) => t.url.includes("#area-all")), 30_000));
+  await settled(modeOverlay, '[role="application"] img');
+  const display = await modeOverlay.run(`(() => {
+    const image = document.querySelector('[role="application"] img');
+    return image.naturalWidth + " × " + image.naturalHeight;
+  })()`);
+  report.modeBar = await modeOverlay.run(`[...document.querySelectorAll('[aria-label="Capture modes"] button')]
+    .map((b) => b.textContent + (b.disabled ? " (off)" : "")).join(", ")`);
+  await modeOverlay.run(`[...document.querySelectorAll('[aria-label="Capture modes"] button')]
+    .find((b) => b.textContent === "Fullscreen").click()`).catch(() => {}); // the overlay closes
+  report.modeBarCapture = await captureStatus(/^(Captured the selected area|Capture failed)/);
+  report.modeBarSize = await until("the capture's size", () => main.run(
+    `document.body.innerText.includes(${JSON.stringify("Saved locally · " + display)})`), 15_000)
+    .catch(() => false);
 
   // 10. Delete the capture while an editor is on it, fit the narrowest window,
   // then close Owl's window: Owl must end with the last editor, not before.
@@ -447,6 +499,7 @@ try {
 } finally {
   report.cspViolations ??= main ? await main.run("window.__violations").catch(() => null) : null;
   report.console = [...new Set([...(main?.log ?? []), ...(overlay?.log ?? []), ...(textOverlay?.log ?? []),
+    ...(modeOverlay?.log ?? []),
     ...editorLogs, ...(editor?.log ?? [])])]
     .map((text) => text.slice(0, 200));
   report.appExitCode = child.exitCode;
@@ -481,6 +534,16 @@ for (const name of ["captureText", "areaText"]) {
 }
 if (!report.textOverlayClosed) failed.push("textOverlayClosed");
 if (report.areaShortcut !== "Ctrl + Shift + 4") failed.push("areaShortcut");
+if (report.editorText?.title !== "Text copied to clipboard" || !report.editorText.found || !report.editorText.copied) {
+  failed.push("editorText");
+}
+if (report.coveredText?.title !== "No text found" || report.coveredText.copied) failed.push("coveredText");
+if (!report.textLanguages?.startsWith("auto ")) failed.push("textLanguages");
+if (!report.textSettingKept || !report.textSettingRestored) failed.push("textSetting");
+if (report.modeBar !== "Area, Fullscreen, Window (off), Scrolling (off), Timer (off), Text, Record (off)") {
+  failed.push("modeBar");
+}
+if (!report.modeBarCapture?.startsWith("Captured the selected area") || !report.modeBarSize) failed.push("modeBarCapture");
 if (report.shortcutRecorded !== "Ctrl + Alt + Win + F9" || report.shortcutAlert !== "") failed.push("shortcutRecorded");
 if (!report.shortcutOpenedHistory) failed.push("shortcutOpenedHistory");
 if (!report.shortcutRestored) failed.push("shortcutRestored");
@@ -493,7 +556,7 @@ if (failed.length) {
   console.log(readFileSync(stderrFile, "utf8"));
   console.error(`FAILED: ${failed.join(", ")}`);
 } else {
-  console.log("All previews loaded; the editor, text reading and shortcuts work.");
+  console.log("All previews loaded; the editor, text reading, settings and All-In-One work.");
 }
 // Open debugger sockets would keep Node alive.
 process.exit(failed.length ? 1 : 0);

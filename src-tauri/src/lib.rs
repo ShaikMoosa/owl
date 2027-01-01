@@ -260,7 +260,8 @@ fn handle_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
 fn in_this_build(id: &str) -> bool {
     matches!(
         id,
-        "capture.area"
+        "capture.all_in_one"
+            | "capture.area"
             | "capture.previous_area"
             | "capture.fullscreen"
             | "capture.text"
@@ -385,9 +386,12 @@ pub fn run() {
             area::begin_area_capture,
             area::capture_previous_area,
             area::begin_text_capture,
+            area::begin_all_in_one,
             text::read_area_text,
             text::read_capture_text,
             text::copy_text,
+            text::text_settings,
+            text::set_text_settings,
             area::area_notice,
             area::area_backdrop,
             area::finish_area_capture,
@@ -413,6 +417,7 @@ pub fn run() {
             resolve_deep_link,
             editor::open_editor,
             editor::copy_annotated,
+            editor::read_annotated_text,
             editor::save_annotated,
             editor::keep_open,
             media_ipc::transform_png,
@@ -490,6 +495,7 @@ mod tests {
         assert_eq!(
             working,
             [
+                "capture.all_in_one",
                 "capture.area",
                 "capture.previous_area",
                 "capture.fullscreen",
@@ -534,7 +540,12 @@ mod tests {
             .collect();
         assert_eq!(
             claimed,
-            ["capture.area", "capture.fullscreen", "capture.text"]
+            [
+                "capture.all_in_one",
+                "capture.area",
+                "capture.fullscreen",
+                "capture.text"
+            ]
         );
     }
 

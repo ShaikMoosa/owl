@@ -144,6 +144,12 @@ export async function copyAnnotated(outputHash: string, shapes: VectorShape[], f
   return invoke<void>("copy_annotated", { outputHash, shapes, frame });
 }
 
+/** Read the capture with these shapes on it, as it would be exported, and copy what it says. */
+export async function readAnnotatedText(outputHash: string, shapes: VectorShape[], frame?: Frame): Promise<TextResult> {
+  if (!isTauriRuntime()) throw new Error("reading text requires the Owl desktop runtime");
+  return invoke<TextResult>("read_annotated_text", { outputHash, shapes, frame });
+}
+
 /** What Save as writes. `quality` (1–100) is JPEG's; PNG and WebP keep every pixel. */
 export type SaveOutput = { format: "png" | "jpeg" | "webp"; quality?: number };
 
@@ -180,9 +186,12 @@ export async function areaBackdrop(): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("area_backdrop");
 }
 
-/** Close the overlay; `null` cancels without capturing. */
-export async function finishAreaCapture(selection: Selection | null): Promise<void> {
-  return invoke<void>("finish_area_capture", { selection });
+/**
+ * Close the overlay; `null` cancels without capturing. `remember` keeps the
+ * selection for Capture previous area.
+ */
+export async function finishAreaCapture(selection: Selection | null, remember = true): Promise<void> {
+  return invoke<void>("finish_area_capture", { selection, remember });
 }
 
 export type TextLine = { text: string; bounds: Selection; confidence: number | null };
@@ -193,6 +202,12 @@ export type TextResult = {
   links: string[];
   copyError: string | null;
 };
+
+/** Freeze the display and open the overlay with the All-In-One mode bar. */
+export async function beginAllInOne(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("capture requires the Owl desktop runtime");
+  return invoke<void>("begin_all_in_one", { includeCursor, hideDesktopIcons });
+}
 
 /** Freeze the display and choose an area whose text is to be copied. */
 export async function beginTextCapture(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
@@ -295,6 +310,26 @@ export async function setShortcut(actionId: string, accelerator: string | null, 
 /** One action back to its default, or all of them for `null`. */
 export async function resetShortcuts(actionId: string | null): Promise<ShortcutRow[]> {
   return invoke<ShortcutRow[]>("reset_shortcuts", { actionId });
+}
+
+/** How text is read: `language` is "auto" or one of `languages`. */
+export type TextOptions = {
+  language: string;
+  /** The languages Windows can read here. */
+  languages: string[];
+  keepLineBreaks: boolean;
+  detectLinks: boolean;
+};
+export type TextOptionsChange = Partial<Omit<TextOptions, "languages">>;
+
+export async function loadTextSettings(): Promise<TextOptions | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<TextOptions>("text_settings");
+}
+
+/** Change only the settings named, and resolve to all of them as saved. */
+export async function saveTextSettings(change: TextOptionsChange): Promise<TextOptions> {
+  return invoke<TextOptions>("set_text_settings", { change });
 }
 
 /** While recording, Owl lets go of its own shortcuts so they reach the page. */

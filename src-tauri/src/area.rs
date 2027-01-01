@@ -41,6 +41,8 @@ struct Frozen {
 enum Purpose {
     Capture,
     Text,
+    /// The overlay with the mode bar, for either.
+    AllInOne,
 }
 
 /// The frozen display while the overlay is open.
@@ -52,6 +54,8 @@ pub struct AreaSession {
     starting: AtomicBool,
     /// Owl was not on screen when text was asked for, so it stays that way.
     stay_hidden: AtomicBool,
+    /// Owl was not on screen when the overlay was asked for.
+    was_hidden: AtomicBool,
 }
 
 /// Held while an overlay is being opened; released on drop.
@@ -75,6 +79,18 @@ impl AreaSession {
         let frozen = self.frozen.lock().map_err(|_| "area state unavailable")?;
         let frozen = frozen.as_ref().ok_or("no area capture is in progress")?;
         crop(&frozen.image, selection)
+    }
+
+    /// Text is being read from this overlay: a hidden Owl stays hidden.
+    pub fn reading_text(&self) {
+        if self.was_hidden.load(Ordering::SeqCst) {
+            self.stay_hidden.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// A capture is on its way, which Owl comes back to show.
+    fn keeping_a_capture(&self) {
+        self.stay_hidden.store(false, Ordering::SeqCst);
     }
 
     fn bring_back(&self, app: &AppHandle) {
@@ -260,6 +276,7 @@ async fn select_area(
     let on_screen = app
         .get_webview_window("main")
         .is_some_and(|window| window.is_visible().unwrap_or(true));
+    session.was_hidden.store(!on_screen, Ordering::SeqCst);
     session
         .stay_hidden
         .store(purpose == Purpose::Text && !on_screen, Ordering::SeqCst);
@@ -335,6 +352,24 @@ pub async fn begin_text_capture(
     select_area(&app, options, None, Purpose::Text).await
 }
 
+/// Open the overlay with the All-In-One mode bar.
+#[tauri::command]
+pub async fn begin_all_in_one(
+    app: AppHandle,
+    include_cursor: Option<bool>,
+    hide_desktop_icons: Option<bool>,
+) -> Result<(), String> {
+    let session = app.state::<AreaSession>();
+    let Some(_claim) = session.claim_start() else {
+        return Ok(());
+    };
+    if app.get_webview_window(AREA_WINDOW).is_some() {
+        return Ok(());
+    }
+    let options = capture_options(include_cursor, hide_desktop_icons);
+    select_area(&app, options, None, Purpose::AllInOne).await
+}
+
 /// Capture the last chosen area again, or open the overlay if it cannot be.
 #[tauri::command]
 pub async fn capture_previous_area(
@@ -376,6 +411,7 @@ fn open_overlay(
     let page = match purpose {
         Purpose::Capture => "index.html#area",
         Purpose::Text => "index.html#area-text",
+        Purpose::AllInOne => "index.html#area-all",
     };
     let window = WebviewWindowBuilder::new(app, AREA_WINDOW, WebviewUrl::App(page.into()))
         .title("Owl area selection")
@@ -438,10 +474,12 @@ pub(crate) fn publish_selection(
 }
 
 /// Close the overlay. With a selection, publish it and tell the main window.
+/// `remember: false` leaves "Capture previous area" as it was.
 #[tauri::command]
 pub async fn finish_area_capture(
     app: AppHandle,
     selection: Option<Selection>,
+    remember: Option<bool>,
 ) -> Result<(), String> {
     let session = app.state::<AreaSession>();
     let frozen = session
@@ -451,6 +489,9 @@ pub async fn finish_area_capture(
         .take();
     if let Some(window) = app.get_webview_window(AREA_WINDOW) {
         let _ = window.destroy();
+    }
+    if selection.is_some() {
+        session.keeping_a_capture();
     }
     session.bring_back(&app);
     let (Some(Frozen { monitor, image }), Some(selection)) = (frozen, selection) else {
@@ -463,7 +504,7 @@ pub async fn finish_area_capture(
         height: cut.height,
         ..selection
     });
-    if let Ok(chosen) = chosen {
+    if let Some(chosen) = chosen.ok().filter(|_| remember.unwrap_or(true)) {
         if let Err(error) =
             area_file(&app).and_then(|path| save_area(&path, &saved_area(&monitor, chosen)))
         {
@@ -641,6 +682,19 @@ mod tests {
         let path = dir.path().join("previous-area.json");
         std::fs::write(&path, b"{not json").unwrap();
         assert_eq!(load_area(&path), None);
+    }
+
+    #[test]
+    fn text_read_from_the_bar_keeps_a_hidden_owl_hidden_until_there_is_a_capture() {
+        let session = AreaSession::default();
+        let hidden = || session.stay_hidden.load(Ordering::SeqCst);
+        session.reading_text();
+        assert!(!hidden(), "Owl was on screen");
+        session.was_hidden.store(true, Ordering::SeqCst);
+        session.reading_text();
+        assert!(hidden());
+        session.keeping_a_capture();
+        assert!(!hidden(), "a capture is shown in Owl");
     }
 
     #[test]
