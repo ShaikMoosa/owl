@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import snapshot from "../../contracts/actions.golden.json";
 import type { ActionDescriptor, ActionSnapshot } from "../contracts/actionTypes";
-import type { VectorShape } from "./annotate";
+import type { VectorShape, Scene } from "./annotate";
 
 const browserSnapshot = snapshot as ActionSnapshot;
 
@@ -183,6 +183,64 @@ export async function saveAnnotated(
   return invoke<string>("save_annotated", { outputHash, shapes, name, frame, ...output });
 }
 
+/** What an editor window starts with. */
+export type EditorSession = {
+  outputHash: string | null;
+  /** The project's name, if the window is working on one. */
+  name: string | null;
+  scene: Scene | null;
+  zoom: number | null;
+  /** What it starts with is in no file. */
+  unsaved: boolean;
+  /** Save can write to a project file without asking for a name. */
+  hasFile: boolean;
+  /** The project's original image is gone. */
+  missing: boolean;
+  /** Why there is nothing to show. */
+  error: string | null;
+  /** Names of recent projects, for the empty editor. */
+  recent: string[];
+};
+
+export async function editorSession(): Promise<EditorSession> {
+  if (!isTauriRuntime()) throw new Error("editing requires the Owl desktop runtime");
+  return invoke<EditorSession>("editor_session");
+}
+
+/**
+ * Save the drawing as a project: a new file called `name`, or without a name
+ * the file this window already has. Resolves to the file's path.
+ */
+export async function saveProject(
+  scene: Scene, zoom: number | undefined, drawn: VectorShape[], name?: string
+): Promise<string> {
+  if (!isTauriRuntime()) throw new Error("save requires the Owl desktop runtime");
+  return invoke<string>("save_project", { scene, zoom, drawn, name });
+}
+
+/** The flattened picture of a project whose original is missing. */
+export async function projectPreview(): Promise<ArrayBuffer> {
+  if (!isTauriRuntime()) throw new Error("previews require the Owl desktop runtime");
+  return invoke<ArrayBuffer>("project_preview");
+}
+
+/** Give a project its original back; only the identical picture is accepted. */
+export async function locateOriginal(bytes: ArrayBuffer): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("opening files requires the Owl desktop runtime");
+  return invoke<void>("locate_original", bytes);
+}
+
+export async function openRecentProject(index: number): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("opening projects requires the Owl desktop runtime");
+  return invoke<void>("open_recent", { index });
+}
+
+/** Choose an area from an empty editor, and annotate what is captured. */
+export async function captureForEditor(): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("area capture requires the Owl desktop runtime");
+  return invoke<void>("capture_for_editor");
+}
+
 /** A rectangle in the frozen image's physical pixels. */
 export type Selection = { x: number; y: number; width: number; height: number };
 
@@ -251,10 +309,11 @@ export async function copyText(text: string): Promise<void> {
   return invoke<void>("copy_text", { text });
 }
 
-/** Bring an image file into Owl, so it can be annotated like a capture. */
-export async function importImage(bytes: ArrayBuffer): Promise<CaptureAsset> {
-  if (!isTauriRuntime()) throw new Error("opening images requires the Owl desktop runtime");
-  return invoke<CaptureAsset>("import_image", bytes);
+/** Open a picture or a project the user chose, dropped or pasted, in Annotate. */
+export async function openFile(bytes: ArrayBuffer, name: string): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("opening files requires the Owl desktop runtime");
+  // Headers carry plain ASCII, so the name is encoded.
+  return invoke<void>("open_file", bytes, { headers: { "x-owl-name": encodeURIComponent(name) } });
 }
 
 /** Bring the Owl window forward. */

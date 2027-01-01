@@ -207,10 +207,10 @@ fn open_projects(app: &AppHandle, args: &[String], cwd: &Path) {
         let app = app.clone();
         // A window cannot be built while the event that asked is being handled.
         tauri::async_runtime::spawn(async move {
-            if let Err(error) = editor::open_project_path(&app, &path) {
+            let opened = editor::open_project_path(&app, &path)
+                .or_else(|error| editor::open_failed(&app, error));
+            if let Err(error) = opened {
                 eprintln!("OWL_PROJECT_WARNING {error}");
-                show_main(&app);
-                let _ = app.emit("owl://project-failed", error);
             }
         });
     }
@@ -425,7 +425,6 @@ pub fn run() {
             capture_ipc::retry_capture,
             capture_ipc::copy_capture,
             capture_ipc::save_capture,
-            capture_ipc::import_image,
             area::begin_area_capture,
             area::capture_previous_area,
             area::begin_text_capture,

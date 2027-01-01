@@ -17,7 +17,7 @@ import BottomBar from "./BottomBar";
 import { CropBar, FramePopover } from "./CropControls";
 import type { Zoom } from "./BottomBar";
 import { SaveAsDialog, UnsavedDialog } from "./Dialogs";
-import type { SaveOutput } from "../../lib/bridge";
+import type { SaveAsOutput } from "./Dialogs";
 import { tauriHost } from "./host";
 import type { EditorHost, LoadedCapture } from "./host";
 import LayersPanel from "./LayersPanel";
@@ -28,6 +28,8 @@ import type { Modifiers } from "./Stage";
 import TextEntry from "./TextEntry";
 import Toolbar from "./Toolbar";
 import type { PopoverName } from "./Toolbar";
+import { useProject } from "./useProject";
+import type { Start } from "./useProject";
 import "./editor.css";
 
 const STYLE_KEY = "owl.annotate.style";
@@ -105,12 +107,21 @@ const NUDGES: Record<string, [number, number]> = {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** The first number no shape of an opened drawing has taken. */
+const after = (shapes: Shape[]) =>
+  1 + Math.max(0, ...shapes.map((shape) => Number(/^s(\d+)$/.exec(shape.id)?.[1] ?? 0)));
+
 /** The Annotate window (Figma page 03): one stored capture and shapes over it. */
-export default function AnnotateWindow({ outputHash, host = tauriHost }: { outputHash: string; host?: EditorHost }) {
+export default function AnnotateWindow({ outputHash, host = tauriHost, start }: {
+  outputHash: string;
+  host?: EditorHost;
+  /** What the window opens with: a project's drawing, or a recovered one. */
+  start?: Start;
+}) {
   const [capture, setCapture] = useState<LoadedCapture | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [timeline, setTimeline] = useState(emptyTimeline);
-  const [saved, setSaved] = useState<{ shapes: Shape[]; frame: Frame }>({ shapes: [], frame: NO_FRAME });
+  const [timeline, setTimeline] = useState(() => ({ ...emptyTimeline, ...start?.scene }));
+  const project = useProject(host, start);
   const [cropping, setCropping] = useState<Cropping | null>(null);
   // A turn or size being tried, before it is applied.
   const [framing, setFraming] = useState<Frame | null>(null);
@@ -126,14 +137,14 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   const reads = useRef(0);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [zoom, setZoom] = useState<Zoom>("fit");
+  const [zoom, setZoom] = useState<Zoom>(start?.zoom ?? "fit");
   const [layers, setLayers] = useState(false);
   const [room, setRoom] = useState({ width: 0, height: 0 });
-  const nextId = useRef(1);
+  const nextId = useRef(after(timeline.shapes));
   // Set while one slider or picker movement is still changing the same shape.
   const gesture = useRef<string | null>(null);
   const closeAfterSave = useRef(false);
-  const [defaultName, setDefaultName] = useState("");
+  const [asking, setAsking] = useState<{ name: string; format: SaveAsOutput["format"] }>({ name: "", format: "png" });
 
   const [recent, setRecent] = useState(loadRecent);
   // The text being typed; it joins the drawing when the field is left.
@@ -577,21 +588,50 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   function openSaveAs(thenClose: boolean) {
     finishText();
     closeAfterSave.current = thenClose;
-    setDefaultName(`Owl ${fileStamp(new Date()).join(" ")}`);
+    setAsking({
+      name: project.name ?? `Owl ${fileStamp(new Date()).join(" ")}`,
+      format: project.name === null ? "png" : "owl"
+    });
     setSaveError(null);
     setPopover(null);
     setDialog("save");
   }
 
-  async function save(name: string, output: SaveOutput) {
+  const writeProject = (kept: Shape[], name?: string) => project.write(
+    { shapes: kept, frame: timeline.frame }, zoom === "fit" ? undefined : zoom, drawable(kept), name
+  );
+
+  /** Save over the project's file, which needs no questions. */
+  async function saveInPlace(thenClose: boolean) {
+    const kept = finishText();
+    setPopover(null);
+    try {
+      setStatus(`Saved to ${await writeProject(kept)}`);
+      setDialog(null);
+      if (thenClose) await host.destroy();
+    } catch (error) {
+      setDialog(null);
+      setStatus(`Save failed: ${message(error)}`);
+      void host.keepOpen();
+    }
+  }
+
+  async function save(name: string, output: SaveAsOutput) {
     const { shapes: kept, frame } = timeline;
     setSaving(true);
     try {
-      const path = await host.save(outputHash, drawable(kept), name, frame, output);
-      setSaved({ shapes: kept, frame });
-      setStatus(`Saved to ${path}`);
+      let path: string;
+      // A picture of a project leaves the project itself unsaved.
+      let keeps = true;
+      if (output.format === "owl") path = await writeProject(kept, name);
+      else {
+        path = await host.save(outputHash, drawable(kept), name, frame, output);
+        keeps = project.exported({ shapes: kept, frame });
+      }
+      setStatus(keeps ? `Saved to ${path}` : `Saved to ${path}. The project has not been saved.`);
       setDialog(null);
-      if (closeAfterSave.current) await host.destroy();
+      if (closeAfterSave.current && keeps) await host.destroy();
+      else if (closeAfterSave.current) void host.keepOpen();
     } catch (error) {
       setSaveError(`Save failed: ${message(error)}`);
     } finally {
@@ -664,7 +704,10 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
       else if (command && (key === "y" || (key === "z" && event.shiftKey))) setTimeline(redo);
       // With the text card open, Ctrl+C is the card's.
       else if (command && key === "c" && !textCard && !window.getSelection()?.toString()) void copy();
-      else if (command && key === "s") openSaveAs(false);
+      else if (command && key === "s") {
+        if (project.hasFile && !event.shiftKey) void saveInPlace(false);
+        else openSaveAs(false);
+      }
       else if (adjusting || drag || !target || !editKey(event, target)) return;
       event.preventDefault();
     };
@@ -672,7 +715,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
   useEffect(() => {
     closeAsked.current = () => {
       const now = finishText();
-      if (same([now, timeline.frame], [saved.shapes, saved.frame])) return false;
+      if (!project.changed({ shapes: now, frame: timeline.frame })) return false;
       setPopover(null);
       setDialog("unsaved");
       return true;
@@ -684,7 +727,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  const added = timeline.shapes.filter((shape) => !saved.shapes.some((old) => old.id === shape.id)).length;
+  const added = timeline.shapes.filter((shape) => !project.saved?.shapes.some((old) => old.id === shape.id)).length;
   const modal = dialog !== null;
 
   const sizeName = kind === "text" ? "Size" : kind === "redact" ? "Strength" : kind === "spotlight" ? "Dim" : "Width";
@@ -771,6 +814,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             )
           }}
           onSaveAs={() => { if (capture) openSaveAs(false); }}
+          unsaved={project.changed({ shapes: timeline.shapes, frame: timeline.frame })}
           window={{
             minimize: () => void host.minimize(),
             toggleMaximize: () => void host.toggleMaximize(),
@@ -874,7 +918,8 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
         )}
         {dialog === "save" && (
           <SaveAsDialog
-            defaultName={defaultName}
+            defaultName={asking.name}
+            defaultFormat={asking.format}
             error={saveError}
             busy={saving}
             onSave={(name, output) => void save(name, output)}
@@ -886,7 +931,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost }: { outpu
             added={added}
             onRevert={() => void host.destroy()}
             onCancel={dismiss}
-            onSave={() => openSaveAs(true)}
+            onSave={() => { if (project.hasFile) void saveInPlace(true); else openSaveAs(true); }}
           />
         )}
       </main>

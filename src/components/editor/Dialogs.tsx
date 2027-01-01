@@ -2,12 +2,15 @@ import { useState } from "react";
 import updown from "../../assets/annotate/updown.svg";
 import type { SaveOutput } from "../../lib/bridge";
 
+/** What Save as writes: a flattened picture, or a project to edit again. */
+export type SaveAsOutput = SaveOutput | { format: "owl" };
+
 /** An option without a `value` is not built yet. */
 type Option = { label: string; value?: string };
 
 const FORMATS: Option[] = [
   { label: "PNG image", value: "png" },
-  { label: "Owl project (.owl)" },
+  { label: "Owl project (.owl) — editable", value: "owl" },
   { label: "JPEG image", value: "jpeg" },
   { label: "WebP image", value: "webp" }
 ];
@@ -37,15 +40,16 @@ function Choice({ label, options, value, onChange }: {
   );
 }
 
-export function SaveAsDialog({ defaultName, error, busy, onSave, onCancel }: {
+export function SaveAsDialog({ defaultName, defaultFormat = "png", error, busy, onSave, onCancel }: {
   defaultName: string;
+  defaultFormat?: SaveAsOutput["format"];
   error: string | null;
   busy: boolean;
-  onSave: (name: string, output: SaveOutput) => void;
+  onSave: (name: string, output: SaveAsOutput) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(defaultName);
-  const [format, setFormat] = useState<SaveOutput["format"]>("png");
+  const [format, setFormat] = useState<SaveAsOutput["format"]>(defaultFormat);
   const [quality, setQuality] = useState(90);
   const lossy = format === "jpeg";
   const shownQuality = lossy ? quality : 100;
@@ -71,7 +75,7 @@ export function SaveAsDialog({ defaultName, error, busy, onSave, onCancel }: {
           label="Format"
           value={format}
           options={FORMATS}
-          onChange={(value) => setFormat(value as SaveOutput["format"])}
+          onChange={(value) => setFormat(value as SaveAsOutput["format"])}
         />
         <label className="annotate-row">
           <span>Quality</span>
@@ -85,7 +89,7 @@ export function SaveAsDialog({ defaultName, error, busy, onSave, onCancel }: {
               max={100}
               value={shownQuality}
               disabled={!lossy}
-              title={lossy ? undefined : `${format === "png" ? "PNG" : "WebP"} keeps every pixel`}
+              title={lossy ? undefined : `${format === "png" ? "PNG" : format === "webp" ? "WebP" : "A project"} keeps every pixel`}
               onChange={(event) => setQuality(Number(event.target.value))}
             />
             <span className="annotate-caption">{shownQuality}%</span>

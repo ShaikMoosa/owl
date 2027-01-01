@@ -145,3 +145,25 @@
 .annotate .annotate-size { width: 90px; padding: 4px 8px; text-align: right; border: 1px solid var(--line); border-radius: 8px; background: var(--window); color: inherit; }
 .annotate .annotate-check { display: flex; align-items: center; gap: 8px; }
 .annotate .annotate-frame-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* A fieldset only to switch its controls off; its children lay out as before. */
+.annotate fieldset.annotate-idle { display: contents; }
+.annotate .annotate-save { position: relative; }
+.annotate-unsaved-dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border: 1.5px solid var(--sidebar); border-radius: 50%; background: var(--red); }
+
+/* The editor with no picture (Figma 16:5070, 16:5196). */
+.annotate-blank { display: flex; flex-direction: column; align-items: center; gap: 20px; margin: auto; padding: 20px; max-width: 100%; }
+.annotate .annotate-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; width: 520px; min-height: 300px; padding: 20px; border: 1.5px dashed var(--line); border-radius: 16px; background: var(--window); text-align: center; }
+.annotate .annotate-drop.is-over { border-color: var(--accent); }
+.annotate .annotate-drop h2, .annotate .annotate-notice h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
+.annotate .annotate-drop p { margin: 0; color: var(--text-secondary); }
+.annotate .annotate-drop p.annotate-error { color: var(--red); }
+.annotate .annotate-notice-actions { display: flex; gap: 8px; }
+.annotate-drop-icon { width: 40px; height: 40px; color: var(--text-secondary); stroke-width: 1.5; }
+.annotate-warning-icon { width: 34px; height: 34px; color: #e08a00; stroke-width: 1.75; }
+.annotate-recent { width: 520px; max-width: 100%; }
+.annotate .annotate-recent h3 { margin: 0 0 6px; color: var(--text-secondary); font-size: 11px; font-weight: 600; }
+.annotate-recent ul { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 4px; border-radius: 12px; background: var(--window); list-style: none; }
+.annotate .annotate-recent button { width: 100%; overflow: hidden; padding: 6px 10px; border-radius: 8px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.annotate .annotate-recent button:not(:disabled):hover { background: var(--control); }
+.annotate-preview { max-width: 100%; max-height: 56vh; box-shadow: 0 4px 14px #0000002e; }

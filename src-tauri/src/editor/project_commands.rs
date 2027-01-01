@@ -10,6 +10,7 @@ use owl_core::scene::Scene;
 use owl_core::vector_shapes::VectorShape;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 
@@ -24,7 +25,11 @@ pub struct SessionInfo {
     scene: Option<Scene>,
     zoom: Option<f32>,
     unsaved: bool,
+    /// Save can write to a project file without asking for a name.
+    has_file: bool,
     missing: bool,
+    /// Why there is nothing to show.
+    error: Option<String>,
     /// Names of recent projects, for the empty editor.
     recent: Vec<String>,
 }
@@ -68,7 +73,9 @@ pub async fn editor_session(app: AppHandle, window: WebviewWindow) -> Result<Ses
         scene: session.scene,
         zoom: session.zoom,
         unsaved: session.unsaved,
+        has_file: session.path.is_some(),
         missing: session.missing.is_some(),
+        error: session.error,
         recent,
     })
 }
@@ -214,6 +221,18 @@ pub fn open_project_path(app: &AppHandle, path: &Path) -> Result<(), String> {
         eprintln!("OWL_PROJECT_WARNING {error}");
     }
     open_project(app, project, Some(path.into()), name_of(path), &bytes)
+}
+
+/// Say in a window of its own why a project did not open: Owl may have been
+/// started by double-clicking it, with no window yet to say it in.
+pub fn open_failed<R: Runtime>(app: &AppHandle<R>, message: String) -> Result<(), String> {
+    static OPENED: AtomicU32 = AtomicU32::new(0);
+    let label = format!("editor-error-{}", OPENED.fetch_add(1, Ordering::Relaxed));
+    let session = Session {
+        error: Some(message),
+        ..Session::default()
+    };
+    show_editor(app, &label, "error", session)
 }
 
 /// The bytes a command was sent, and the file name in its header.

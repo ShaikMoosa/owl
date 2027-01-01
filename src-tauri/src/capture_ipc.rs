@@ -14,7 +14,7 @@ use owl_platform_windows::{
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::ipc::Response;
 use tauri::{AppHandle, Manager};
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -80,6 +80,9 @@ const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
 
 /// The pixels of a file the user chose, told apart by what it holds, not its name.
 pub(crate) fn imported_image(bytes: &[u8]) -> Result<CapturedImage, String> {
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err("The image file is larger than 64 MB.".into());
+    }
     let format = if bytes.starts_with(&PNG_SIGNATURE) {
         OutputFormat::Png
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -96,24 +99,6 @@ pub(crate) fn imported_image(bytes: &[u8]) -> Result<CapturedImage, String> {
         height: still.height,
         rgba: still.rgba,
     })
-}
-
-/// Bring an image the user opened, dropped or pasted into Owl, like a capture.
-#[tauri::command]
-pub async fn import_image(app: AppHandle, request: Request<'_>) -> Result<CaptureAsset, String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("no image was sent".into());
-    };
-    if bytes.len() > MAX_IMPORT_BYTES {
-        return Err("The image file is larger than 64 MB.".into());
-    }
-    let bytes = bytes.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::area::publish_selection(&app, imported_image(&bytes)?)
-            .map_err(|failure| failure.message)
-    })
-    .await
-    .map_err(|error| format!("opening the image failed: {error}"))?
 }
 
 /// Capture the cursor display (or an explicit Owl monitor id) into the store.

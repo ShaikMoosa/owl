@@ -11,7 +11,6 @@ const COMMANDS: &[&str] = &[
     "retry_capture",
     "copy_capture",
     "save_capture",
-    "import_image",
     "begin_area_capture",
     "capture_previous_area",
     "begin_text_capture",

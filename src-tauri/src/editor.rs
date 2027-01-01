@@ -25,7 +25,7 @@ use tauri::{
 /// A counter is sent as a circle and its digit strokes, so this is not marks.
 const MAX_SHAPES: usize = 2000;
 
-pub use project_commands::{open_empty_editor, open_project_path};
+pub use project_commands::{open_empty_editor, open_failed, open_project_path};
 
 /// What one editor window is working on.
 #[derive(Debug, Default, Clone)]
@@ -45,6 +45,8 @@ struct Session {
     unsaved: bool,
     /// A project whose original is gone.
     missing: Option<Box<Project>>,
+    /// Why nothing could be opened.
+    error: Option<String>,
 }
 
 /// What open editors are working on, and why Owl should end once the last of
