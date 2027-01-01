@@ -385,6 +385,8 @@ try {
   pressTextShortcut();
   textOverlay = await attach(await until("the text overlay from its shortcut", textOverlayOpen, 30_000));
   report.shortcutOn = true;
+  // The overlay hears Escape only once it has drawn.
+  await settled(textOverlay, '[role="application"] img');
   await textOverlay.send("Input.dispatchKeyEvent",
     { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
     .catch(() => {});
