@@ -33,9 +33,13 @@ Your captures stay on your computer.
   area before capturing it, with a magnifier, handles, typed sizes, an aspect
   lock or the keyboard. _(Previous area and adjusting are not in the v0.1.1
   installer.)_
+- **All-In-One:** one shortcut freezes the screen with a bar to take an area, the
+  whole display or its text. _(Not in the v0.1.1 installer.)_
 - **Capture Text:** drag over text and it is copied, using the recognition built
   into Windows, on your computer. **Copy text** does the same for a finished
-  capture. _(Not in the v0.1.1 installer.)_
+  capture, and in the editor for the picture as you have edited it, so words you
+  redacted are not read. Choose the language, line breaks and link detection in
+  **Settings**. _(Not in the v0.1.1 installer.)_
 - **Change shortcuts** in **Settings**. _(Not in the v0.1.1 installer.)_
 - **Annotate any image:** open, drop or paste a PNG, JPEG or WebP on the
   **Annotate** screen. _(Not in the v0.1.1 installer.)_
@@ -63,8 +67,8 @@ Your captures stay on your computer.
 
 Window, scrolling and timed capture, screen recording (Studio), automatic
 detection of things to redact, combining and backgrounds inside the drawing
-editor, saved editable projects, settings other than shortcuts, automatic
-updates and cloud sharing.
+editor, saved editable projects, settings other than shortcuts and text
+recognition, automatic updates and cloud sharing.
 
 ## Screenshots
 
@@ -99,6 +103,7 @@ Open **Owl** from the Start menu. It lives in the system tray.
 
 | Action | Shortcut | Also available from |
 |---|---|---|
+| All-In-One | `Ctrl+Shift+1` | Tray |
 | Capture fullscreen | `Ctrl+Shift+3` | Capture screen, tray |
 | Capture area | `Ctrl+Shift+4` | Capture screen, tray |
 | Capture text | `Ctrl+Shift+T` | Capture screen (Text mode), tray |
