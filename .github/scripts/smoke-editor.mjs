@@ -1,6 +1,6 @@
 // Built-app check of the editor (SMO-381 to 386, 391, 450, and autosave):
 // opening PNG, JPEG and WebP by choosing, dropping and pasting; how the editor
-// looks; drawing at 150 % scaling; the saved palette after a restart; work kept
+// looks; keeping the editor when a capture is already up; drawing at 150 % scaling; the saved palette after a restart; work kept
 // through a forced end; and a project opened again from its file.
 //
 //   node .github/scripts/smoke-editor.mjs target/release/owl-desktop.exe [--update]
@@ -258,6 +258,18 @@ try {
   // 1. Every way of opening, every kind of picture.
   let editor = await open("drop", "image/jpeg", "smoke.jpg");
   report.droppedJpeg = await size(editor.page);
+
+  // "Capture area" pressed while a capture is already up leaves the editor be.
+  await main.run('window.__TAURI_INTERNALS__.invoke("begin_area_capture", {})');
+  const overlay = await attach(await until("the capture overlay", target("#area"), 30_000));
+  await until("the overlay to render", () => overlay.run(`document.querySelector('[role="application"]') !== null`));
+  await editor.page.run('window.__TAURI_INTERNALS__.invoke("capture_for_editor")');
+  await sleep(1_000);
+  report.editorStaysWhileCapturing = await editor.page.run(`window.__TAURI_INTERNALS__.invoke(
+    "plugin:window|is_visible", { label: window.__TAURI_INTERNALS__.metadata.currentWindow.label })`);
+  await overlay.run('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
+  await until("the overlay to close", async () => !(await target("#area")()), 15_000);
+
   await editor.close();
   editor = await open("paste", "image/webp", "smoke.webp");
   report.pastedWebp = await size(editor.page);
@@ -386,7 +398,7 @@ console.log(JSON.stringify(report, null, 2));
 const expected = {
   droppedJpeg: "800 x 500", pastedWebp: "800 x 500", chosenPng: "800 x 500",
   drawn: 7, recoveredShapes: 2, projectShapes: 2,
-  eyedropperOffered: true, fitsAt150: true, recoveryFits: true, paletteAfterRestart: true,
+  eyedropperOffered: true, editorStaysWhileCapturing: true, fitsAt150: true, recoveryFits: true, paletteAfterRestart: true,
   projectExportsTheSame: true, recoveredExportsTheSame: true, offeredAgain: false
 };
 const wrong = Object.entries(expected).filter(([name, value]) => report[name] !== value).map(([name]) => name);

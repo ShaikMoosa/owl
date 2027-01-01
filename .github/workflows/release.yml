@@ -69,7 +69,7 @@ jobs:
             cargo test --locked -p owl-desktop --lib recovery_tests -- --nocapture
             cargo test --locked -p owl-desktop --lib autosave
           } | tee redaction-report.txt
-          npm run tauri -- signer sign --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" redaction-report.txt
+          npm run tauri -- signer sign redaction-report.txt
 
       - name: Draft the release
         shell: bash

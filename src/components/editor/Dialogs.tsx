@@ -5,6 +5,13 @@ import type { SaveOutput } from "../../lib/bridge";
 /** What Save as writes: a flattened picture, or a project to edit again. */
 export type SaveAsOutput = SaveOutput | { format: "owl" };
 
+/** Why the quality slider is off; JPEG's is the only one that is on. */
+const NO_QUALITY: Record<Exclude<SaveAsOutput["format"], "jpeg">, string> = {
+  png: "PNG keeps every pixel",
+  webp: "WebP keeps every pixel",
+  owl: "A project has no quality setting"
+};
+
 /** An option without a `value` is not built yet. */
 type Option = { label: string; value?: string };
 
@@ -89,7 +96,7 @@ export function SaveAsDialog({ defaultName, defaultFormat = "png", error, busy, 
               max={100}
               value={shownQuality}
               disabled={!lossy}
-              title={lossy ? undefined : `${format === "png" ? "PNG" : format === "webp" ? "WebP" : "A project"} keeps every pixel`}
+              title={format === "jpeg" ? undefined : NO_QUALITY[format]}
               onChange={(event) => setQuality(Number(event.target.value))}
             />
             <span className="annotate-caption">{shownQuality}%</span>

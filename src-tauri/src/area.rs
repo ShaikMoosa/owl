@@ -331,12 +331,24 @@ pub async fn begin_area_capture(
     include_cursor: Option<bool>,
     hide_desktop_icons: Option<bool>,
 ) -> Result<(), String> {
+    start_area_capture(app, include_cursor, hide_desktop_icons)
+        .await
+        .map(|_| ())
+}
+
+/// Open the overlay to capture an area, unless a capture is already up or
+/// starting. Whether this one was started.
+pub(crate) async fn start_area_capture(
+    app: AppHandle,
+    include_cursor: Option<bool>,
+    hide_desktop_icons: Option<bool>,
+) -> Result<bool, String> {
     let session = app.state::<AreaSession>();
     let Some(_claim) = session.claim_start() else {
-        return Ok(());
+        return Ok(false);
     };
     if app.get_webview_window(AREA_WINDOW).is_some() {
-        return Ok(());
+        return Ok(false);
     }
     select_area(
         &app,
@@ -345,6 +357,7 @@ pub async fn begin_area_capture(
         Purpose::Capture,
     )
     .await
+    .map(|()| true)
 }
 
 /// Open the overlay to choose text to copy, not an area to keep.

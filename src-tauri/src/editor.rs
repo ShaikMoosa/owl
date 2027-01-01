@@ -15,7 +15,7 @@ use owl_core::scene::Scene;
 use owl_core::vector_shapes::VectorShape;
 use owl_platform_windows::{MAX_CAPTURE_PIXELS, clipboard};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{
@@ -76,6 +76,22 @@ impl Editors {
 
     fn session(&self, label: &str) -> Session {
         self.sessions().get(label).cloned().unwrap_or_default()
+    }
+
+    /// The window working on the project file at `path`, if one is.
+    fn holding(&self, path: &Path) -> Option<String> {
+        // Resolved, so another spelling of the name is the same file.
+        let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+        let wanted = resolve(path);
+        // Taken out first: the disk is not read while every window waits.
+        let held: Vec<(String, PathBuf)> = self
+            .sessions()
+            .iter()
+            .filter_map(|(label, session)| Some((label.clone(), session.path.clone()?)))
+            .collect();
+        held.into_iter()
+            .find(|(_, held)| resolve(held) == wanted)
+            .map(|(label, _)| label)
     }
 
     fn change(&self, label: &str, change: impl FnOnce(&mut Session)) {

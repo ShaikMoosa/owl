@@ -58,6 +58,8 @@ test("Save as offers a project, and Ctrl+S then saves to it", async () => {
   await saveAs();
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Format" }), "owl");
   expect(screen.getByRole("slider", { name: "Quality" })).toBeDisabled();
+  // A project holds none of the original's pixels, so it must not claim to.
+  expect(screen.getByRole("slider", { name: "Quality" })).toHaveAttribute("title", "A project has no quality setting");
   await userEvent.clear(screen.getByRole("textbox", { name: "Name" }));
   await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Notes");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));

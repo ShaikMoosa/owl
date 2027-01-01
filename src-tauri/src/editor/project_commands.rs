@@ -157,6 +157,12 @@ fn open_project(
     name: String,
     bytes: &[u8],
 ) -> Result<(), String> {
+    // Already open, perhaps as recovered work: one window writes to a file.
+    let editors = app.state::<Editors>();
+    let holder = path.as_deref().and_then(|path| editors.holding(path));
+    if let Some(window) = holder.and_then(|label| app.get_webview_window(&label)) {
+        return bring_forward(&window);
+    }
     let store = projects(app)?;
     // One window for each project, so two on one capture stay apart.
     let mark = match &path {
@@ -198,6 +204,14 @@ fn open_project(
     focus_or_show(app, &label, &shows, session)
 }
 
+fn bring_forward<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+    window
+        .show()
+        .and_then(|()| window.unminimize())
+        .and_then(|()| window.set_focus())
+        .map_err(|error| error.to_string())
+}
+
 fn focus_or_show<R: Runtime>(
     app: &AppHandle<R>,
     label: &str,
@@ -206,11 +220,7 @@ fn focus_or_show<R: Runtime>(
 ) -> Result<(), String> {
     match app.get_webview_window(label) {
         // Already open: what is being drawn there is not replaced.
-        Some(window) => window
-            .show()
-            .and_then(|()| window.unminimize())
-            .and_then(|()| window.set_focus())
-            .map_err(|error| error.to_string()),
+        Some(window) => bring_forward(&window),
         None => show_editor(app, label, shows, session),
     }
 }
@@ -264,6 +274,17 @@ fn close_if_empty(window: &WebviewWindow) {
     }
 }
 
+/// Open a project that came as bytes: chosen, dropped or pasted.
+fn open_sent_project(app: &AppHandle, bytes: &[u8], file_name: &str) -> Result<(), String> {
+    let project = Project::from_bytes(bytes).map_err(|error| error.to_string())?;
+    // Save goes back to the file only if it is known to be the same one.
+    let path = projects(app)?
+        .recent()
+        .into_iter()
+        .find(|path| std::fs::read(path).is_ok_and(|held| held == bytes));
+    open_project(app, project, path, name_of(Path::new(file_name)), bytes)
+}
+
 /// A picture or project the user opened, dropped or pasted.
 #[tauri::command]
 pub async fn open_file(
@@ -273,14 +294,8 @@ pub async fn open_file(
 ) -> Result<(), String> {
     let (bytes, file_name) = sent(&request)?;
     if is_project(&bytes) {
-        let project = Project::from_bytes(&bytes).map_err(|error| error.to_string())?;
-        // Save goes back to the file only if it is known to be the same one.
-        let path = projects(&app)?
-            .recent()
-            .into_iter()
-            .find(|path| std::fs::read(path).is_ok_and(|held| held == bytes));
-        let name = name_of(Path::new(&file_name));
-        open_project(&app, project, path, name, &bytes)?;
+        let handle = app.clone();
+        background(move || open_sent_project(&handle, &bytes, &file_name)).await?;
     } else {
         let handle = app.clone();
         let asset = background(move || {
@@ -300,12 +315,16 @@ pub async fn open_recent(
     window: WebviewWindow,
     index: usize,
 ) -> Result<(), String> {
-    let path = projects(&app)?
-        .recent()
-        .into_iter()
-        .nth(index)
-        .ok_or("that project is no longer there")?;
-    open_project_path(&app, &path)?;
+    let handle = app.clone();
+    background(move || {
+        let path = projects(&handle)?
+            .recent()
+            .into_iter()
+            .nth(index)
+            .ok_or("that project is no longer there")?;
+        open_project_path(&handle, &path)
+    })
+    .await?;
     close_if_empty(&window);
     Ok(())
 }
@@ -339,15 +358,17 @@ pub async fn locate_original(
     let store = projects(&app)?;
     let source = project.source.clone();
     let handle = app.clone();
-    let asset = background(move || {
+    let root = blob_root(&app)?;
+    let (asset, png) = background(move || {
         if !store.is_original(&source, &bytes)? {
             return Err("That is a different picture. Choose the project's original.".into());
         }
-        crate::area::publish_selection(&handle, imported_image(&bytes)?)
-            .map_err(|failure| failure.message)
+        let asset = crate::area::publish_selection(&handle, imported_image(&bytes)?)
+            .map_err(|failure| failure.message)?;
+        let png = read_png_blocking(root, asset.output_hash.clone())?;
+        Ok((asset, png))
     })
     .await?;
-    let png = read_png_blocking(blob_root(&app)?, asset.output_hash.clone())?;
     let found = Session {
         capture: Some(png.into()),
         output_hash: Some(asset.output_hash.clone()),
@@ -379,10 +400,11 @@ pub async fn capture_for_editor(app: AppHandle, window: WebviewWindow) -> Result
     window.hide().map_err(|error| error.to_string())?;
     app.state::<Editors>()
         .await_capture(Some(window.label().into()));
-    let started = crate::area::begin_area_capture(app.clone(), None, None).await;
-    if started.is_err() {
+    let started = crate::area::start_area_capture(app.clone(), None, None).await;
+    // It failed, or another capture is up: nothing will come back to this editor.
+    if !matches!(started, Ok(true)) {
         app.state::<Editors>().await_capture(None);
         let _ = window.show();
     }
-    started
+    started.map(|_| ())
 }

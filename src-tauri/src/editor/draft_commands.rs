@@ -119,14 +119,37 @@ fn left_over(app: &AppHandle) -> Result<Vec<Recoverable>, String> {
 
 #[tauri::command]
 pub async fn recovery_list(app: AppHandle) -> Result<Vec<Recoverable>, String> {
-    let rows = left_over(&app)?;
-    let store = drafts(&app)?;
-    for row in rows.iter().filter(|row| row.problem.is_some()) {
-        if let Err(error) = store.set_aside(&row.id) {
-            eprintln!("OWL_AUTOSAVE_WARNING {error}");
+    background(move || {
+        let rows = left_over(&app)?;
+        let store = drafts(&app)?;
+        for row in rows.iter().filter(|row| row.problem.is_some()) {
+            if let Err(error) = store.set_aside(&row.id) {
+                eprintln!("OWL_AUTOSAVE_WARNING {error}");
+            }
         }
+        Ok(rows)
+    })
+    .await
+}
+
+/// What a window that reopens `draft` starts with. One window writes to a
+/// project file: while another holds it, Save here asks for a new name.
+fn recovered(editors: &Editors, draft: Draft, png: Vec<u8>, id: String) -> Session {
+    Session {
+        capture: Some(png.into()),
+        output_hash: Some(draft.output_hash),
+        name: draft.name,
+        // Only ever a project file is written to.
+        path: draft
+            .path
+            .filter(|path| path.extension().is_some_and(|ext| ext == "owl"))
+            .filter(|path| editors.holding(path).is_none()),
+        scene: Some(draft.scene),
+        zoom: draft.zoom,
+        unsaved: true,
+        draft: Some(id),
+        ..Session::default()
     }
-    Ok(rows)
 }
 
 /// Open an editor on each of the drafts named, then close the recovery window.
@@ -136,32 +159,26 @@ pub async fn recovery_reopen(
     window: WebviewWindow,
     ids: Vec<String>,
 ) -> Result<(), String> {
-    let store = drafts(&app)?;
+    background(move || reopen(&app, ids)).await?;
+    let _ = window.destroy();
+    Ok(())
+}
+
+/// Read each draft and its capture, and open an editor on it.
+fn reopen(app: &AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let store = drafts(app)?;
     for id in ids {
         let Some(draft) = store.read(&id)? else {
             continue;
         };
-        let png = read_png_blocking(blob_root(&app)?, draft.output_hash.clone())?;
+        let png = read_png_blocking(blob_root(app)?, draft.output_hash.clone())?;
         let label = format!("{}-r{}", window_label(&draft.output_hash)?, &id[..16]);
-        let session = Session {
-            capture: Some(png.into()),
-            output_hash: Some(draft.output_hash.clone()),
-            name: draft.name,
-            // Only ever a project file is written to.
-            path: draft
-                .path
-                .filter(|path| path.extension().is_some_and(|ext| ext == "owl")),
-            scene: Some(draft.scene),
-            zoom: draft.zoom,
-            unsaved: true,
-            draft: Some(id),
-            ..Session::default()
-        };
         if app.get_webview_window(&label).is_none() {
-            show_editor(&app, &label, &draft.output_hash, session)?;
+            let shows = draft.output_hash.clone();
+            let session = recovered(&app.state::<Editors>(), draft, png, id);
+            show_editor(app, &label, &shows, session)?;
         }
     }
-    let _ = window.destroy();
     Ok(())
 }
 
@@ -186,4 +203,41 @@ pub fn offer_recovery(app: &AppHandle) -> Result<(), String> {
     .build()
     .map(|_| ())
     .map_err(|error| format!("could not open the recovery window: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Two windows saving to one file would lose whichever saved first.
+    #[test]
+    fn a_project_already_open_is_recovered_without_its_file() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        let folder = tempfile::tempdir_in(base).unwrap();
+        let path = folder.path().join("Notes.owl");
+        std::fs::write(&path, b"{}").unwrap();
+        let draft = || {
+            let scene = serde_json::from_value(json!({ "shapes": [], "frame": { "angle": 0 } }));
+            let mut draft = Draft::new("ab".repeat(32), scene.unwrap(), None, 1);
+            draft.name = Some("Notes".into());
+            draft.path = Some(path.clone());
+            draft
+        };
+        let editors = Editors::default();
+        let recover = || recovered(&editors, draft(), vec![1], "d".into());
+        assert_eq!(recover().path.as_deref(), Some(path.as_path()));
+
+        // Windows does not tell names apart by their case.
+        let session = Session {
+            path: Some(folder.path().join("NOTES.OWL")),
+            ..Session::default()
+        };
+        editors.start("editor-a", session);
+        assert_eq!(editors.holding(&path).as_deref(), Some("editor-a"));
+        let copy = recover();
+        assert_eq!(copy.path, None);
+        assert_eq!(copy.name.as_deref(), Some("Notes"));
+    }
 }

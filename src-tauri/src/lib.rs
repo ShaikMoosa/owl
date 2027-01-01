@@ -206,8 +206,9 @@ fn project_arguments(args: &[String], cwd: &Path) -> Vec<PathBuf> {
 fn open_projects(app: &AppHandle, args: &[String], cwd: &Path) {
     for path in project_arguments(args, cwd) {
         let app = app.clone();
-        // A window cannot be built while the event that asked is being handled.
-        tauri::async_runtime::spawn(async move {
+        // A window cannot be built while the event that asked is being handled,
+        // and reading the file must not hold up the commands.
+        tauri::async_runtime::spawn_blocking(move || {
             let opened = editor::open_project_path(&app, &path)
                 .or_else(|error| editor::open_failed(&app, error));
             if let Err(error) = opened {
