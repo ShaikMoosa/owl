@@ -303,6 +303,26 @@ export async function resetShortcuts(actionId: string | null): Promise<ShortcutR
   return invoke<ShortcutRow[]>("reset_shortcuts", { actionId });
 }
 
+/** How text is read: `language` is "auto" or one of `languages`. */
+export type TextOptions = {
+  language: string;
+  /** The languages Windows can read here. */
+  languages: string[];
+  keepLineBreaks: boolean;
+  detectLinks: boolean;
+};
+export type TextOptionsChange = Partial<Omit<TextOptions, "languages">>;
+
+export async function loadTextSettings(): Promise<TextOptions | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<TextOptions>("text_settings");
+}
+
+/** Change only the settings named, and resolve to all of them as saved. */
+export async function saveTextSettings(change: TextOptionsChange): Promise<TextOptions> {
+  return invoke<TextOptions>("set_text_settings", { change });
+}
+
 /** While recording, Owl lets go of its own shortcuts so they reach the page. */
 export async function recordShortcut(recording: boolean): Promise<void> {
   if (!isTauriRuntime()) return;

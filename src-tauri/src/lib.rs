@@ -388,6 +388,8 @@ pub fn run() {
             text::read_area_text,
             text::read_capture_text,
             text::copy_text,
+            text::text_settings,
+            text::set_text_settings,
             area::area_notice,
             area::area_backdrop,
             area::finish_area_capture,

@@ -7,7 +7,7 @@ use owl_core::codec::{OutputFormat, RawImage, decode_still};
 use owl_core::ocr::{Recognition, TextLine, assemble, find_links, read_text};
 use owl_core::settings::{AdvancedSettings, SettingsStore};
 use owl_platform_windows::{MAX_CAPTURE_PIXELS, WindowsOcr, clipboard};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -72,6 +72,79 @@ fn describe(read: Recognition, settings: &AdvancedSettings) -> TextResult {
         language: read.language,
         copy_error: None,
     }
+}
+
+/// How text is read, for the Settings page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextOptions {
+    /// "auto", or one of `languages`.
+    language: String,
+    /// The languages Windows can read here.
+    languages: Vec<String>,
+    keep_line_breaks: bool,
+    detect_links: bool,
+}
+
+/// The settings the user changed; the rest stay as they are.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct TextOptionsChange {
+    language: Option<String>,
+    keep_line_breaks: Option<bool>,
+    detect_links: Option<bool>,
+}
+
+fn options(settings: &AdvancedSettings, languages: Vec<String>) -> TextOptions {
+    TextOptions {
+        language: settings
+            .ocr_languages
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "auto".into()),
+        languages,
+        keep_line_breaks: settings.keep_line_breaks,
+        detect_links: settings.detect_links,
+    }
+}
+
+fn change_options(
+    store: &SettingsStore,
+    change: TextOptionsChange,
+    installed: &[String],
+) -> Result<AdvancedSettings, String> {
+    let mut settings = store.load_or_recover().settings;
+    if let Some(language) = change.language {
+        if language != "auto" && !installed.contains(&language) {
+            return Err(format!("Windows cannot read {language} here"));
+        }
+        settings.advanced.ocr_languages = vec![language];
+    }
+    if let Some(keep) = change.keep_line_breaks {
+        settings.advanced.keep_line_breaks = keep;
+    }
+    if let Some(detect) = change.detect_links {
+        settings.advanced.detect_links = detect;
+    }
+    store.save(&settings).map_err(|error| error.to_string())?;
+    Ok(settings.advanced)
+}
+
+// Not async: on the main thread, like the shortcut commands, so two changes to
+// the settings file cannot overlap.
+#[tauri::command]
+pub fn text_settings(store: State<'_, SettingsStore>) -> TextOptions {
+    options(&advanced(&store), WindowsOcr::installed_languages())
+}
+
+#[tauri::command]
+pub fn set_text_settings(
+    store: State<'_, SettingsStore>,
+    change: TextOptionsChange,
+) -> Result<TextOptions, String> {
+    let installed = WindowsOcr::installed_languages();
+    let saved = change_options(&store, change, &installed)?;
+    Ok(options(&saved, installed))
 }
 
 /// The window that asked, which Windows needs to own the clipboard.
@@ -194,6 +267,52 @@ mod tests {
             lines: vec![line("Docs at"), line("https://owl.example")],
             language: "en-GB".into(),
         }
+    }
+
+    fn store() -> (tempfile::TempDir, SettingsStore) {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-text");
+        std::fs::create_dir_all(&base).unwrap();
+        let folder = tempfile::tempdir_in(base).unwrap();
+        let store = SettingsStore::new(folder.path().join("settings.json"));
+        (folder, store)
+    }
+
+    fn installed() -> Vec<String> {
+        vec!["en-GB".into(), "de-DE".into()]
+    }
+
+    #[test]
+    fn changing_a_text_setting_leaves_the_others_alone() {
+        let (_folder, store) = store();
+        let mut before = store.load_or_recover().settings;
+        before.history.retention_days = 7;
+        store.save(&before).unwrap();
+        let change = TextOptionsChange {
+            detect_links: Some(false),
+            ..TextOptionsChange::default()
+        };
+        let saved = change_options(&store, change, &installed()).unwrap();
+        let mut expected = before;
+        expected.advanced.detect_links = false;
+        assert_eq!(store.load_or_recover().settings, expected);
+        let shown = options(&saved, installed());
+        assert_eq!(shown.language, "auto");
+        assert!(shown.keep_line_breaks && !shown.detect_links);
+    }
+
+    #[test]
+    fn only_a_language_windows_has_can_be_chosen() {
+        let (_folder, store) = store();
+        let choose = |tag: &str| TextOptionsChange {
+            language: Some(tag.into()),
+            ..TextOptionsChange::default()
+        };
+        assert!(change_options(&store, choose("zu-ZA"), &installed()).is_err());
+        let kept = store.load_or_recover().settings.advanced.ocr_languages;
+        assert_eq!(kept, ["auto"]);
+        let saved = change_options(&store, choose("de-DE"), &installed()).unwrap();
+        assert_eq!(saved.ocr_languages, ["de-DE"]);
+        assert!(change_options(&store, choose("auto"), &[]).is_ok());
     }
 
     #[test]
