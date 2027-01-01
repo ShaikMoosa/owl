@@ -10,7 +10,7 @@
 ![Platform: Windows 10 and 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 
-[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.3.0) ·
+[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.3.1) ·
 [Features](#features) ·
 [Build from source](#build-from-source) ·
 [Documentation](#documentation)
@@ -55,7 +55,8 @@ Your captures stay on your computer.
 - **Draw** on a capture: press **Annotate** on it to add boxes, ellipses, lines,
   straight, curved, tapered or double arrows, text, numbered counters, pencil
   strokes, highlights and spotlights. Turn, line up, layer, duplicate and hide
-  what you drew, with the mouse or the keyboard.
+  what you drew, with the mouse or the keyboard. Thin, Bold and Soft styles are
+  ready to pick.
 - **Redact** with pixelate, blur or a solid block. The covered pixels are left
   out of what you copy or save, not just hidden.
 - **Crop, resize, rotate and flip**, then copy the result or save a new file. The
@@ -85,12 +86,12 @@ overwritten.
 
 ## Install
 
-1. Download `Owl_0.3.0_x64-setup.exe` from the
-   [v0.3.0 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.3.0).
+1. Download `Owl_0.3.1_x64-setup.exe` from the
+   [v0.3.1 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.3.1).
 2. Optionally, check it against the `.sha256` file from the same release:
 
    ```powershell
-   Get-FileHash .\Owl_0.3.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Owl_0.3.1_x64-setup.exe -Algorithm SHA256
    ```
 
 3. Run the installer. It installs for the current user only.
