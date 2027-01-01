@@ -24,8 +24,9 @@
 
 ## Rules
 
-- No test reaches the internet. The updater is tested against a server on the
-  runner.
+- No test depends on the internet. The updater is tested against a server on the
+  runner; the built-app check's copy of Owl asks GitHub for updates when it
+  starts, as any copy does, and ignores the answer.
 - Pictures used by tests are drawn for the purpose, with no real screen content.
 - A flaky test is a bug: fix or remove it the same day. Do not retry it until it
   passes.

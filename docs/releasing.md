@@ -25,6 +25,10 @@ Put the **public** key, the contents of `owl.key.pub`, in
 Back up `owl.key` and its password. Without them, installed copies can never be
 updated again.
 
+The key in use was made on 2027-01-01 with no password, so there is no
+password secret to set. For a password, make a new pair before 0.2.0 is
+published; after that, installed copies accept only the key they shipped with.
+
 This is not a code-signing certificate: Windows still warns about the installer.
 
 ## Each release
