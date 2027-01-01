@@ -46,6 +46,14 @@
     "targets": ["nsis"],
     "category": "Productivity",
     "shortDescription": "A calm, local-first desktop capture workspace.",
-    "icon": ["icons/icon.ico", "icons/icon.png"]
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "fileAssociations": [
+      {
+        "ext": ["owl"],
+        "name": "Owl project",
+        "description": "Owl image project",
+        "mimeType": "application/x-owl-project"
+      }
+    ]
   }
 }

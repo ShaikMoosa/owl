@@ -79,7 +79,7 @@ pub(crate) fn read_png_blocking(root: PathBuf, output_hash: String) -> Result<Ve
 const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
 
 /// The pixels of a file the user chose, told apart by what it holds, not its name.
-fn imported_image(bytes: &[u8]) -> Result<CapturedImage, String> {
+pub(crate) fn imported_image(bytes: &[u8]) -> Result<CapturedImage, String> {
     let format = if bytes.starts_with(&PNG_SIGNATURE) {
         OutputFormat::Png
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {

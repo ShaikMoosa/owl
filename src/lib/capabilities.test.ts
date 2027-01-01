@@ -51,7 +51,11 @@ describe("command allowlist", () => {
   it("gives an editor only what an editor does", () => {
     expect(editor.windows).toEqual(["editor-*"]);
     expect(granted(editor).sort()).toEqual(
-      ["copy_annotated", "copy_text", "keep_open", "read_annotated_text", "read_capture_png", "save_annotated"]
+      [
+        "capture_for_editor", "copy_annotated", "copy_text", "editor_session", "keep_open", "locate_original",
+        "open_file", "open_recent", "project_preview", "read_annotated_text", "read_capture_png",
+        "save_annotated", "save_project"
+      ]
     );
   });
 

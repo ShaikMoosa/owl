@@ -1,12 +1,16 @@
 //! The Annotate editor window (SMO-382, SMO-383): opening it, and drawing its
 //! shapes into a copy of the capture for Copy and Save as (PNG, JPEG or WebP).
 //! The stored capture is only ever read.
+pub mod project_commands;
+
 use crate::capture_ipc::{blob_root, read_png_blocking};
 use crate::delivery;
 use crate::text::{CopyOrder, TextResult, read_png_and_copy};
 use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, decode_still, encode_still};
 use owl_core::image_compose::draw_annotations;
 use owl_core::image_transform::{Frame, apply_frame};
+use owl_core::owl_project::Project;
+use owl_core::scene::Scene;
 use owl_core::vector_shapes::VectorShape;
 use owl_platform_windows::{MAX_CAPTURE_PIXELS, clipboard};
 use std::collections::HashMap;
@@ -21,31 +25,78 @@ use tauri::{
 /// A counter is sent as a circle and its digit strokes, so this is not marks.
 const MAX_SHAPES: usize = 2000;
 
-/// The captures open editors are drawing on, and why Owl should end once the
-/// last of those editors closes.
+pub use project_commands::{open_empty_editor, open_project_path};
+
+/// What one editor window is working on.
+#[derive(Debug, Default, Clone)]
+struct Session {
+    /// The capture's bytes, kept so Copy and Save still work after History
+    /// deletes it.
+    capture: Option<Arc<[u8]>>,
+    /// The capture's name in the store.
+    output_hash: Option<String>,
+    /// The project file Save writes to, and the project's name.
+    path: Option<PathBuf>,
+    name: Option<String>,
+    /// What the window starts with.
+    scene: Option<Scene>,
+    zoom: Option<f32>,
+    /// What it starts with is in no file: recovered, or its original replaced.
+    unsaved: bool,
+    /// A project whose original is gone.
+    missing: Option<Box<Project>>,
+}
+
+/// What open editors are working on, and why Owl should end once the last of
+/// them closes.
 #[derive(Default)]
 pub struct Editors {
     /// By window label.
-    captures: Mutex<HashMap<String, Arc<[u8]>>>,
+    sessions: Mutex<HashMap<String, Session>>,
+    /// The empty editor waiting for an area capture to open.
+    capturing: Mutex<Option<String>>,
     quitting: AtomicBool,
     main_closed: AtomicBool,
 }
 
 impl Editors {
-    fn captures(&self) -> MutexGuard<'_, HashMap<String, Arc<[u8]>>> {
-        self.captures.lock().unwrap_or_else(PoisonError::into_inner)
+    fn sessions(&self) -> MutexGuard<'_, HashMap<String, Session>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn hold(&self, label: &str, png: Vec<u8>) {
-        self.captures().insert(label.into(), png.into());
+    fn start(&self, label: &str, session: Session) {
+        self.sessions().insert(label.into(), session);
+    }
+
+    fn session(&self, label: &str) -> Session {
+        self.sessions().get(label).cloned().unwrap_or_default()
+    }
+
+    fn change(&self, label: &str, change: impl FnOnce(&mut Session)) {
+        change(self.sessions().entry(label.into()).or_default());
     }
 
     fn held(&self, label: &str) -> Option<Arc<[u8]>> {
-        self.captures().get(label).cloned()
+        self.sessions().get(label).and_then(|s| s.capture.clone())
     }
 
     fn release(&self, label: &str) {
-        self.captures().remove(label);
+        self.sessions().remove(label);
+    }
+
+    fn await_capture(&self, label: Option<String>) {
+        *self
+            .capturing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = label;
+    }
+
+    /// The empty editor an area capture was started from, if any; asked once.
+    pub fn take_awaited(&self) -> Option<String> {
+        self.capturing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     fn request_quit(&self) {
@@ -99,7 +150,7 @@ fn flatten_on_white(image: &mut RawImage) {
 
 /// The capture with `shapes` drawn over it, bottom-most first, then framed, as
 /// a file of `format`. `quality` is JPEG's; PNG and WebP keep every pixel.
-fn export_capture(
+pub(crate) fn export_capture(
     png: Vec<u8>,
     shapes: &[VectorShape],
     frame: &Frame,
@@ -221,8 +272,6 @@ pub async fn open_editor(app: AppHandle, output_hash: String) -> Result<(), Stri
             .and_then(|()| window.set_focus())
             .map_err(|error| error.to_string());
     }
-    let editors = app.state::<Editors>();
-    editors.keep_open();
     // Kept for Copy and Save as, which must still work after the capture is
     // deleted from History. If it can't be read, the editor says so itself.
     let root = blob_root(&app)?;
@@ -230,11 +279,26 @@ pub async fn open_editor(app: AppHandle, output_hash: String) -> Result<(), Stri
     let read = tauri::async_runtime::spawn_blocking(move || read_png_blocking(root, hash))
         .await
         .map_err(|error| format!("could not open the editor: {error}"))?;
-    if let Ok(png) = read {
-        editors.hold(&label, png);
-    }
-    let page = format!("index.html#annotate={output_hash}");
-    let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(page.into()))
+    let session = Session {
+        capture: read.ok().map(Into::into),
+        output_hash: Some(output_hash.clone()),
+        ..Session::default()
+    };
+    show_editor(&app, &label, &output_hash, session)
+}
+
+/// Build the editor window `label` for `session`; `shows` goes in its address.
+fn show_editor<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    shows: &str,
+    session: Session,
+) -> Result<(), String> {
+    let editors = app.state::<Editors>();
+    editors.keep_open();
+    editors.start(label, session);
+    let page = format!("index.html#annotate={shows}");
+    let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title("Owl Annotate")
         .inner_size(1240.0, 780.0)
         .min_inner_size(960.0, 600.0)
@@ -247,9 +311,9 @@ pub async fn open_editor(app: AppHandle, output_hash: String) -> Result<(), Stri
         Ok(_) => Ok(()),
         // A second request for the same capture arrived while the first was
         // still reading it: the one editor, and what it holds, serves both.
-        Err(_) if app.get_webview_window(&label).is_some() => Ok(()),
+        Err(_) if app.get_webview_window(label).is_some() => Ok(()),
         Err(error) => {
-            editors.release(&label);
+            editors.release(label);
             Err(format!("could not open the editor: {error}"))
         }
     }
@@ -265,7 +329,8 @@ pub async fn copy_annotated(
     frame: Option<Frame>,
 ) -> Result<(), String> {
     let root = blob_root(&app)?;
-    let held = app.state::<Editors>().held(&window_label(&output_hash)?);
+    let held = app.state::<Editors>().held(window.label());
+    window_label(&output_hash)?;
     #[cfg(windows)]
     let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
     #[cfg(not(windows))]
@@ -299,7 +364,8 @@ pub async fn read_annotated_text(
     frame: Option<Frame>,
 ) -> Result<TextResult, String> {
     let root = blob_root(&app)?;
-    let held = app.state::<Editors>().held(&window_label(&output_hash)?);
+    let held = app.state::<Editors>().held(window.label());
+    window_label(&output_hash)?;
     read_png_and_copy(&window, &app, move || {
         let png = capture_png(held, root, output_hash)?;
         annotate_png(png, &shapes, &frame.unwrap_or_default())
@@ -310,7 +376,7 @@ pub async fn read_annotated_text(
 /// Save the annotated capture as a new file in Pictures/Owl and return its path.
 #[tauri::command]
 pub async fn save_annotated(
-    app: AppHandle,
+    window: WebviewWindow,
     output_hash: String,
     shapes: Vec<VectorShape>,
     name: String,
@@ -318,13 +384,15 @@ pub async fn save_annotated(
     format: Option<OutputFormat>,
     quality: Option<u8>,
 ) -> Result<String, String> {
+    let app = window.app_handle().clone();
     let root = blob_root(&app)?;
     let directory = app
         .path()
         .picture_dir()
         .map_err(|error| format!("could not locate the Pictures folder: {error}"))?
         .join("Owl");
-    let held = app.state::<Editors>().held(&window_label(&output_hash)?);
+    let held = app.state::<Editors>().held(window.label());
+    window_label(&output_hash)?;
     tauri::async_runtime::spawn_blocking(move || {
         let format = format.unwrap_or(OutputFormat::Png);
         let file = export_capture(
@@ -527,7 +595,13 @@ mod tests {
             )
         };
         let editors = Editors::default();
-        editors.hold("editor-ab", black_png());
+        editors.start(
+            "editor-ab",
+            Session {
+                capture: Some(black_png().into()),
+                ..Session::default()
+            },
+        );
         assert_eq!(read(&editors).unwrap(), black_png());
         editors.release("editor-ab");
         assert!(read(&editors).is_err());

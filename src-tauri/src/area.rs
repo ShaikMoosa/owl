@@ -143,6 +143,20 @@ pub fn abandon(app: &AppHandle) {
         && frozen.take().is_some()
     {
         session.bring_back(app);
+        show_awaiting_editor(app, awaiting_editor(app));
+    }
+}
+
+/// The empty editor this capture was started from, if it was.
+fn awaiting_editor(app: &AppHandle) -> Option<String> {
+    app.try_state::<crate::editor::Editors>()?.take_awaited()
+}
+
+/// Nothing came of it: put that editor back.
+fn show_awaiting_editor(app: &AppHandle, label: Option<String>) {
+    if let Some(window) = label.and_then(|label| app.get_webview_window(&label)) {
+        let _ = window.show();
+        let _ = window.set_focus();
     }
 }
 
@@ -391,7 +405,7 @@ pub async fn capture_previous_area(
         Plan::Recapture { monitor, selection } => {
             let frozen = freeze(&app, monitor.id, options).await;
             show_main(&app);
-            publish(&app, frozen?, selection).await
+            publish(&app, frozen?, selection).await.map(|_| ())
         }
     }
 }
@@ -493,7 +507,9 @@ pub async fn finish_area_capture(
         session.keeping_a_capture();
     }
     session.bring_back(&app);
+    let editor = awaiting_editor(&app);
     let (Some(Frozen { monitor, image }), Some(selection)) = (frozen, selection) else {
+        show_awaiting_editor(&app, editor);
         return Ok(());
     };
     // Kept for "Capture previous area". Losing it costs only a drag, so a
@@ -509,15 +525,25 @@ pub async fn finish_area_capture(
     {
         eprintln!("OWL_CAPTURE_WARNING could not remember the area: {error}");
     }
-    publish(&app, image, selection).await
+    match (publish(&app, image, selection).await?, editor) {
+        (Some(hash), Some(label)) => {
+            crate::editor::open_editor(app.clone(), hash).await?;
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = window.destroy();
+            }
+        }
+        (_, editor) => show_awaiting_editor(&app, editor),
+    }
+    Ok(())
 }
 
-/// Publish the selected pixels and tell the main window.
+/// Publish the selected pixels and tell the main window. Returns the capture's
+/// name in the store, if there is one.
 async fn publish(
     app: &AppHandle,
     image: CapturedImage,
     selection: Selection,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let handle = app.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         publish_selection(&handle, crop(&image, selection)?)
@@ -525,8 +551,11 @@ async fn publish(
     .await
     .map_err(|error| format!("area capture task failed: {error}"))?;
     match outcome {
-        Ok(asset) => app.emit("owl://captured", asset),
-        Err(failure) => app.emit("owl://capture-failed", failure),
+        Ok(asset) => {
+            let hash = asset.output_hash.clone();
+            app.emit("owl://captured", asset).map(|()| Some(hash))
+        }
+        Err(failure) => app.emit("owl://capture-failed", failure).map(|()| None),
     }
     .map_err(|error| error.to_string())
 }

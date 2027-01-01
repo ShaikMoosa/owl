@@ -13,6 +13,7 @@ use owl_core::shortcuts::{
     default_bindings,
 };
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -28,6 +29,7 @@ mod delivery;
 mod editor;
 mod history_commands;
 mod media_ipc;
+mod projects;
 mod shortcut_settings;
 mod text;
 mod updates;
@@ -187,6 +189,33 @@ fn resolve_deep_link(uri: String) -> Result<DeepLinkRequest, String> {
     parse_deep_link(&uri).map_err(|error| error.to_string())
 }
 
+/// The project files named on a command line, as double-clicking one does.
+fn project_arguments(args: &[String], cwd: &Path) -> Vec<PathBuf> {
+    args.iter()
+        .skip(1)
+        .map(Path::new)
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("owl"))
+        })
+        .map(|path| cwd.join(path))
+        .collect()
+}
+
+fn open_projects(app: &AppHandle, args: &[String], cwd: &Path) {
+    for path in project_arguments(args, cwd) {
+        let app = app.clone();
+        // A window cannot be built while the event that asked is being handled.
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = editor::open_project_path(&app, &path) {
+                eprintln!("OWL_PROJECT_WARNING {error}");
+                show_main(&app);
+                let _ = app.emit("owl://project-failed", error);
+            }
+        });
+    }
+}
+
 fn handle_deep_link<R: Runtime>(app: &AppHandle<R>, raw: &str) {
     match parse_deep_link(raw) {
         Ok(request) => {
@@ -249,6 +278,15 @@ fn handle_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
         "tray.show" => show_main(app),
         "tray.hide" | "overlay.hide" => hide_main(app),
         "app.quit" => editor::quit(app),
+        "tray.annotate" => {
+            let app = app.clone();
+            // A window cannot be built while a menu event is being handled.
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = editor::open_empty_editor(&app) {
+                    eprintln!("OWL_EDITOR_WARNING {error}");
+                }
+            });
+        }
         action_id if find(action_id).is_some() => {
             let _ = app.emit("owl://action", action_id.to_string());
         }
@@ -304,6 +342,7 @@ fn build_menu<R: Runtime>(
     let menu_builder = MenuBuilder::new(app)
         .item(&MenuItemBuilder::with_id("tray.show", "Open Owl").build(app)?)
         .item(&MenuItemBuilder::with_id("tray.hide", "Hide Owl").build(app)?)
+        .item(&MenuItemBuilder::with_id("tray.annotate", "Annotate an image…").build(app)?)
         .separator();
     let mut menu_builder = menu_builder;
     for action in registry().iter().filter(|action| {
@@ -349,8 +388,9 @@ fn build_tray<R: Runtime>(
 pub fn run() {
     tauri::Builder::default()
         // Must be the first plugin so a second instance delegates to the first.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            show_main(app);
+            open_projects(app, &args, Path::new(&cwd));
         }))
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -421,6 +461,13 @@ pub fn run() {
             editor::open_editor,
             editor::copy_annotated,
             editor::read_annotated_text,
+            editor::project_commands::editor_session,
+            editor::project_commands::save_project,
+            editor::project_commands::project_preview,
+            editor::project_commands::locate_original,
+            editor::project_commands::open_file,
+            editor::project_commands::open_recent,
+            editor::project_commands::capture_for_editor,
             editor::save_annotated,
             editor::keep_open,
             updates::update_settings,
@@ -436,6 +483,8 @@ pub fn run() {
             if std::env::args().any(|argument| argument == "--hidden") {
                 hide_main(handle);
             }
+            let args: Vec<String> = std::env::args().collect();
+            open_projects(handle, &args, &std::env::current_dir().unwrap_or_default());
             let settings_path = app.path().app_config_dir()?.join("settings.json");
             let settings = SettingsStore::new(settings_path);
             let saved = settings.load_or_recover().settings.shortcuts;

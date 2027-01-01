@@ -33,6 +33,7 @@
     "allow-reset-shortcuts",
     "allow-record-shortcut",
     "allow-open-editor",
+    "allow-open-file",
     "allow-update-settings",
     "allow-set-update-check",
     "allow-check-for-update",
