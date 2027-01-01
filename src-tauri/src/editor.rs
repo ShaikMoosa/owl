@@ -466,6 +466,24 @@ mod tests {
         assert!(size(20) < size(95));
     }
 
+    /// A busy picture must still export without a wait (SMO-381).
+    #[test]
+    fn a_hundred_shapes_export_quickly() {
+        let raw = RawImage::new(1920, 1080, [128, 128, 128, 255].repeat(1920 * 1080)).unwrap();
+        let mut options = EncodeOptions::new(OutputFormat::Png);
+        options.max_thumbnail_edge = 0;
+        let png = encode_still(&raw, &options).unwrap().bytes;
+        let shapes: Vec<VectorShape> =
+            serde_json::from_str(include_str!("../../contracts/annotate_shapes.golden.json"))
+                .unwrap();
+        let busy: Vec<VectorShape> = shapes.iter().cycle().take(100).cloned().collect();
+        let started = std::time::Instant::now();
+        annotate_png(png, &busy, &Frame::default()).unwrap();
+        // Generous: tests are built without optimisation.
+        let took = started.elapsed();
+        assert!(took.as_secs() < 30, "{took:?}");
+    }
+
     #[test]
     fn an_unreasonable_number_of_shapes_is_refused() {
         let shapes = vec![white_box(); MAX_SHAPES + 1];

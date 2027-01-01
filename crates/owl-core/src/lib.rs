@@ -5,7 +5,6 @@
 
 pub mod actions;
 pub mod after_capture;
-pub mod annotation;
 pub mod annotation_presets;
 pub mod audio_timing;
 pub mod background_style;
@@ -38,6 +37,7 @@ pub mod recording_preflight;
 pub mod recording_project;
 pub mod recording_signals;
 pub mod recording_state;
+pub mod scene;
 pub mod settings;
 pub mod shortcuts;
 pub mod timer;

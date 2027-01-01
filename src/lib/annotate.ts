@@ -495,12 +495,15 @@ export function orderShape(shapes: Shape[], id: string, order: Order): Shape[] {
   return placeShape(shapes, id, target);
 }
 
-/** One step of the drawing: its shapes and how the picture is framed. */
-type Step = { shapes: Shape[]; frame: Frame };
-export type Timeline = Step & { past: Step[]; future: Step[] };
+/**
+ * The scene: the shapes and how the picture is framed. It is one undo step,
+ * and what a project stores (`owl-core`'s `Scene`).
+ */
+export type Scene = { shapes: Shape[]; frame: Frame };
+export type Timeline = Scene & { past: Scene[]; future: Scene[] };
 export const emptyTimeline: Timeline = { past: [], shapes: [], frame: NO_FRAME, future: [] };
 
-const step = ({ shapes, frame }: Step): Step => ({ shapes, frame });
+const step = ({ shapes, frame }: Scene): Scene => ({ shapes, frame });
 
 export function commit(timeline: Timeline, shapes: Shape[], frame = timeline.frame): Timeline {
   const same = JSON.stringify([shapes, frame]) === JSON.stringify([timeline.shapes, timeline.frame]);

@@ -76,6 +76,18 @@ test("a drag draws an arrow and Copy sends it to Rust", async () => {
   expect(await screen.findByText("Copied to the clipboard.")).toBeInTheDocument();
 });
 
+test("what is exported does not depend on the zoom it was looked at", async () => {
+  const { host } = await open();
+  drag([20, 30], [120, 90]);
+  await copy();
+  const atFit = host.copy.mock.lastCall;
+  for (const zoom of ["0.25", "2"]) {
+    fireEvent.change(screen.getByRole("combobox", { name: "Zoom" }), { target: { value: zoom } });
+    await copy();
+    expect(host.copy.mock.lastCall).toEqual(atFit);
+  }
+});
+
 test("undo and redo work from the keyboard", async () => {
   await open();
   drag([20, 30], [120, 90]);

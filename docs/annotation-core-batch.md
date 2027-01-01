@@ -2,24 +2,20 @@
 
 Bundles ANN-01 (`SMO-381`), ANN-05 (`SMO-385`) and crop/resize/quarter-turn math for ANN-06 (`SMO-386`).
 
-## `owl-core::annotation`
+## `owl-core::scene`
 
-Serializable ImageProject: immutable source asset id/canvas, stable layer IDs,
-all requested layer kinds, transforms (position/size/rotation/opacity),
-visibility/lock/properties, selection and revision. AnnotationDocument snapshot
-undo/redo with same-layer move coalescing, content-based dirty tracking,
-mark_saved, locked source protection, failed-command no-mutation and
-render_plan filtering hidden layers. 100-layer test. Original source blob is
-only referenced by id and never edited. UI/canvas gestures/rendering remain follow-up.
+The editor's scene (`SMO-381`): every shape with a stable id, in the capture's
+own pixels, and how the picture is framed. `src/lib/annotate.ts` holds the same
+model; `contracts/scene.golden.json` is read by both sides' tests, so neither can
+drift. Undo, redo and selection live in the editor. Project files and autosave
+store the scene, and a scene read from disk is checked before it is used. The
+capture is only referred to, never edited.
 
 The Annotate editor window (`SMO-382`, `SMO-383`) draws boxes, ellipses, lines
 and arrows with `vector_raster::rasterize_vector`: rotated boxes and ellipses,
 curved, tapered and double arrows, and drop shadows. The images in
 `crates/owl-core/tests/golden` pin what each draws; `OWL_BLESS=1` records them
-again after an intended change. The editor keeps its shapes, their order and
-which are hidden, and the undo history in the window; moving them into
-`AnnotationDocument` belongs with saved projects (ANN-11). Hidden shapes are not
-copied or saved.
+again after an intended change. Hidden shapes are not copied or exported.
 
 Redaction, highlighter, spotlight, pencil, counter and text (`SMO-390`,
 `SMO-384`) are drawn by `vector_raster::draw_annotations` in this order:

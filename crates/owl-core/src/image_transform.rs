@@ -104,18 +104,23 @@ pub enum TransformOp {
 
 /// How an annotated capture is cut and turned before it leaves the editor.
 /// `src/lib/frame.ts` shows the same thing.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Frame {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub crop: Option<RectI>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub flip_h: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub flip_v: bool,
     /// Clockwise degrees.
     pub angle: i16,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<FrameSize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FrameSize {
     pub width: i32,
     pub height: i32,

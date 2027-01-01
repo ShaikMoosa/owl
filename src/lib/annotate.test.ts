@@ -1,10 +1,11 @@
 import golden from "../../contracts/annotate_shapes.golden.json";
+import sceneGolden from "../../contracts/scene.golden.json";
 import {
   arrowHeadPoints, commit, emptyTimeline, handleAt, handlesOf, hexToHsv, hsvToHex, moveShape,
   duplicateShape, extentOf, growShape, newShape, orderShape, placeShape, redo, resizeShape, shapeAt,
-  shapeInMiddle, toVectorShape, turnShape, undo
+  pencilShape, shapeInMiddle, textShape, toVectorShape, turnShape, undo
 } from "./annotate";
-import type { Shape, ShapeKind } from "./annotate";
+import type { Scene, Shape, ShapeKind } from "./annotate";
 
 const image = { width: 200, height: 100 };
 const style = { color: "#F5245F", width: 4, opacity: 100 };
@@ -244,4 +245,28 @@ test("the keyboard can draw on a capture only a few pixels across", () => {
   const tiny = { width: 8, height: 8 };
   expect(shapeInMiddle("box", { x: 3.5, y: 3.5 }, style, tiny, "k")).not.toBeNull();
   expect(shapeInMiddle("box", { x: 0, y: 0 }, style, { width: 1, height: 1 }, "k")).toBeNull();
+});
+
+test("the scene a project stores is the one Rust reads", () => {
+  const image = { width: 800, height: 600 };
+  const style = { color: "#F5245F", width: 4, opacity: 100, shadow: true, mode: "blur" as const, strength: 40, dim: 55, fontSize: 24, align: "center" as const, font: "serif" as const };
+  const made = (kind: ShapeKind, id: string) => newShape(kind, { x: 10, y: 20 }, { x: 110, y: 80 }, style, image, id)!;
+  const scene: Scene = {
+    shapes: [
+      { ...made("box", "s1"), rotation: 30 },
+      { ...made("filledBox", "s2"), opacity: 50, hidden: true },
+      made("ellipse", "s3"),
+      made("line", "s4"),
+      { ...newShape("arrow", { x: 10, y: 80 }, { x: 110, y: 80 }, { ...style, arrow: "curved" }, image, "s5")!, control: { x: 60, y: 10 } },
+      newShape("arrow", { x: 10, y: 80 }, { x: 110, y: 20 }, { ...style, arrow: "tapered" }, image, "s6")!,
+      made("redact", "s7"),
+      made("highlighter", "s8"),
+      made("spotlight", "s9"),
+      pencilShape([{ x: 10, y: 20 }, { x: 60, y: 80 }, { x: 110, y: 20 }], style, image, "s10")!,
+      made("counter", "s11"),
+      { ...textShape({ x: 200, y: 100 }, { x: 400, y: 140 }, style, image, "s12"), text: "Grüße 日本 👋\nsecond line" }
+    ],
+    frame: { crop: { x: 5, y: 6, width: 700, height: 500 }, flipH: true, angle: 90, size: { width: 350, height: 490 } }
+  };
+  expect(scene).toEqual(sceneGolden);
 });

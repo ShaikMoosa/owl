@@ -1,0 +1,17 @@
+{
+  "shapes": [
+    {"id": "s1", "kind": "box", "start": {"x": 10, "y": 20}, "end": {"x": 110, "y": 80}, "color": "#F5245F", "width": 4, "opacity": 100, "shadow": true, "rotation": 30},
+    {"id": "s2", "kind": "filledBox", "start": {"x": 10, "y": 20}, "end": {"x": 110, "y": 80}, "color": "#F5245F", "width": 4, "opacity": 50, "shadow": true, "hidden": true},
+    {"id": "s3", "kind": "ellipse", "start": {"x": 10, "y": 20}, "end": {"x": 110, "y": 80}, "color": "#F5245F", "width": 4, "opacity": 100, "shadow": true},
+    {"id": "s4", "kind": "line", "start": {"x": 10, "y": 20}, "end": {"x": 110, "y": 80}, "color": "#F5245F", "width": 4, "opacity": 100, "shadow": true},
+    {"id": "s5", "kind": "arrow", "start": {"x": 10, "y": 80}, "end": {"x": 110, "y": 80}, "color": "#F5245F", "width": 4, "opacity": 100, "shadow": true, "arrow": "curved", "control": {"x": 60, "y": 10}},
+    {"id": "s6", "kind": "arrow", "start": {"x": 10, "y": 80}, "end": {"x": 110, "y": 20}, "color": "#F5245F", "width": 4, "opacity": 100, "shadow": true, "arrow": "tapered"},
+    {"id": "s7", "kind": "redact", "start": {"x": 10, "y": 20}, "end": {"x": 110, "y": 80}, "color": "#F5245F", "width": 4, "opacity": 100, "mode": "blur", "strength": 40},
+    {"id": "s8", "kind": "highlighter", "start": {"x": 10, "y": 20}, "end": {"x": 110, "y": 80}, "color": "#FFD84D", "width": 4, "opacity": 100},
+    {"id": "s9", "kind": "spotlight", "start": {"x": 10, "y": 20}, "end": {"x": 110, "y": 80}, "color": "#F5245F", "width": 4, "opacity": 100, "dim": 55},
+    {"id": "s10", "kind": "pencil", "start": {"x": 10, "y": 20}, "end": {"x": 110, "y": 65}, "color": "#F5245F", "width": 4, "opacity": 100, "shadow": true, "points": [{"x": 10, "y": 20}, {"x": 48, "y": 65}, {"x": 73, "y": 65}, {"x": 110, "y": 20}]},
+    {"id": "s11", "kind": "counter", "start": {"x": 10, "y": 20}, "end": {"x": 10, "y": 20}, "color": "#F5245F", "width": 4, "opacity": 100, "shadow": true},
+    {"id": "s12", "kind": "text", "start": {"x": 200, "y": 100}, "end": {"x": 400, "y": 132}, "color": "#F5245F", "width": 4, "opacity": 100, "text": "Grüße 日本 👋\nsecond line", "fontSize": 24, "align": "center", "font": "serif"}
+  ],
+  "frame": {"crop": {"x": 5, "y": 6, "width": 700, "height": 500}, "flipH": true, "angle": 90, "size": {"width": 350, "height": 490}}
+}
