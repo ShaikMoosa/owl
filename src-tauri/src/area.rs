@@ -526,12 +526,18 @@ pub async fn finish_area_capture(
         eprintln!("OWL_CAPTURE_WARNING could not remember the area: {error}");
     }
     match (publish(&app, image, selection).await?, editor) {
-        (Some(hash), Some(label)) => {
-            crate::editor::open_editor(app.clone(), hash).await?;
-            if let Some(window) = app.get_webview_window(&label) {
-                let _ = window.destroy();
+        (Some(hash), Some(label)) => match crate::editor::open_editor(app.clone(), hash).await {
+            Ok(()) => {
+                if let Some(window) = app.get_webview_window(&label) {
+                    let _ = window.destroy();
+                }
             }
-        }
+            // The empty editor must not stay hidden.
+            Err(error) => {
+                show_awaiting_editor(&app, Some(label));
+                return Err(error);
+            }
+        },
         (_, editor) => show_awaiting_editor(&app, editor),
     }
     Ok(())

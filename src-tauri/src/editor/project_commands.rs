@@ -207,7 +207,8 @@ fn focus_or_show<R: Runtime>(
     match app.get_webview_window(label) {
         // Already open: what is being drawn there is not replaced.
         Some(window) => window
-            .unminimize()
+            .show()
+            .and_then(|()| window.unminimize())
             .and_then(|()| window.set_focus())
             .map_err(|error| error.to_string()),
         None => show_editor(app, label, shows, session),

@@ -322,6 +322,60 @@ fn a_tightly_redacted_picture_gives_no_secret_back() {
     assert!(readable.len() >= 5, "OCR read only {readable:?}");
 }
 
+/// A redaction one pixel wide, against an edge of the picture or running off
+/// it, still covers what is under it however the export is framed.
+#[test]
+fn a_redaction_at_the_edge_or_a_pixel_wide_covers_it() {
+    let picture = |secret: u8| {
+        let mut rgba = [255, 255, 255, 255].repeat(40 * 30);
+        // The left column, the bottom row and one column inside.
+        for (x, y) in (0..30)
+            .flat_map(|y| [(0, y), (17, y)])
+            .chain((0..40).map(|x| (x, 29)))
+        {
+            rgba[(y * 40 + x) * 4] = secret;
+        }
+        let mut options = EncodeOptions::new(OutputFormat::Png);
+        options.max_thumbnail_edge = 0;
+        encode_still(&RawImage::new(40, 30, rgba).unwrap(), &options)
+            .unwrap()
+            .bytes
+    };
+    let (a, b) = (picture(10), picture(200));
+    let covers: Vec<VectorShape> = [(0, -5, 1, 40), (17, 0, 1, 30), (-5, 29, 60, 1)]
+        .into_iter()
+        .map(|(x, y, width, height)| {
+            let mut shape = redaction("pixelate", 10);
+            shape.bounds.x = x;
+            shape.bounds.y = y;
+            shape.bounds.width = width;
+            shape.bounds.height = height;
+            shape
+        })
+        .collect();
+    let frames = [
+        json!({}),
+        json!({ "flipH": true, "flipV": true }),
+        json!({ "angle": 90 }),
+        json!({ "angle": 33 }),
+        json!({ "crop": { "x": 0, "y": 10, "width": 20, "height": 20 } }),
+        json!({ "size": { "width": 13, "height": 11 } }),
+        json!({ "size": { "width": 160, "height": 120 } }),
+    ];
+    for frame in frames {
+        for format in FORMATS {
+            assert!(
+                export(&a, &[], &frame, format) != export(&b, &[], &frame, format),
+                "{format:?} {frame}"
+            );
+            assert!(
+                export(&a, &covers, &frame, format) == export(&b, &covers, &frame, format),
+                "{format:?} {frame}"
+            );
+        }
+    }
+}
+
 /// No text, EXIF or XMP travels with an export.
 fn no_metadata(file: &[u8], format: OutputFormat, case: &str) {
     let blocks: Vec<&[u8]> = match format {
