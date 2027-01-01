@@ -10,7 +10,7 @@
 ![Platform: Windows 10 and 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 
-[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.1.1) ·
+[Download](https://github.com/ShaikMoosa/owl/releases/tag/v0.2.0) ·
 [Features](#features) ·
 [Build from source](#build-from-source) ·
 [Documentation](#documentation)
@@ -31,25 +31,22 @@ Your captures stay on your computer.
 - **Capture** the whole display or a selected area, from the app, the tray or a
   system-wide shortcut. **Previous area** takes the last area again. Adjust an
   area before capturing it, with a magnifier, handles, typed sizes, an aspect
-  lock or the keyboard. _(Previous area and adjusting are not in the v0.1.1
-  installer.)_
+  lock or the keyboard.
 - **All-In-One:** one shortcut freezes the screen with a bar to take an area, the
-  whole display or its text. _(Not in the v0.1.1 installer.)_
+  whole display or its text.
 - **Capture Text:** drag over text and it is copied, using the recognition built
   into Windows, on your computer. **Copy text** does the same for a finished
   capture, and in the editor for the picture as you have edited it, so words you
   redacted are not read. Choose the language, line breaks and link detection in
-  **Settings**. _(Not in the v0.1.1 installer.)_
-- **Change shortcuts** in **Settings**. _(Not in the v0.1.1 installer.)_
+  **Settings**.
+- **Change shortcuts** in **Settings**.
 - **Annotate any image:** open, drop or paste a PNG, JPEG or WebP on the
-  **Annotate** screen. _(Not in the v0.1.1 installer.)_
+  **Annotate** screen.
 - **Options** to include the mouse cursor or hide desktop icons.
 - **Copy** to the clipboard, or **save** as PNG to `Pictures\Owl`. The drawing
-  editor also saves JPEG and WebP. _(JPEG and WebP are on `main`; not in the
-  v0.1.1 installer.)_
+  editor also saves JPEG and WebP.
 - **History** to browse, preview, pin and delete earlier captures, and to search
-  them by date, time or size. _(Search is on `main`; not in the v0.1.1
-  installer.)_
+  them by date, time or size.
 - **Draw** on a capture: press **Annotate** on it to add boxes, ellipses, lines,
   straight, curved, tapered or double arrows, text, numbered counters, pencil
   strokes, highlights and spotlights. Turn, line up, layer, duplicate and hide
@@ -57,8 +54,7 @@ Your captures stay on your computer.
 - **Redact** with pixelate, blur or a solid block. The covered pixels are left
   out of what you copy or save, not just hidden.
 - **Crop, resize, rotate and flip**, then copy the result or save a new file. The
-  original is never changed. _(Drawing, redaction and cropping are on `main`;
-  not in the v0.1.1 installer.)_
+  original is never changed.
 - **Polish** any PNG on the **Annotate** screen: backgrounds and gradients,
   padding, rounded corners, drop shadow, aspect ratios, flip and rotate,
   reusable style presets and 2 to 9 image collages.
@@ -67,8 +63,8 @@ Your captures stay on your computer.
 
 Window, scrolling and timed capture, screen recording (Studio), automatic
 detection of things to redact, combining and backgrounds inside the drawing
-editor, saved editable projects, settings other than shortcuts and text
-recognition, automatic updates and cloud sharing.
+editor, saved editable projects, settings other than shortcuts, text recognition
+and the update check, and cloud sharing.
 
 ## Screenshots
 
@@ -84,12 +80,12 @@ overwritten.
 
 ## Install
 
-1. Download `Owl_0.1.1_x64-setup.exe` from the
-   [v0.1.1 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.1.1).
+1. Download `Owl_0.2.0_x64-setup.exe` from the
+   [v0.2.0 release](https://github.com/ShaikMoosa/owl/releases/tag/v0.2.0).
 2. Optionally, check it against the `.sha256` file from the same release:
 
    ```powershell
-   Get-FileHash .\Owl_0.1.1_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Owl_0.2.0_x64-setup.exe -Algorithm SHA256
    ```
 
 3. Run the installer. It installs for the current user only.
@@ -97,8 +93,8 @@ overwritten.
 The installer is **not code-signed**, so Windows or your antivirus may warn you
 before it runs. You need Windows 10 or 11 (x64).
 
-From 0.2.0, Owl offers newer versions itself, in the sidebar and in
-**Settings**. 0.1.1 cannot, so install 0.2.0 by hand.
+Owl offers newer versions itself, in the sidebar and in **Settings**. 0.1.1 and
+earlier cannot, so run this installer over them by hand; your history is kept.
 
 ## Usage
 
@@ -133,7 +129,7 @@ whatever is on screen, so check for private information before you share one.
 
 When it starts, Owl asks GitHub whether there is a newer version, and sends
 nothing about you or your captures. Switch **Check when Owl starts** off in
-**Settings** to stop that. _(Not in the v0.1.1 installer.)_
+**Settings** to stop that.
 
 ## Build from source
 
