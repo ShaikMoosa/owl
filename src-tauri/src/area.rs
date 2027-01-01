@@ -138,12 +138,11 @@ pub fn crop(image: &CapturedImage, selection: Selection) -> Result<CapturedImage
 
 /// Forget the frozen image and bring Owl back.
 pub fn abandon(app: &AppHandle) {
-    if let Some(session) = app.try_state::<AreaSession>() {
-        if let Ok(mut frozen) = session.frozen.lock() {
-            if frozen.take().is_some() {
-                session.bring_back(app);
-            }
-        }
+    if let Some(session) = app.try_state::<AreaSession>()
+        && let Ok(mut frozen) = session.frozen.lock()
+        && frozen.take().is_some()
+    {
+        session.bring_back(app);
     }
 }
 
@@ -504,12 +503,11 @@ pub async fn finish_area_capture(
         height: cut.height,
         ..selection
     });
-    if let Some(chosen) = chosen.ok().filter(|_| remember.unwrap_or(true)) {
-        if let Err(error) =
+    if let Some(chosen) = chosen.ok().filter(|_| remember.unwrap_or(true))
+        && let Err(error) =
             area_file(&app).and_then(|path| save_area(&path, &saved_area(&monitor, chosen)))
-        {
-            eprintln!("OWL_CAPTURE_WARNING could not remember the area: {error}");
-        }
+    {
+        eprintln!("OWL_CAPTURE_WARNING could not remember the area: {error}");
     }
     publish(&app, image, selection).await
 }
@@ -548,7 +546,13 @@ mod tests {
     }
 
     fn reds(image: &CapturedImage) -> Vec<u8> {
-        image.rgba.chunks_exact(4).map(|pixel| pixel[0]).collect()
+        image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[0])
+            .collect()
     }
 
     #[test]

@@ -87,11 +87,10 @@ mod imp {
         let parent = view.unwrap_or(hwnd);
         if let Ok(list) =
             unsafe { FindWindowExW(Some(parent), None, w!("SysListView32"), PCWSTR::null()) }
+            && !list.0.is_null()
         {
-            if !list.0.is_null() {
-                *slot = Some(list);
-                return BOOL(0);
-            }
+            *slot = Some(list);
+            return BOOL(0);
         }
         BOOL(1)
     }
@@ -181,12 +180,12 @@ mod imp {
                     let mut message =
                         format!("desktop icons could not be hidden for capture: {error}");
                     // A posted request may still be applied late, so undo it.
-                    if matches!(error, VisibilityError::TimedOut) {
-                        if let Err(error) = Self::request_visibility(target, SW_SHOW, true) {
-                            message.push_str(&format!(
-                                "; restoring their visibility also failed: {error}"
-                            ));
-                        }
+                    if matches!(error, VisibilityError::TimedOut)
+                        && let Err(error) = Self::request_visibility(target, SW_SHOW, true)
+                    {
+                        message.push_str(&format!(
+                            "; restoring their visibility also failed: {error}"
+                        ));
                     }
                     return Err(PlatformError::Windows(message));
                 }
@@ -670,12 +669,12 @@ mod imp {
 
 /// Convert top-down 32-bit BGRA rows to opaque RGBA in place.
 pub fn convert_bgra_top_down(mut bgra: Vec<u8>) -> Result<Vec<u8>, PlatformError> {
-    if bgra.len() % 4 != 0 {
+    if !bgra.len().is_multiple_of(4) {
         return Err(PlatformError::Windows(
             "BGRA buffer length is not a multiple of four".into(),
         ));
     }
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }
@@ -778,7 +777,9 @@ mod tests {
         assert_eq!((image.width, image.height), (64, 64));
         let changed: Vec<(usize, usize)> = image
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .filter(|(_, pixel)| pixel[0] < 255 || pixel[1] < 255 || pixel[2] < 255)
             .map(|(index, _)| (index % 64, index / 64))
@@ -874,7 +875,14 @@ mod tests {
             capture.rgba.len(),
             capture.width as usize * capture.height as usize * 4
         );
-        assert!(capture.rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(
+            capture
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
         let target = &monitors[0];
         let selected = capture_display(Some(&target.id)).unwrap();
         assert_eq!(selected.width as i32, target.bounds.width);
@@ -894,7 +902,9 @@ mod tests {
         assert!(
             with_cursor
                 .rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .all(|pixel| pixel[3] == 255)
         );
         assert!(matches!(

@@ -40,7 +40,7 @@ impl ClipboardPayload {
         dib.extend_from_slice(&0xff000000u32.to_le_bytes());
         dib.extend_from_slice(b"BGRs"); // LCS_sRGB
         dib.extend_from_slice(&[0u8; 64]);
-        for pixel in rgba.chunks_exact(4) {
+        for pixel in rgba.as_chunks::<4>().0 {
             dib.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
         }
         let mut path_utf16: Vec<u16> = path.encode_utf16().collect();

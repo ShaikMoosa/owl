@@ -136,7 +136,13 @@ fn spotlight(canvas: &mut RawImage, spotlights: &[&VectorShape]) -> Result<(), &
     let keep = 100 - u32::from(dim);
     let areas: Vec<_> = spotlights.iter().map(|s| covered(canvas, s)).collect();
     let width = canvas.width() as usize;
-    for (index, pixel) in canvas.rgba_mut().chunks_exact_mut(4).enumerate() {
+    for (index, pixel) in canvas
+        .rgba_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
         let (x, y) = ((index % width) as u32, (index / width) as u32);
         let lit = areas
             .iter()
@@ -157,7 +163,7 @@ fn bitmap(canvas: &mut RawImage, shape: &VectorShape, png: &[u8]) -> Result<(), 
     let image = decode_still(png, OutputFormat::Png, MAX_BITMAP_PIXELS)
         .map_err(|_| "the text could not be drawn")?;
     let width = image.width as usize;
-    for (index, pixel) in image.rgba.chunks_exact(4).enumerate() {
+    for (index, pixel) in image.rgba.as_chunks::<4>().0.iter().enumerate() {
         let alpha = (u16::from(pixel[3]) * u16::from(shape.style.opacity) / 100) as u8;
         if alpha > 0 {
             let x = shape.bounds.x.saturating_add((index % width) as i32);

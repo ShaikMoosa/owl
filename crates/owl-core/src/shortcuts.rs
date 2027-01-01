@@ -118,10 +118,10 @@ fn canonical_key(raw: &str) -> Option<String> {
             }
         });
     }
-    if let Some(number) = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
-        if (1..=24).contains(&number) {
-            return Some(format!("F{number}"));
-        }
+    if let Some(number) = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())
+        && (1..=24).contains(&number)
+    {
+        return Some(format!("F{number}"));
     }
     match raw {
         "," => Some(",".into()),

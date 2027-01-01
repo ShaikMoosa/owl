@@ -191,12 +191,12 @@ impl Settings {
                 "retention must be at most 3650 days".into(),
             ));
         }
-        if let Some(seconds) = self.quick_access.auto_close_seconds {
-            if seconds == 0 || seconds > 3600 {
-                return Err(SettingsError::Validation(
-                    "auto-close must be between 1 and 3600 seconds".into(),
-                ));
-            }
+        if let Some(seconds) = self.quick_access.auto_close_seconds
+            && (seconds == 0 || seconds > 3600)
+        {
+            return Err(SettingsError::Validation(
+                "auto-close must be between 1 and 3600 seconds".into(),
+            ));
         }
         if self.advanced.ocr_languages.is_empty()
             || self

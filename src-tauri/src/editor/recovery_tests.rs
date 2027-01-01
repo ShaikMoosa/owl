@@ -95,7 +95,9 @@ fn read(image: &RawImage) -> String {
     // A free turn leaves clear corners; show them as white paper.
     let bytes: Vec<u8> = image
         .rgba()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| {
             if p[3] == 0 {
                 [255; 4]

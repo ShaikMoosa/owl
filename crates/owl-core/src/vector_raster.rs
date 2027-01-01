@@ -439,7 +439,13 @@ fn paint_with_shadow(
         .map_err(|_| "shape is outside the supported range")?;
     paint(&mut layer, shape, geometry, (x0, y0));
     let cast = blur_mask(
-        layer.rgba().chunks_exact(4).map(|p| p[3]).collect(),
+        layer
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3])
+            .collect(),
         w,
         h,
         blur,
@@ -457,7 +463,7 @@ fn paint_with_shadow(
             }
         }
     }
-    for (index, pixel) in layer.rgba().chunks_exact(4).enumerate() {
+    for (index, pixel) in layer.rgba().as_chunks::<4>().0.iter().enumerate() {
         if pixel[3] > 0 {
             let (x, y) = ((index % w) as i32, (index / w) as i32);
             set_px(

@@ -385,7 +385,7 @@ pub fn render_collage(
     }
     let mut canvas =
         RawImage::new(w, h, vec![0; w as usize * h as usize * 4]).map_err(|_| "invalid canvas")?;
-    for px in canvas.rgba_mut().chunks_exact_mut(4) {
+    for px in canvas.rgba_mut().as_chunks_mut::<4>().0 {
         px.copy_from_slice(&rgba(background));
     }
     for (image, cell) in images.iter().zip(&layout.cells) {
@@ -518,7 +518,7 @@ mod tests {
         .unwrap();
         let mut c2 = raw(12, 3, [0, 0, 0, 255]);
         rasterize_vector(&mut c2, &line).unwrap();
-        assert!(c2.rgba().chunks_exact(4).any(|p| p[0] == 255));
+        assert!(c2.rgba().as_chunks::<4>().0.iter().any(|p| p[0] == 255));
         let rot = VectorShape {
             rotation_degrees: 30,
             ..shape
@@ -561,7 +561,9 @@ mod tests {
         assert!(
             canvas
                 .rgba()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[0] > 0 && p[0] < 255)
         );
     }
@@ -572,7 +574,10 @@ mod tests {
             curved: false,
         };
         let canvas = drawn(arrow, (50, 40), white_stroke(6, 50));
-        assert_eq!(canvas.rgba().chunks_exact(4).map(|p| p[0]).max(), Some(127));
+        assert_eq!(
+            canvas.rgba().as_chunks::<4>().0.iter().map(|p| p[0]).max(),
+            Some(127)
+        );
     }
     #[test]
     fn strokes_wider_than_sixteen_pixels_keep_their_width() {
@@ -624,7 +629,9 @@ mod tests {
         );
         let shades: Vec<u8> = canvas
             .rgba()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[0])
             .filter(|&red| red > 0)
             .collect();
@@ -887,7 +894,7 @@ mod tests {
         .unwrap();
         let mut canvas = raw(22, 12, [0, 0, 0, 255]);
         rasterize_vector(&mut canvas, &ellipse).unwrap();
-        assert!(canvas.rgba().chunks_exact(4).any(|p| p[0] == 255));
+        assert!(canvas.rgba().as_chunks::<4>().0.iter().any(|p| p[0] == 255));
         assert_eq!(at(&canvas, 2, 1), 0);
         style.opacity = 0;
         let invisible = from_drag(

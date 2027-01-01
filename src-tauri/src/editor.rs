@@ -87,7 +87,7 @@ fn capture_png(
 
 /// JPEG has no transparency, so the clear corners of a free turn become white.
 fn flatten_on_white(image: &mut RawImage) {
-    for pixel in image.rgba_mut().chunks_exact_mut(4) {
+    for pixel in image.rgba_mut().as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
         for channel in &mut pixel[..3] {
             let mixed = u32::from(*channel) * alpha + 255 * (255 - alpha);
