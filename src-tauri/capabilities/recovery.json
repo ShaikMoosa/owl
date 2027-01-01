@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "recovery",
+  "description": "The window offering unsaved work back after a crash",
+  "windows": ["recovery"],
+  "permissions": [
+    "core:window:allow-destroy",
+    "core:window:allow-start-dragging",
+    "allow-recovery-list",
+    "allow-recovery-reopen"
+  ]
+}

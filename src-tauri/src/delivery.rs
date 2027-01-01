@@ -45,6 +45,16 @@ pub fn save_named(
         OutputFormat::Jpeg => "jpg",
         OutputFormat::Webp => "webp",
     };
+    save_named_as(directory, name, ext, file)
+}
+
+/// [`save_named`] for a file with the extension `ext`.
+pub fn save_named_as(
+    directory: &Path,
+    name: String,
+    ext: &str,
+    file: &[u8],
+) -> Result<PathBuf, String> {
     let context = NamingContext {
         name,
         ext: ext.into(),

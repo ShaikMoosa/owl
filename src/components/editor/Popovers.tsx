@@ -359,3 +359,22 @@ export function StylePopover({ style, arrows, remember, onRemember, onStyle, onG
     </section>
   );
 }
+
+/** Where the counting starts again (Figma 16:1731, "1, 2, 3"). */
+export function CounterPopover({ next, onNext, restarted, onRestart }: {
+  /** The next counter placed will be a 1. */
+  next: boolean;
+  onNext: () => void;
+  /** Whether the selected counter starts at 1; `null` with none selected. */
+  restarted: boolean | null;
+  onRestart: () => void;
+}) {
+  return (
+    <section className="annotate-popover annotate-width-popover annotate-counter-popover" aria-label="Numbering">
+      <button type="button" aria-pressed={next} onClick={onNext}>Next counter starts at 1</button>
+      {restarted !== null && (
+        <button type="button" aria-pressed={restarted} onClick={onRestart}>This counter starts at 1</button>
+      )}
+    </section>
+  );
+}

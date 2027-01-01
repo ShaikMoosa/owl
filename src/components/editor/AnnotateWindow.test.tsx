@@ -1,38 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import AnnotateWindow from "./AnnotateWindow";
 import type { EditorHost } from "./host";
+import { drag, drawn, fakeHost, hash, surface } from "./testHost";
 import type { Shape } from "../../lib/annotate";
-
-const hash = "ab".repeat(32);
-
-function fakeHost(overrides: Partial<EditorHost> = {}) {
-  let requestClose: () => boolean = () => false;
-  const base = {
-    load: vi.fn(async () => ({ url: "blob:capture", width: 400, height: 300 })),
-    copy: vi.fn(async () => {}),
-    readText: vi.fn(async () => ({ text: "", lines: [], language: "en-GB", links: [] as string[], copyError: null })),
-    save: vi.fn(async () => "C:\\Pictures\\Owl\\Overview.png"),
-    minimize: vi.fn(async () => {}),
-    toggleMaximize: vi.fn(async () => {}),
-    close: vi.fn(async () => {}),
-    destroy: vi.fn(async () => {}),
-    keepOpen: vi.fn(async () => {}),
-    // jsdom has no canvas, so text is a stand-in picture of its box.
-    drawText: vi.fn((shape: Shape) => ({
-      url: "data:image/png;base64,AA==",
-      png: [1],
-      width: Math.abs(shape.end.x - shape.start.x) + 1,
-      height: 32
-    })),
-    onCloseRequested: vi.fn(async (handler: () => boolean) => {
-      requestClose = handler;
-      return () => {};
-    })
-  } satisfies EditorHost;
-  const host = { ...base, ...overrides } as typeof base;
-  return { host, requestClose: () => { let kept = false; act(() => { kept = requestClose(); }); return kept; } };
-}
 
 async function open(overrides: Partial<EditorHost> = {}) {
   localStorage.clear();
@@ -40,15 +11,6 @@ async function open(overrides: Partial<EditorHost> = {}) {
   render(<AnnotateWindow outputHash={hash} host={fake.host} />);
   await screen.findByRole("img", { name: "Capture being annotated" });
   return fake;
-}
-
-const surface = () => screen.getByTestId("annotate-surface");
-const drawn = () => surface().querySelectorAll("[data-shape]");
-
-function drag(from: [number, number], to: [number, number]) {
-  fireEvent.pointerDown(surface(), { button: 0, clientX: from[0], clientY: from[1] });
-  fireEvent.pointerMove(surface(), { clientX: to[0], clientY: to[1] });
-  fireEvent.pointerUp(surface(), { clientX: to[0], clientY: to[1] });
 }
 
 const copy = () => userEvent.click(screen.getByRole("button", { name: "Copy" }));
@@ -74,6 +36,18 @@ test("a drag draws an arrow and Copy sends it to Rust", async () => {
   expect(host.copy).toHaveBeenCalledWith(hash, expect.anything(), { angle: 0 });
   expect(sent(host)).toMatchObject([{ kind: { Arrow: { curved: false } }, drag_start: { x: 20, y: 30 }, drag_end: { x: 120, y: 90 } }]);
   expect(await screen.findByText("Copied to the clipboard.")).toBeInTheDocument();
+});
+
+test("what is exported does not depend on the zoom it was looked at", async () => {
+  const { host } = await open();
+  drag([20, 30], [120, 90]);
+  await copy();
+  const atFit = host.copy.mock.lastCall;
+  for (const zoom of ["0.25", "2"]) {
+    fireEvent.change(screen.getByRole("combobox", { name: "Zoom" }), { target: { value: zoom } });
+    await copy();
+    expect(host.copy.mock.lastCall).toEqual(atFit);
+  }
 });
 
 test("undo and redo work from the keyboard", async () => {

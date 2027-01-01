@@ -168,6 +168,18 @@ impl ExportService {
     }
 }
 
+/// Put `bytes` at `path` all at once: what was there stays until they are all
+/// written.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    let filename = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    write_atomic(path, &filename, bytes, OverwritePolicy::Replace)
+        .map(|_| ())
+        .map_err(std::io::Error::other)
+}
+
 fn write_atomic(
     path: &Path,
     filename: &str,

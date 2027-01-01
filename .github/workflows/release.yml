@@ -53,6 +53,24 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri -- build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --locked
 
+      # What the redaction tests found for this commit, signed with the update
+      # key so the file can be told apart from one written by anybody else.
+      - name: Report the redaction tests
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          {
+            echo "Owl $GITHUB_REF_NAME redaction tests"
+            echo "commit $GITHUB_SHA"
+            echo "run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            date -u +%Y-%m-%dT%H:%M:%SZ
+            cargo test --locked -p owl-desktop --lib recovery_tests -- --nocapture
+            cargo test --locked -p owl-desktop --lib autosave
+          } | tee redaction-report.txt
+          npm run tauri -- signer sign redaction-report.txt
+
       - name: Draft the release
         shell: bash
         env:
@@ -66,4 +84,5 @@ jobs:
             "docs/release-notes/$GITHUB_REF_NAME.md" "$key" > latest.json
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Owl $GITHUB_REF_NAME" --notes-file "docs/release-notes/$GITHUB_REF_NAME.md" \
-            "$setup" "$setup.sig" "$setup.sha256" latest.json
+            "$setup" "$setup.sig" "$setup.sha256" latest.json \
+            redaction-report.txt redaction-report.txt.sig

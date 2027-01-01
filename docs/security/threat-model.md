@@ -34,6 +34,13 @@
   directories; never concatenate raw user filenames into paths.
 - **Token theft** → OS credential store, never plaintext settings/logs;
   expiring/revocable sessions.
+- **Project file leaking what it redacts** → a `.owl` holds the drawing and a
+  flattened preview, never the original. It names its capture by a hash keyed to
+  a random key on this PC, so the name cannot confirm a guess at the picture.
+- **Hostile `.owl` file** → size, schema, shape ranges and preview are checked
+  before use; unknown fields are refused and it carries no paths.
+- **Autosaved drawings** → kept under the app data directory as the drawing and
+  the capture's name, never pixels; removed once saved or given up.
 - **Update tampering** → signed manifests/artifacts verified before install.
 - **Supply chain** → lockfiles, pinned GitHub Actions, dependency/CVE review.
 

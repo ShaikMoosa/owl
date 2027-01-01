@@ -49,19 +49,23 @@ const TOOLS: { name: string; icon: string; tool: Tool }[] = [
   { name: "Highlighter", icon: highlighter, tool: "highlighter" }
 ];
 
-const STYLE_ICONS = { arrow: styleArrow, line: styleLine, redact: pixelate, text };
+const STYLE_ICONS = { arrow: styleArrow, line: styleLine, redact: pixelate, text, counter };
 
 export type PopoverName = "color" | "width" | "style";
 /** One toolbar menu; `disabled` when the tool in hand ignores it. */
 export type Menu = { name: string; disabled: boolean };
 
-export default function Toolbar({ tool, onTool, cropping, onCrop, styleIcon, color, size, menus, popover, onPopover, popovers, onSaveAs, window }: {
+export default function Toolbar({ tool, onTool, cropping, onCrop, styleIcon, color, size, menus, popover, onPopover, popovers, onSaveAs, unsaved = false, idle = false, window }: {
+  /** The drawing is not all in a file. */
+  unsaved?: boolean;
+  /** There is no picture: everything but the window's own buttons is off. */
+  idle?: boolean;
   tool: Tool;
   onTool: (tool: Tool) => void;
   cropping: boolean;
   onCrop: () => void;
   /** What the style button shows for the thing it styles. */
-  styleIcon: "arrow" | "line" | "redact" | "text";
+  styleIcon: keyof typeof STYLE_ICONS;
   color: string;
   /** What the size button reads: a width, a text size, a strength or a dim. */
   size: string;
@@ -92,6 +96,7 @@ export default function Toolbar({ tool, onTool, cropping, onCrop, styleIcon, col
 
   return (
     <header className="annotate-toolbar" data-tauri-drag-region>
+      <fieldset className="annotate-idle" disabled={idle}>
       <div className="annotate-group">
         <button type="button" className="annotate-tool" aria-label="Crop" title="Crop" aria-pressed={cropping} onClick={onCrop}>
           <img src={crop} alt="" />
@@ -117,8 +122,18 @@ export default function Toolbar({ tool, onTool, cropping, onCrop, styleIcon, col
       {trigger("color", "annotate-color-button", <span className="annotate-dot" style={{ background: color }} />)}
       {trigger("width", "annotate-width-button", <span>{size}</span>)}
       {trigger("style", "annotate-style-button", <img src={STYLE_ICONS[styleIcon]} alt="" />)}
+      </fieldset>
       <div className="annotate-toolbar-end" data-tauri-drag-region>
-        <button type="button" className="annotate-button annotate-primary" onClick={onSaveAs}>Save as…</button>
+        <button
+          type="button"
+          className="annotate-button annotate-primary annotate-save"
+          disabled={idle}
+          title={unsaved ? "Unsaved changes" : undefined}
+          onClick={onSaveAs}
+        >
+          Save as…
+          {unsaved && <span className="annotate-unsaved-dot" aria-hidden />}
+        </button>
         <div className="annotate-window-controls">
           <button type="button" aria-label="Minimize" onClick={window.minimize}><img src={windowMinimize} alt="" /></button>
           <button type="button" aria-label="Maximize" onClick={window.toggleMaximize}><img src={windowMaximize} alt="" /></button>

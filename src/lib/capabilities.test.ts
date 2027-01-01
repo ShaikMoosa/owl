@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import area from "../../src-tauri/capabilities/area.json";
+import recovery from "../../src-tauri/capabilities/recovery.json";
 import editor from "../../src-tauri/capabilities/editor.json";
 import main from "../../src-tauri/capabilities/default.json";
 import config from "../../src-tauri/tauri.conf.json";
@@ -29,13 +30,13 @@ describe("command allowlist", () => {
   });
 
   it("grants only declared commands", () => {
-    for (const capability of [main, area, editor]) {
+    for (const capability of [main, area, editor, recovery]) {
       expect(declared).toEqual(expect.arrayContaining(granted(capability)));
     }
   });
 
   it("grants every command the screens call to some window", () => {
-    const anywhere = [main, area, editor].flatMap(granted);
+    const anywhere = [main, area, editor, recovery].flatMap(granted);
     expect(invoked.length).toBeGreaterThan(30);
     // Registry lookups with no caller on screen yet.
     expect(invoked.filter((name) => name !== "describe_action" && !anywhere.includes(name))).toEqual([]);
@@ -51,8 +52,17 @@ describe("command allowlist", () => {
   it("gives an editor only what an editor does", () => {
     expect(editor.windows).toEqual(["editor-*"]);
     expect(granted(editor).sort()).toEqual(
-      ["copy_annotated", "copy_text", "keep_open", "read_annotated_text", "read_capture_png", "save_annotated"]
+      [
+        "capture_for_editor", "copy_annotated", "copy_text", "discard_draft", "editor_session", "keep_open",
+        "locate_original", "open_file", "open_recent", "project_preview", "read_annotated_text", "read_capture_png",
+        "save_annotated", "save_draft", "save_project"
+      ]
     );
+  });
+
+  it("gives the recovery window only recovery", () => {
+    expect(recovery.windows).toEqual(["recovery"]);
+    expect(granted(recovery).sort()).toEqual(["recovery_list", "recovery_reopen"]);
   });
 
   it("keeps the main window's grants to itself", () => {
@@ -60,7 +70,7 @@ describe("command allowlist", () => {
   });
 
   it("never grants the updater or a shell to a page", () => {
-    for (const capability of [main, area, editor]) {
+    for (const capability of [main, area, editor, recovery]) {
       expect(capability.permissions.filter((name) => /^(updater|shell|fs|process|http):/.test(name))).toEqual([]);
     }
   });

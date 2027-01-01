@@ -2754,8 +2754,9 @@ dependencies = [
 
 [[package]]
 name = "owl-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "base64 0.23.1",
  "blake3",
  "image",
  "keyring",
@@ -2769,10 +2770,12 @@ dependencies = [
 
 [[package]]
 name = "owl-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "getrandom 0.3.4",
  "owl-core",
  "owl-platform-windows",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tauri",
@@ -2788,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "owl-platform-windows"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "owl-core",
  "serde",
