@@ -129,6 +129,20 @@ impl Scene {
             if !is_color(&shape.color) {
                 return Err("a shape has no usable colour");
             }
+            // The limits of what the editor offers and the exporter accepts.
+            if !(1..=64).contains(&shape.width)
+                || shape.opacity > 100
+                || shape.strength.is_some_and(|strength| strength > 100)
+                || shape.dim.is_some_and(|dim| dim > 95)
+                || shape
+                    .font_size
+                    .is_some_and(|size| !(1..=500).contains(&size))
+                || shape
+                    .rotation
+                    .is_some_and(|turn| !(-360..=360).contains(&turn))
+            {
+                return Err("a shape has a setting Owl does not offer");
+            }
             let points = shape.points.as_deref().unwrap_or_default();
             if points.len() > MAX_POINTS {
                 return Err("a stroke is too long");
@@ -194,6 +208,14 @@ mod tests {
         assert!(spoiled(|s| s.shapes[0].id.clear()));
         assert!(spoiled(|s| s.shapes[0].color = "red".into()));
         assert!(spoiled(|s| s.shapes[0].start.x = MAX_COORDINATE + 1));
+        assert!(spoiled(|s| s.shapes[0].width = 0));
+        assert!(spoiled(|s| s.shapes[0].width = 500));
+        assert!(spoiled(|s| s.shapes[0].opacity = 101));
+        assert!(spoiled(|s| s.shapes[0].rotation = Some(1000)));
+        assert!(spoiled(|s| s.shapes[6].strength = Some(101)));
+        assert!(spoiled(|s| s.shapes[8].dim = Some(96)));
+        assert!(spoiled(|s| s.shapes[11].font_size = Some(0)));
+        assert!(spoiled(|s| s.shapes[11].font_size = Some(5000)));
         assert!(spoiled(
             |s| s.shapes[9].points = Some(vec![PointI::new(0, 0); MAX_POINTS + 1])
         ));
