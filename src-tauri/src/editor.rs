@@ -151,7 +151,7 @@ fn is_editor(label: &str) -> bool {
     label.starts_with("editor-")
 }
 
-fn any_open<R: Runtime>(app: &AppHandle<R>) -> bool {
+pub(crate) fn any_open<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.webview_windows().keys().any(|label| is_editor(label))
 }
 

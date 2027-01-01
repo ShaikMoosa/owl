@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  AppWindow, Camera, Clock, Crop, Lock, Monitor, Pencil, ScanText, ScrollText, Settings, Timer, Video
+  AppWindow, Camera, Clock, Crop, Download, Lock, Monitor, Pencil, ScanText, ScrollText, Settings, Timer, Video
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,8 @@ import LiveCapture from "./components/LiveCapture";
 import ShortcutSettings from "./components/ShortcutSettings";
 import OpenImage from "./components/OpenImage";
 import TextSettings from "./components/TextSettings";
+import Updates, { useUpdates } from "./components/Updates";
+import type { UpdatesApi } from "./components/Updates";
 import { onAction, showWindow } from "./lib/bridge";
 import type { CaptureMode } from "./components/LiveCapture";
 
@@ -39,7 +41,8 @@ const DESTINATIONS: { view: View | null; label: string; icon: LucideIcon }[] = [
   { view: "settings", label: "Settings", icon: Settings }
 ];
 
-export default function App({ subscribe = onAction }: { subscribe?: typeof onAction } = {}) {
+export default function App({ subscribe = onAction, updatesApi }: { subscribe?: typeof onAction; updatesApi?: UpdatesApi } = {}) {
+  const updates = useUpdates(updatesApi);
   const [view, setView] = useState<View>("capture");
   const [mode, setMode] = useState<CaptureMode>("fullscreen");
   // Kept here so the filter lasts for the session.
@@ -102,7 +105,12 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
             </Button>
           ))}
         </nav>
-        <p className="mt-auto flex items-start gap-2 px-2 text-xs text-muted-foreground">
+        {updates.available && (
+          <Button variant="outline" size="sm" className="mt-auto" onClick={() => setView("settings")}>
+            <Download /> Update to {updates.available.version}
+          </Button>
+        )}
+        <p className={`${updates.available ? "" : "mt-auto "}flex items-start gap-2 px-2 text-xs text-muted-foreground`}>
           <Lock className="mt-0.5 size-3.5 shrink-0" /> Captures stay on this device.
         </p>
       </aside>
@@ -118,6 +126,7 @@ export default function App({ subscribe = onAction }: { subscribe?: typeof onAct
           <div className="flex flex-col gap-6">
             <ShortcutSettings />
             <TextSettings />
+            <Updates updates={updates} />
           </div>
         )}
         {/* Stays mounted so the shortcut works from any view. */}

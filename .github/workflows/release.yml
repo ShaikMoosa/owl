@@ -1,0 +1,68 @@
+name: Release
+
+# On a v* tag: run every CI check, then build the installer and leave it as a
+# draft release. Nothing reaches users until someone publishes the draft, and
+# installed copies only find it if it is published as a full release, not a
+# pre-release. See docs/releasing.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  installer:
+    name: Installer — build, sign and draft the release
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the tag, the notes and the signing key
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ("v$($config.version)" -ne $env:GITHUB_REF_NAME) {
+            throw "Tag $env:GITHUB_REF_NAME does not match version $($config.version)."
+          }
+          if (-not (Test-Path "docs/release-notes/$env:GITHUB_REF_NAME.md")) {
+            throw "Write docs/release-notes/$env:GITHUB_REF_NAME.md first."
+          }
+          if (-not $config.plugins.updater.pubkey) { throw "No updater public key in tauri.conf.json. See docs/releasing.md." }
+          if (-not $env:KEY) { throw "No TAURI_SIGNING_PRIVATE_KEY secret. See docs/releasing.md." }
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Build and sign the installer
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --locked
+
+      - name: Draft the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          setup=$(ls target/release/bundle/nsis/*-setup.exe)
+          (cd "$(dirname "$setup")" && sha256sum "$(basename "$setup")" > "$(basename "$setup").sha256")
+          node .github/scripts/latest-json.mjs "$setup" "${GITHUB_REF_NAME#v}" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            "docs/release-notes/$GITHUB_REF_NAME.md" > latest.json
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Owl $GITHUB_REF_NAME" --notes-file "docs/release-notes/$GITHUB_REF_NAME.md" \
+            "$setup" "$setup.sig" "$setup.sha256" latest.json
