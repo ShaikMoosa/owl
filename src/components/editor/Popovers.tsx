@@ -304,6 +304,13 @@ export function TextPopover({ style, onStyle, onGestureEnd }: StyleProps) {
   );
 }
 
+/** Ready-made looks (SMO-385). Colour and arrow style stay as they are. */
+const LOOKS = [
+  { value: "Thin", name: "Thin", width: 2, opacity: 100, shadow: false },
+  { value: "Bold", name: "Bold", width: 8, opacity: 100, shadow: true },
+  { value: "Soft", name: "Soft", width: 6, opacity: 50, shadow: false }
+];
+
 export function StylePopover({ style, arrows, remember, onRemember, onStyle, onGestureEnd }: StyleProps & {
   /** Only arrows have arrow styles. */
   arrows: boolean;
@@ -356,6 +363,14 @@ export function StylePopover({ style, arrows, remember, onRemember, onStyle, onG
           onClick={() => onRemember(!remember)}
         />
       </div>
+      <p className="annotate-caption">Presets</p>
+      <Segments label="Presets" options={LOOKS}
+        value={LOOKS.find((look) => look.width === style.width && look.opacity === style.opacity
+          && look.shadow === (style.shadow === true))?.value ?? ""}
+        onPick={(picked) => {
+          const { width, opacity, shadow } = LOOKS.find((look) => look.value === picked)!;
+          onStyle({ width, opacity, shadow });
+        }} />
     </section>
   );
 }

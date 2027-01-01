@@ -1,6 +1,6 @@
 import { memo } from "react";
 import {
-  arrowHeadPoints, boundsOf, centreOf, controlOf, cornerRadius, canTurn, taperedPoints
+  arrowHeadPoints, boundsOf, centreOf, controlOf, cornerRadius, canTurn, opacityOf, taperedPoints
 } from "../../lib/annotate";
 import type { Point, Shape } from "../../lib/annotate";
 import { cellGrey, cellSize, PERIOD } from "../../lib/redaction";
@@ -78,7 +78,7 @@ function Mark({ shape, numbers, bitmaps }: { shape: Shape } & MarkData) {
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const
   };
-  const common = { "data-shape": shape.id, opacity: shape.opacity / 100 };
+  const common = { "data-shape": shape.id, opacity: opacityOf(shape) / 100 };
   switch (shape.kind) {
     case "box":
       return <rect {...common} {...line} strokeLinejoin="miter" x={b.x} y={b.y} width={b.width} height={b.height} rx={cornerRadius(shape)} />;

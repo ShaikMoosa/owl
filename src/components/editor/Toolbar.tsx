@@ -49,7 +49,7 @@ const TOOLS: { name: string; icon: string; tool: Tool }[] = [
   { name: "Highlighter", icon: highlighter, tool: "highlighter" }
 ];
 
-const STYLE_ICONS = { arrow: styleArrow, line: styleLine, redact: pixelate, text, counter };
+const STYLE_ICONS = { arrow: styleArrow, line: styleLine, redact: pixelate, text, counter, spotlight };
 
 export type PopoverName = "color" | "width" | "style";
 /** One toolbar menu; `disabled` when the tool in hand ignores it. */

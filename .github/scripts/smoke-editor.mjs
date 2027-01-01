@@ -1,7 +1,9 @@
 // Built-app check of the editor (SMO-381 to 386, 391, 450, and autosave):
 // opening PNG, JPEG and WebP by choosing, dropping and pasting; how the editor
-// looks; keeping the editor when a capture is already up; drawing at 150 % scaling; the saved palette after a restart; work kept
-// through a forced end; and a project opened again from its file.
+// looks, with its pencil, text, spotlight and ready-made styles; keeping the
+// editor when a capture is already up; drawing at 150 % scaling; the saved
+// palette after a restart; work kept through a forced end; and a project opened
+// again from its file.
 //
 //   node .github/scripts/smoke-editor.mjs target/release/owl-desktop.exe [--update]
 //
@@ -156,6 +158,15 @@ async function editorWindow(scale = 1) {
     await mouse("mouseReleased", to);
     await sleep(150);
   };
+  /** One stroke through several points, each a pair of fractions of the surface. */
+  const stroke = async (points) => {
+    const b = await box(SURFACE);
+    const at = points.map(([x, y]) => ({ x: b.x + b.width * x, y: b.y + b.height * y }));
+    await mouse("mousePressed", at[0]);
+    for (const point of at.slice(1)) await mouse("mouseMoved", point);
+    await mouse("mouseReleased", at.at(-1));
+    await sleep(150);
+  };
   const key = (name, code, virtual) => page.send("Input.dispatchKeyEvent",
     { type: "keyDown", key: name, code, windowsVirtualKeyCode: virtual });
   const escape = () => key("Escape", "Escape", 27);
@@ -190,7 +201,7 @@ async function editorWindow(scale = 1) {
     saved.push(path);
     return { path, bytes: readFileSync(path) };
   };
-  return { page, box, press, tool, draw, key, escape, shapes, close, save, gone };
+  return { page, box, press, tool, draw, stroke, key, escape, shapes, close, save, gone };
 }
 
 const size = (page) => page.run(`(() => {
@@ -323,6 +334,31 @@ try {
     `document.querySelector('[aria-label="Saved palette"] [aria-label="${PALETTE_COLOUR}"]') !== null`);
   await editor.close();
 
+  // Pencil, text and spotlight (SMO-384), and a ready-made style (SMO-385).
+  await defaultStyle();
+  editor = await open("choose", "image/png", "smoke.png");
+  await editor.tool("Box");
+  await editor.press('[aria-label="Style"]');
+  await editor.page.run(`[...document.querySelectorAll('[aria-label="Presets"] button')]
+    .find((button) => button.textContent === "Bold").click()`);
+  report.presetWidth = await editor.page.run(`document.querySelector('[aria-label="Width"]').textContent.trim()`);
+  await screen(editor, "presets");
+  await editor.escape();
+  await editor.tool("Pencil");
+  await editor.stroke([[0.1, 0.35], [0.18, 0.24], [0.27, 0.38], [0.36, 0.26], [0.45, 0.34]]);
+  await editor.tool("Text");
+  await editor.draw(0.08, 0.55, 0.62, 0.7);
+  await until("the text box", () => editor.page.run(`document.querySelector("textarea") !== null`));
+  await editor.page.send("Input.insertText", { text: "Owl 0123 — Grüße" });
+  await editor.escape();
+  await editor.escape();
+  await screen(editor, "pencil-text");
+  await editor.tool("Spotlight");
+  await editor.draw(0.55, 0.2, 0.92, 0.6);
+  await screen(editor, "spotlight");
+  report.markedTools = await editor.shapes();
+  await editor.close();
+
   // 3. 150 % scaling: a box lands where it was dragged, and nothing is cut off.
   editor = await open("choose", "image/png", "smoke.png");
   await editor.page.send("Emulation.setDeviceMetricsOverride",
@@ -397,7 +433,7 @@ try {
 console.log(JSON.stringify(report, null, 2));
 const expected = {
   droppedJpeg: "800 x 500", pastedWebp: "800 x 500", chosenPng: "800 x 500",
-  drawn: 7, recoveredShapes: 2, projectShapes: 2,
+  drawn: 7, presetWidth: "8 px", markedTools: 3, recoveredShapes: 2, projectShapes: 2,
   eyedropperOffered: true, editorStaysWhileCapturing: true, fitsAt150: true, recoveryFits: true, paletteAfterRestart: true,
   projectExportsTheSame: true, recoveredExportsTheSame: true, offeredAgain: false
 };
