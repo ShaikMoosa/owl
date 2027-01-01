@@ -34,7 +34,7 @@ This is not a code-signing certificate: Windows still warns about the installer.
 2. Merge to `main`, then tag that commit `v<version>` and push the tag.
 3. `release.yml` runs every check, the redaction tests among them, and leaves a
    draft release with the installer, its signature and checksum, and
-   `latest.json`.
+   `latest.json`. It stops if the secret does not match the public key.
 4. Try the installer, then publish the draft **as a full release**. GitHub's
    "latest release", which the app reads, ignores pre-releases.
 

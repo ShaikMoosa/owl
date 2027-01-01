@@ -101,23 +101,30 @@ pub async fn check_for_update(app: AppHandle) -> Result<Option<AvailableUpdate>,
     Ok(offered)
 }
 
+/// Installing ends Owl without asking the editors, and unsaved work with it.
+fn keep_unsaved_work(app: &AppHandle) -> Result<(), String> {
+    if editor::any_open(app) {
+        return Err("Close the Annotate windows first, so nothing unsaved is lost.".into());
+    }
+    Ok(())
+}
+
 /// Download the offered version and run its installer. On Windows the installer
 /// ends this process and starts the new one.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
-    // Installing ends Owl without asking the editors, and unsaved work with it.
-    if editor::any_open(&app) {
-        return Err("Close the Annotate windows first, so nothing unsaved is lost.".into());
-    }
+    keep_unsaved_work(&app)?;
     let update = app
         .state::<Pending>()
         .found()
         .clone()
         .ok_or("Check for updates first.")?;
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|error| format!("Could not install the update: {error}"))?;
+    let failed =
+        |error: tauri_plugin_updater::Error| format!("Could not install the update: {error}");
+    let installer = update.download(|_, _| {}, || {}).await.map_err(failed)?;
+    // A capture may have been opened in Annotate while it downloaded.
+    keep_unsaved_work(&app)?;
+    update.install(installer).map_err(failed)?;
     app.restart()
 }
 

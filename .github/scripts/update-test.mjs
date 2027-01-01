@@ -103,6 +103,16 @@ try {
   await click(main, "Capture");
   await click(main, "Capture fullscreen");
   report.captured = await until("a capture in History", async () => (await historyCount()) >= 1);
+  // Left open in Annotate, where unsaved work would be.
+  await until("the capture's Annotate button", () => main.run(`(() => {
+    const button = [...document.querySelectorAll('section[aria-label="Fullscreen capture"] button')]
+      .find((b) => b.textContent.trim() === "Annotate" && b.checkVisibility());
+    button?.click();
+    return Boolean(button);
+  })()`));
+  const editorTarget = async () => (await targets()).find((t) => t.url.includes("#annotate="));
+  const editor = await attach(await until("an editor window", editorTarget, 30_000));
+  await until("the editor to render", () => editor.run('document.querySelector(\'[aria-label="Close"]\') !== null'));
   await click(main, "Settings");
 
   // 4. An installer that was changed on the way is refused.
@@ -111,8 +121,18 @@ try {
   await click(main, "Check for updates");
   await until("the new version to be offered",
     async () => (await updatesText()).includes(`Owl ${newVersion} is available.`));
+  // Not while an editor is open.
   await click(main, "Install and restart");
-  report.tamperedRefusal = await until("the refusal", alerts, 120_000);
+  report.editorKept = await until("the refusal for the open editor",
+    async () => (await alerts()).includes("Close the Annotate windows first"), 60_000);
+  await editor.run('document.querySelector(\'[aria-label="Close"]\').click()').catch(() => {});
+  await until("the editor to close", async () => !(await editorTarget()), 30_000);
+
+  await click(main, "Install and restart");
+  report.tamperedRefusal = await until("the refusal", async () => {
+    const said = await alerts();
+    return said.includes("Could not install") ? said : null;
+  }, 120_000);
   report.tamperedRefused = report.tamperedRefusal.includes("Could not install the update")
     && installedVersion() === oldVersion && running();
 
@@ -157,8 +177,8 @@ try {
 }
 
 const expected = [
-  "installed", "registered", "offlineQuiet", "offlineExplained", "captured", "tamperedRefused",
-  "updated", "restarted", "settingKept", "historyKept", "removed", "settingsLeft"
+  "installed", "registered", "offlineQuiet", "offlineExplained", "captured", "editorKept",
+  "tamperedRefused", "updated", "restarted", "settingKept", "historyKept", "removed", "settingsLeft"
 ];
 const failed = expected.filter((name) => !report[name]);
 if (report.error) failed.push("error");

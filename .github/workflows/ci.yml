@@ -38,6 +38,7 @@ jobs:
   audit:
     name: Dependencies — no known high or critical advisories
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -65,6 +66,8 @@ jobs:
       - run: cargo run -q -p owl-core --bin export-contracts -- contracts/actions.golden.json
       - run: git diff --exit-code -- contracts/actions.golden.json
       - name: Measure what the core tests cover
+        # bash, named, fails the step when the command before the pipe fails.
+        shell: bash
         run: |
           rustup component add llvm-tools-preview
           cargo install cargo-llvm-cov --locked

@@ -81,6 +81,20 @@ export function useUpdates(api: UpdatesApi = updatesApi) {
   return { settings, available, status, error, check, install, setAutomatic };
 }
 
+/** What the section says about this build and any newer one. */
+function summary({ settings, available, status }: ReturnType<typeof useUpdates>) {
+  if (!settings?.configured) return "This build of Owl cannot update itself.";
+  if (available) return `Owl ${available.version} is available.`;
+  if (status === "latest") return `Owl ${settings.currentVersion} is the latest version.`;
+  return `You have Owl ${settings.currentVersion}.`;
+}
+
+function buttonLabel({ available, status }: ReturnType<typeof useUpdates>) {
+  if (status === "checking") return "Checking…";
+  if (status === "installing") return "Installing…";
+  return available ? "Install and restart" : "Check for updates";
+}
+
 /** The Updates section of Settings. Figma has no screen for it. */
 export default function Updates({ updates }: { updates: ReturnType<typeof useUpdates> }) {
   const { settings, available, status, error } = updates;
@@ -96,15 +110,7 @@ export default function Updates({ updates }: { updates: ReturnType<typeof useUpd
       {settings && (
         <ul className="divide-y rounded-[10px] border bg-card px-3 text-[13px]">
           <li className="flex items-center gap-3 py-2">
-            <span className="flex-1">
-              {!settings.configured
-                ? "This build of Owl cannot update itself."
-                : available
-                  ? `Owl ${available.version} is available.`
-                  : status === "latest"
-                    ? `Owl ${settings.currentVersion} is the latest version.`
-                    : `You have Owl ${settings.currentVersion}.`}
-            </span>
+            <span className="flex-1">{summary(updates)}</span>
             {settings.configured && (
               <button
                 type="button"
@@ -112,9 +118,7 @@ export default function Updates({ updates }: { updates: ReturnType<typeof useUpd
                 disabled={busy}
                 onClick={() => void (available ? updates.install() : updates.check())}
               >
-                {status === "checking" ? "Checking…"
-                  : status === "installing" ? "Installing…"
-                    : available ? "Install and restart" : "Check for updates"}
+                {buttonLabel(updates)}
               </button>
             )}
           </li>
