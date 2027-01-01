@@ -157,7 +157,8 @@ export default function Stage({
               ))}
               {CORNERS.map(([corner, right, down]) => (
                 // A bracket 22 long and 5 thick, reaching 2 outside the corner.
-                <path key={corner} data-bracket={corner} fill="#FFF" d="M-2 -2h22v5h-17v17h-5z"
+                // The dark edge shows it where the picture itself is white.
+                <path key={corner} data-bracket={corner} fill="#FFF" stroke="#000" strokeOpacity={0.4} strokeWidth={1} d="M-2 -2h22v5h-17v17h-5z"
                   transform={`translate(${crop.x - 0.5 + (right ? crop.width : 0)} ${crop.y - 0.5 + (down ? crop.height : 0)}) scale(${right ? -px : px} ${down ? -px : px})`} />
               ))}
               {cropHandles.map((item) => (

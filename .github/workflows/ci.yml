@@ -119,3 +119,12 @@ jobs:
             Set-ItemProperty -Path $key -Name owl-desktop.exe -Value "--remote-debugging-port=9333"
           }
       - run: node .github/scripts/smoke-previews.mjs target/release/owl-desktop.exe
+      - run: node .github/scripts/smoke-editor.mjs target/release/owl-desktop.exe
+      # The editor as this runner drew it, made-up pictures only, to set beside
+      # the reference pictures.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: editor-screens
+          path: ${{ runner.temp }}/owl-smoke-editor/*.png
+          if-no-files-found: ignore
