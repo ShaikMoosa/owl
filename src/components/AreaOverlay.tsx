@@ -5,6 +5,8 @@ import type { Selection } from "../lib/bridge";
 import { MIN_SIDE, centredRect, dragRect, moveRect, nudgeRect, resizeRect, sizeRect, toImagePoint } from "../lib/selection";
 import type { Handle } from "../lib/selection";
 import Magnifier from "./Magnifier";
+import ModeBar from "./ModeBar";
+import type { BarMode } from "./ModeBar";
 import TextCard from "./TextCard";
 import type { Reading } from "./TextCard";
 
@@ -38,10 +40,11 @@ const capturable = (rect: Selection) => rect.width >= MIN_SIDE && rect.height >=
 
 /**
  * Fullscreen selection surface drawn over the frozen display. In `text` mode the
- * area is read and copied as soon as it is chosen.
+ * area is read and copied as soon as it is chosen; `all` is All-In-One, whose
+ * bar moves between the modes.
  */
-export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "text" }) {
-  const reads = mode === "text";
+export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "text" | "all" }) {
+  const [reads, setReads] = useState(mode === "text");
   // What the latest read gave; `id` tells one read from the next.
   const [outcome, setOutcome] = useState<(Reading & { id: number }) | null>(null);
   const latest = useRef(0);
@@ -98,6 +101,22 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
   function forget() {
     latest.current += 1;
     setOutcome(null);
+  }
+
+  function pick(next: BarMode) {
+    if (next === "fullscreen") {
+      if (done.current || !frame) return;
+      done.current = true;
+      // The whole display is not an area to repeat later.
+      return void finishAreaCapture({ x: 0, y: 0, ...frame }, false);
+    }
+    const toText = next === "text";
+    if (toText === reads) return;
+    setReads(toText);
+    setDrag(null);
+    forget();
+    // An area already chosen is what Text is wanted for.
+    if (toText && rect && capturable(rect)) read(rect);
   }
 
   /** The image pixel under a point of the window. */
@@ -184,6 +203,11 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
   // Once the text is back the screen is shown as it was, with the lines marked.
   const result = outcome?.status === "done" ? outcome.result : null;
   const marked = result !== null && result.lines.length > 0;
+  const bar = mode === "all" && !outcome && drag === null
+    ? <ModeBar selected={reads ? "text" : "area"} onChoose={pick} />
+    : null;
+  // The controls under a selection, and half their width, which keeps them on screen.
+  const controls = { height: bar ? 124 : 52, half: bar ? 290 : 150 };
 
   return (
     <div
@@ -281,16 +305,19 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
             Press Enter to capture · Esc to cancel
           </p>
           <div
-            role="group"
-            aria-label="Selection size"
-            className="absolute flex -translate-x-1/2 cursor-default items-center gap-1.5 rounded-[10px] bg-[#202228] p-1.5 text-[13px] text-white"
+            className="absolute flex w-max -translate-x-1/2 cursor-default flex-col items-center gap-2"
             style={{
-              left: percent(rect.x + rect.width / 2, frame.width),
+              left: `clamp(${controls.half}px, ${percent(rect.x + rect.width / 2, frame.width)}, calc(100% - ${controls.half}px))`,
               // Inside the area when there is no room under it.
-              top: `min(calc(${percent(rect.y + rect.height, frame.height)} + 10px), calc(100% - 52px))`
+              top: `min(calc(${percent(rect.y + rect.height, frame.height)} + 10px), calc(100% - ${controls.height}px))`
             }}
             onPointerDown={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
+          >
+          <div
+            role="group"
+            aria-label="Selection size"
+            className="flex items-center gap-1.5 rounded-[10px] bg-[#202228] p-1.5 text-[13px] text-white"
           >
             <SideField label="Width" value={rect.width} apply={(v) => setRect(sizeRect(rect, "width", v, frame, ratio))} />
             <span className="text-white/60">×</span>
@@ -320,18 +347,27 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
               )}
             </select>
           </div>
+          {bar}
+          </div>
         </>
       )}
-      {!reads && !rect && (
-        <select
-          aria-label="Aspect ratio"
-          className="absolute bottom-6 left-1/2 h-8 -translate-x-1/2 cursor-default rounded-md bg-[#202228] px-2 text-[13px] text-white"
-          value={ratio ?? ""}
+      {/* The same controls when there is no selection to put them under. */}
+      {(reads || !rect) && drag === null && (bar || !reads) && (
+        <div className="absolute bottom-6 left-1/2 flex w-max -translate-x-1/2 cursor-default flex-col items-center gap-2"
           onPointerDown={(event) => event.stopPropagation()}
-          onChange={(event) => chooseRatio(event.target.value === "" ? null : Number(event.target.value))}
-        >
-          {RATIOS.map(({ label, value }) => <option key={label} value={value ?? ""}>{label}</option>)}
-        </select>
+          onDoubleClick={(event) => event.stopPropagation()}>
+          {!reads && (
+            <select
+              aria-label="Aspect ratio"
+              className="h-8 cursor-default rounded-md bg-[#202228] px-2 text-[13px] text-white"
+              value={ratio ?? ""}
+              onChange={(event) => chooseRatio(event.target.value === "" ? null : Number(event.target.value))}
+            >
+              {RATIOS.map(({ label, value }) => <option key={label} value={value ?? ""}>{label}</option>)}
+            </select>
+          )}
+          {bar}
+        </div>
       )}
       {notice && !rect && (
         <div role="status"

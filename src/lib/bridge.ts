@@ -186,9 +186,12 @@ export async function areaBackdrop(): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("area_backdrop");
 }
 
-/** Close the overlay; `null` cancels without capturing. */
-export async function finishAreaCapture(selection: Selection | null): Promise<void> {
-  return invoke<void>("finish_area_capture", { selection });
+/**
+ * Close the overlay; `null` cancels without capturing. `remember` keeps the
+ * selection for Capture previous area.
+ */
+export async function finishAreaCapture(selection: Selection | null, remember = true): Promise<void> {
+  return invoke<void>("finish_area_capture", { selection, remember });
 }
 
 export type TextLine = { text: string; bounds: Selection; confidence: number | null };
@@ -199,6 +202,12 @@ export type TextResult = {
   links: string[];
   copyError: string | null;
 };
+
+/** Freeze the display and open the overlay with the All-In-One mode bar. */
+export async function beginAllInOne(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("capture requires the Owl desktop runtime");
+  return invoke<void>("begin_all_in_one", { includeCursor, hideDesktopIcons });
+}
 
 /** Freeze the display and choose an area whose text is to be copied. */
 export async function beginTextCapture(includeCursor: boolean, hideDesktopIcons: boolean): Promise<void> {

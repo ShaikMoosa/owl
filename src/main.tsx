@@ -12,6 +12,7 @@ function Page() {
   const { hash } = window.location;
   if (hash === "#area") return <AreaOverlay />;
   if (hash === "#area-text") return <AreaOverlay mode="text" />;
+  if (hash === "#area-all") return <AreaOverlay mode="all" />;
   const capture = /^#annotate=([0-9a-f]+)$/i.exec(hash)?.[1];
   return capture ? <AnnotateWindow outputHash={capture} /> : <App />;
 }

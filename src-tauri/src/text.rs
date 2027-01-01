@@ -197,6 +197,7 @@ pub async fn read_area_text(
     selection: Selection,
 ) -> Result<TextResult, String> {
     let cut = session.cut(selection)?;
+    session.reading_text();
     let order = order.inner().clone();
     read_and_copy(handle(&window)?, order, advanced(&store), move || {
         RawImage::new(cut.width, cut.height, cut.rgba).map_err(|error| error.to_string())

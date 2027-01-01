@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { captureAsset, beginAreaCapture, beginTextCapture, readCaptureText, capturePreviousArea, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
+import { captureAsset, beginAllInOne, beginAreaCapture, beginTextCapture, readCaptureText, capturePreviousArea, copyCapture, onAction, onAreaResult, onHistoryFailed, openEditor, readCapturePng, retryCapture, saveCapture, showWindow } from "../lib/bridge";
 import TextCard from "./TextCard";
 import type { Reading } from "./TextCard";
 import type { CaptureAsset, RawCapture } from "../lib/bridge";
@@ -167,7 +167,7 @@ export default function LiveCapture({
   }
 
   // The subscription is made once, so it reaches the latest options through a ref.
-  const requested = useRef<(kind: CaptureMode | "previous") => void>(() => {});
+  const requested = useRef<(kind: CaptureMode | "previous" | "all") => void>(() => {});
   const areaDone = useRef<(produce: () => Promise<CaptureAsset>) => void>(() => {});
   useEffect(() => {
     requested.current = (kind) => {
@@ -175,7 +175,7 @@ export default function LiveCapture({
       if (kind === "text") return void selectArea(beginTextCapture);
       onRequested?.();
       if (kind === "fullscreen") void capture(true);
-      else void selectArea(kind === "previous" ? capturePreviousArea : beginAreaCapture);
+      else void selectArea(kind === "previous" ? capturePreviousArea : kind === "all" ? beginAllInOne : beginAreaCapture);
     };
     areaDone.current = (produce) => {
       onRequested?.();
@@ -203,6 +203,7 @@ export default function LiveCapture({
     let cancelled = false;
     void subscribe((actionId) => {
       if (actionId === "capture.fullscreen") requested.current("fullscreen");
+      if (actionId === "capture.all_in_one") requested.current("all");
       if (actionId === "capture.area") requested.current("area");
       if (actionId === "capture.previous_area") requested.current("previous");
       if (actionId === "capture.text") requested.current("text");
