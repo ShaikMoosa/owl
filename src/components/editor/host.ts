@@ -4,8 +4,8 @@ import type { Frame } from "../../lib/frame";
 import { drawText } from "../../lib/textBitmap";
 import type { TextBitmap } from "../../lib/textBitmap";
 import {
-  captureForEditor, copyAnnotated, editorSession, keepEditorOpen, locateOriginal, openFile, openRecentProject,
-  projectPreview, readAnnotatedText, readCapturePng, saveAnnotated, saveProject
+  captureForEditor, copyAnnotated, discardDraft, editorSession, keepEditorOpen, locateOriginal, openFile, openRecentProject,
+  projectPreview, readAnnotatedText, readCapturePng, saveAnnotated, saveDraft, saveProject
 } from "../../lib/bridge";
 import type { EditorSession, SaveOutput, TextResult } from "../../lib/bridge";
 
@@ -27,6 +27,9 @@ export type EditorHost = {
   openFile: (bytes: ArrayBuffer, name: string) => Promise<void>;
   openRecent: (index: number) => Promise<void>;
   captureForEditor: () => Promise<void>;
+  /** Autosave what is drawn and not saved; `changes` says how much. */
+  saveDraft: (scene: Scene, zoom: number | undefined, changes: number) => Promise<void>;
+  discardDraft: () => Promise<void>;
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<void>;
   /** Ask to close, which runs the handler given to `onCloseRequested`. */
@@ -65,6 +68,8 @@ export const tauriHost: EditorHost = {
   openFile,
   openRecent: openRecentProject,
   captureForEditor,
+  saveDraft,
+  discardDraft,
   minimize: () => getCurrentWindow().minimize(),
   toggleMaximize: () => getCurrentWindow().toggleMaximize(),
   close: () => getCurrentWindow().close(),

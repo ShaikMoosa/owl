@@ -28,6 +28,7 @@ import type { Modifiers } from "./Stage";
 import TextEntry from "./TextEntry";
 import Toolbar from "./Toolbar";
 import type { PopoverName } from "./Toolbar";
+import { useAutosave } from "./useAutosave";
 import { useProject } from "./useProject";
 import type { Start } from "./useProject";
 import "./editor.css";
@@ -220,6 +221,24 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
   function fitText(shape: Shape): Shape {
     const height = drawText(shape)?.height ?? Math.round((shape.fontSize ?? 24) * 1.35);
     return { ...shape, end: { x: shape.end.x, y: shape.start.y + height } };
+  }
+
+  // What would be lost if Owl ended now, text still being typed included.
+  const drawing = useMemo(() => {
+    if (!editing?.text?.trim()) return { shapes: timeline.shapes, frame: timeline.frame };
+    const height = drawText(editing)?.height ?? Math.round((editing.fontSize ?? 24) * 1.35);
+    const typed = { ...editing, end: { x: editing.end.x, y: editing.start.y + height } };
+    const others = timeline.shapes.some((shape) => shape.id === typed.id)
+      ? timeline.shapes.map((shape) => (shape.id === typed.id ? typed : shape))
+      : [...timeline.shapes, typed];
+    return { shapes: others, frame: timeline.frame };
+  }, [timeline.shapes, timeline.frame, editing, drawText]);
+  const autosave = useAutosave(host, drawing, zoom === "fit" ? undefined : zoom, project.changes(drawing));
+
+  /** Close for good, once nothing is left to recover. */
+  async function leave() {
+    await autosave.leave();
+    await host.destroy();
   }
 
   function restyle(patch: Partial<Style>, key?: string) {
@@ -608,7 +627,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
     try {
       setStatus(`Saved to ${await writeProject(kept)}`);
       setDialog(null);
-      if (thenClose) await host.destroy();
+      if (thenClose) await leave();
     } catch (error) {
       setDialog(null);
       setStatus(`Save failed: ${message(error)}`);
@@ -630,7 +649,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
       }
       setStatus(keeps ? `Saved to ${path}` : `Saved to ${path}. The project has not been saved.`);
       setDialog(null);
-      if (closeAfterSave.current && keeps) await host.destroy();
+      if (closeAfterSave.current && keeps) await leave();
       else if (closeAfterSave.current) void host.keepOpen();
     } catch (error) {
       setSaveError(`Save failed: ${message(error)}`);
@@ -929,7 +948,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
         {dialog === "unsaved" && (
           <UnsavedDialog
             added={added}
-            onRevert={() => void host.destroy()}
+            onRevert={() => void leave()}
             onCancel={dismiss}
             onSave={() => { if (project.hasFile) void saveInPlace(true); else openSaveAs(true); }}
           />
@@ -940,7 +959,7 @@ export default function AnnotateWindow({ outputHash, host = tauriHost, start }: 
           zoom={zoom}
           fitPercent={Math.round(Math.max(fit, 0.05) * 100)}
           onZoom={setZoom}
-          status={status}
+          status={autosave.stopped ? `Autosave stopped: ${autosave.stopped}. Save your work to keep it.` : status}
           canCopy={capture !== null}
           onCopy={() => void copy()}
           onCopyText={copyText}

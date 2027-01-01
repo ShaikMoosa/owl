@@ -23,6 +23,7 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
 mod area;
+mod autosave;
 mod capture_ipc;
 mod capture_service;
 mod delivery;
@@ -467,6 +468,10 @@ pub fn run() {
             editor::project_commands::open_file,
             editor::project_commands::open_recent,
             editor::project_commands::capture_for_editor,
+            editor::draft_commands::save_draft,
+            editor::draft_commands::discard_draft,
+            editor::draft_commands::recovery_list,
+            editor::draft_commands::recovery_reopen,
             editor::save_annotated,
             editor::keep_open,
             updates::update_settings,
@@ -481,6 +486,9 @@ pub fn run() {
             let handle = app.handle();
             if std::env::args().any(|argument| argument == "--hidden") {
                 hide_main(handle);
+            }
+            if let Err(error) = editor::offer_recovery(handle) {
+                eprintln!("OWL_AUTOSAVE_WARNING {error}");
             }
             let args: Vec<String> = std::env::args().collect();
             open_projects(handle, &args, &std::env::current_dir().unwrap_or_default());

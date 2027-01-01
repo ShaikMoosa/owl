@@ -1,6 +1,7 @@
 //! The Annotate editor window (SMO-382, SMO-383): opening it, and drawing its
 //! shapes into a copy of the capture for Copy and Save as (PNG, JPEG or WebP).
 //! The stored capture is only ever read.
+pub mod draft_commands;
 pub mod project_commands;
 
 use crate::capture_ipc::{blob_root, read_png_blocking};
@@ -25,6 +26,7 @@ use tauri::{
 /// A counter is sent as a circle and its digit strokes, so this is not marks.
 const MAX_SHAPES: usize = 2000;
 
+pub use draft_commands::offer_recovery;
 pub use project_commands::{open_empty_editor, open_failed, open_project_path};
 
 /// What one editor window is working on.
@@ -47,6 +49,8 @@ struct Session {
     missing: Option<Box<Project>>,
     /// Why nothing could be opened.
     error: Option<String>,
+    /// The folder this window's drawing is autosaved in.
+    draft: Option<String>,
 }
 
 /// What open editors are working on, and why Owl should end once the last of

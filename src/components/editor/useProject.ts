@@ -9,6 +9,18 @@ export type Start = Pick<EditorSession, "name" | "scene" | "zoom" | "unsaved" | 
 const same = (a: Scene, b: Scene) =>
   JSON.stringify([a.shapes, a.frame]) === JSON.stringify([b.shapes, b.frame]);
 
+/** How many things differ: shapes added, changed or removed, and the framing. */
+function differences(now: Scene, saved: Scene | null) {
+  if (saved === null) return Math.max(1, now.shapes.length);
+  if (same(now, saved)) return 0;
+  const old = new Map(saved.shapes.map((shape) => [shape.id, JSON.stringify(shape)]));
+  const edited = now.shapes.filter((shape) => old.get(shape.id) !== JSON.stringify(shape)).length;
+  const removed = saved.shapes.filter((shape) => !now.shapes.some((other) => other.id === shape.id)).length;
+  const framed = JSON.stringify(now.frame) === JSON.stringify(saved.frame) ? 0 : 1;
+  // A change of order alone is one.
+  return Math.max(1, edited + removed + framed);
+}
+
 /** The name a project file goes by. */
 const nameOf = (path: string) => path.split(/[\\/]/).pop()!.replace(/\.owl$/i, "");
 
@@ -26,6 +38,7 @@ export function useProject(host: EditorHost, start: Start | undefined) {
     name,
     hasFile,
     changed: (scene: Scene) => saved === null || !same(scene, saved),
+    changes: (scene: Scene) => differences(scene, saved),
     /** An exported picture keeps the drawing, except of a project, which it cannot reopen. */
     exported: (scene: Scene) => {
       if (name === null) setSaved(scene);

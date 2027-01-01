@@ -241,6 +241,37 @@ export async function captureForEditor(): Promise<void> {
   return invoke<void>("capture_for_editor");
 }
 
+/** Keep what a window has drawn and not saved, in case Owl ends first. */
+export async function saveDraft(scene: Scene, zoom: number | undefined, changes: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("save_draft", { scene, zoom, changes });
+}
+
+export async function discardDraft(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("discard_draft");
+}
+
+/** One piece of work left unsaved by a run that ended unexpectedly. */
+export type Recoverable = {
+  id: string;
+  title: string;
+  project: boolean;
+  changes: number;
+  /** Why it cannot be reopened. */
+  problem: string | null;
+};
+
+export async function recoveryList(): Promise<Recoverable[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<Recoverable[]>("recovery_list");
+}
+
+export async function recoveryReopen(ids: string[]): Promise<void> {
+  if (!isTauriRuntime()) throw new Error("recovery requires the Owl desktop runtime");
+  return invoke<void>("recovery_reopen", { ids });
+}
+
 /** A rectangle in the frozen image's physical pixels. */
 export type Selection = { x: number; y: number; width: number; height: number };
 

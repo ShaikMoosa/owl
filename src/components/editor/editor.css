@@ -167,3 +167,16 @@
 .annotate .annotate-recent button { width: 100%; overflow: hidden; padding: 6px 10px; border-radius: 8px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .annotate .annotate-recent button:not(:disabled):hover { background: var(--control); }
 .annotate-preview { max-width: 100%; max-height: 56vh; box-shadow: 0 4px 14px #0000002e; }
+
+/* Unsaved work offered back (Figma 20:4437). */
+.annotate.annotate-recovery { display: flex; flex-direction: column; gap: 12px; height: 100vh; padding: 24px; background: var(--window); }
+.annotate .annotate-recovery h1 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
+.annotate .annotate-recovery > p { margin: 0; color: var(--text-secondary); }
+.annotate .annotate-recovery > p.annotate-error { color: var(--red); }
+.annotate-recovery ul { display: flex; flex-direction: column; flex: 0 1 auto; gap: 12px; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.annotate .annotate-recovery label { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; background: var(--group); }
+.annotate-recovery label svg { flex: none; width: 18px; height: 18px; }
+.annotate-recovery label span { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.annotate .annotate-recovery strong { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.annotate .annotate-recovery small { color: var(--text-secondary); font-size: 11px; line-height: 15px; }
+.annotate .annotate-recovery input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
