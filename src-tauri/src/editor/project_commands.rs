@@ -172,9 +172,31 @@ fn open_project(
     let mark = keyed_id(&store.key()?, &mark);
     let captures = stored_captures(app)?;
     let found = store.capture_among(&project.source, captures.iter());
-    let (label, shows, session) = match found {
-        Some(hash) => {
-            let png = read_png_blocking(blob_root(app)?, hash.clone())?;
+    let (label, shows, session) =
+        editor_for(blob_root(app)?, found, &mark[..16], project, path, name)?;
+    focus_or_show(app, &label, &shows, session)
+}
+
+/// The editor a project opens in: on its capture, or with only what the file
+/// holds. Gives the window's label, what its address shows and its session.
+fn editor_for(
+    root: PathBuf,
+    found: Option<String>,
+    mark: &str,
+    project: Project,
+    path: Option<PathBuf>,
+    name: String,
+) -> Result<(String, String, Session), String> {
+    // A capture that is gone or no longer what was stored is a missing one.
+    let held = found.and_then(|hash| match read_png_blocking(root, hash.clone()) {
+        Ok(png) => Some((hash, png)),
+        Err(error) => {
+            eprintln!("OWL_PROJECT_WARNING {error}");
+            None
+        }
+    });
+    Ok(match held {
+        Some((hash, png)) => {
             let session = Session {
                 capture: Some(png.into()),
                 output_hash: Some(hash.clone()),
@@ -184,7 +206,7 @@ fn open_project(
                 zoom: project.zoom,
                 ..Session::default()
             };
-            let label = format!("{}-{}", window_label(&hash)?, &mark[..16]);
+            let label = format!("{}-{mark}", window_label(&hash)?);
             (label, hash, session)
         }
         None => {
@@ -194,14 +216,9 @@ fn open_project(
                 missing: Some(Box::new(project)),
                 ..Session::default()
             };
-            (
-                format!("editor-missing-{}", &mark[..16]),
-                "missing".into(),
-                session,
-            )
+            (format!("editor-missing-{mark}"), "missing".into(), session)
         }
-    };
-    focus_or_show(app, &label, &shows, session)
+    })
 }
 
 fn bring_forward<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
@@ -407,4 +424,55 @@ pub async fn capture_for_editor(app: AppHandle, window: WebviewWindow) -> Result
         let _ = window.show();
     }
     started.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture_ipc::open_store;
+    use owl_core::codec::{EncodeOptions, OutputFormat, RawImage, encode_still};
+
+    /// SMO-391: a project whose stored capture was damaged or deleted still
+    /// opens, on the screen that offers to locate the original.
+    #[test]
+    fn a_project_over_a_capture_that_cannot_be_read_opens_as_missing_it() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        let folder = tempfile::tempdir_in(base).unwrap();
+        let root = folder.path().join("blobs-root");
+        let store = Projects::under(folder.path());
+        let image = RawImage::new(4, 4, [255; 64].to_vec()).unwrap();
+        let mut options = EncodeOptions::new(OutputFormat::Png);
+        options.max_thumbnail_edge = 0;
+        let png = encode_still(&image, &options).unwrap().bytes;
+        let blobs = open_store(root.clone()).unwrap();
+        let hash = blobs.put_bytes(&png).unwrap().hash;
+        let project = || {
+            store
+                .build(&hash, &png, Scene::default(), None, &[])
+                .unwrap()
+        };
+        let open = || {
+            let (found, name) = (Some(hash.clone()), "Notes".into());
+            editor_for(root.clone(), found, "mark", project(), None, name)
+        };
+
+        let (_, shows, session) = open().unwrap();
+        assert_eq!(shows, hash);
+        assert!(session.missing.is_none());
+
+        let blob = blobs.blob_path(&hash).unwrap();
+        std::fs::write(&blob, b"rotted").unwrap();
+        for (what, remove) in [("damaged", false), ("deleted", true)] {
+            if remove {
+                std::fs::remove_file(&blob).unwrap();
+            }
+            let (label, shows, session) = open().unwrap_or_else(|error| panic!("{what}: {error}"));
+            assert_eq!(
+                (label.as_str(), shows.as_str()),
+                ("editor-missing-mark", "missing")
+            );
+            assert!(session.missing.is_some(), "{what}");
+        }
+    }
 }

@@ -149,7 +149,7 @@ export function MissingOriginal({ host, name }: { host: EditorHost; name: string
         <div className="annotate-notice">
           <TriangleAlert aria-hidden className="annotate-warning-icon" />
           <h2>This project’s original image is missing</h2>
-          <p>“{name ?? "This project"}.owl” points to a capture that was moved or deleted. Your annotations are safe.</p>
+          <p>“{name ?? "This project"}.owl” points to a capture that was moved, deleted or damaged. Your annotations are safe.</p>
           <div className="annotate-notice-actions">
             {locate}
             <button
