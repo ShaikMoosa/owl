@@ -9,6 +9,7 @@ import ModeBar from "./ModeBar";
 import type { BarMode } from "./ModeBar";
 import TextCard from "./TextCard";
 import type { Reading } from "./TextCard";
+import WindowPicker from "./WindowPicker";
 
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
@@ -40,11 +41,14 @@ const capturable = (rect: Selection) => rect.width >= MIN_SIDE && rect.height >=
 
 /**
  * Fullscreen selection surface drawn over the frozen display. In `text` mode the
- * area is read and copied as soon as it is chosen; `all` is All-In-One, whose
- * bar moves between the modes.
+ * area is read and copied as soon as it is chosen; `window` picks one window,
+ * which Space swaps with area selection; `all` is All-In-One, whose bar moves
+ * between the modes.
  */
-export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "text" | "all" }) {
+export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "text" | "window" | "all" }) {
   const [reads, setReads] = useState(mode === "text");
+  // Whether a window is being picked rather than an area selected.
+  const [picking, setPicking] = useState(mode === "window");
   // What the latest read gave; `id` tells one read from the next.
   const [outcome, setOutcome] = useState<(Reading & { id: number }) | null>(null);
   const latest = useRef(0);
@@ -103,7 +107,19 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
     setOutcome(null);
   }
 
+  function pickWindows(on: boolean) {
+    setPicking(on);
+    setDrag(null);
+    setPointer(null);
+  }
+
   function pick(next: BarMode) {
+    if (next === "window") {
+      setReads(false);
+      forget();
+      return pickWindows(true);
+    }
+    if (next !== "fullscreen") pickWindows(false);
     if (next === "fullscreen") {
       if (done.current || !frame) return;
       done.current = true;
@@ -135,6 +151,12 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
       // use for Enter, which still means capture.
       const listEnter = event.key === "Enter" && event.target instanceof HTMLSelectElement;
       if (!listEnter && event.target instanceof HTMLElement && event.target.closest("input, select, button, textarea")) return;
+      if (event.key === " " && !reads) {
+        event.preventDefault();
+        return pickWindows(!picking);
+      }
+      // The picker has its own keys.
+      if (picking) return;
       const arrow = event.key.startsWith("Arrow");
       if (!frame || (!arrow && event.key !== "Enter")) return;
       event.preventDefault();
@@ -153,7 +175,7 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
 
   function press(event: React.PointerEvent) {
     const at = pixelAt(event);
-    if (event.button !== 0 || !at) return;
+    if (picking || event.button !== 0 || !at) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     // Text is read on release, so every drag starts over.
     if (reads) return setDrag({ kind: "new", anchor: at });
@@ -164,6 +186,7 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
   }
 
   function track(event: React.PointerEvent) {
+    if (picking) return;
     const at = pixelAt(event);
     setPointer({ x: event.clientX, y: event.clientY, pixel: at });
     if (!drag || !at || !frame) return;
@@ -204,7 +227,7 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
   const result = outcome?.status === "done" ? outcome.result : null;
   const marked = result !== null && result.lines.length > 0;
   const bar = mode === "all" && !outcome && drag === null
-    ? <ModeBar selected={reads ? "text" : "area"} onChoose={pick} />
+    ? <ModeBar selected={picking ? "window" : reads ? "text" : "area"} onChoose={pick} />
     : null;
   // The controls under a selection, and half their width, which keeps them on screen.
   const controls = { height: bar ? 124 : 52, half: bar ? 290 : 150 };
@@ -212,7 +235,9 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
   return (
     <div
       role="application"
-      aria-label={`Drag to select ${reads ? "text" : "an area"}, or press an arrow key. Press Escape to cancel.`}
+      aria-label={picking
+        ? "Click a window to capture it, or press Tab to cycle. Press Escape to cancel."
+        : `Drag to select ${reads ? "text" : "an area"}, or press an arrow key. Press Escape to cancel.`}
       className="fixed inset-0 cursor-crosshair touch-none overflow-hidden select-none"
       onContextMenu={(event) => {
         event.preventDefault();
@@ -223,7 +248,7 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
       onPointerUp={release}
       onDoubleClick={(event) => {
         const at = pixelAt(event);
-        if (rect && at && at.x >= rect.x && at.x <= rect.x + rect.width && at.y >= rect.y && at.y <= rect.y + rect.height) {
+        if (!picking && rect && at && at.x >= rect.x && at.x <= rect.x + rect.width && at.y >= rect.y && at.y <= rect.y + rect.height) {
           commit(rect);
         }
       }}
@@ -241,7 +266,9 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
           }}
         />
       )}
-      {marked && rect && frame ? (
+      {picking ? (
+        frame && <WindowPicker frame={frame} toPixel={pixelAt} />
+      ) : marked && rect && frame ? (
         result.lines.map(({ bounds }, index) => (
           <div
             key={index}
@@ -278,13 +305,13 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
       ) : (
         <div className="pointer-events-none absolute inset-0 bg-black/30" />
       )}
-      {choosing && pointer && (
+      {!picking && choosing && pointer && (
         <>
           <div className="pointer-events-none absolute top-0 bottom-0 w-px bg-white/80" style={{ left: pointer.x }} />
           <div className="pointer-events-none absolute right-0 left-0 h-px bg-white/80" style={{ top: pointer.y }} />
         </>
       )}
-      {!reads && choosing && loaded && pointer?.pixel && <Magnifier image={loaded} pixel={pointer.pixel} pointer={pointer} />}
+      {!picking && !reads && choosing && loaded && pointer?.pixel && <Magnifier image={loaded} pixel={pointer.pixel} pointer={pointer} />}
       {reads && !outcome && (
         <p className="pointer-events-none absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-[#202228] px-4 py-2 text-[13px] whitespace-nowrap text-white">
           <ScanText className="size-3.5" />Select the text to copy
@@ -299,7 +326,7 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
           <TextCard key={outcome.id} reading={outcome} onClose={() => void finishAreaCapture(null)} />
         </div>
       )}
-      {!reads && rect && frame && drag === null && (
+      {!picking && !reads && rect && frame && drag === null && (
         <>
           <p className="pointer-events-none absolute top-6 left-1/2 -translate-x-1/2 rounded-full bg-[#202228] px-4 py-2 text-[13px] whitespace-nowrap text-white">
             Press Enter to capture · Esc to cancel
@@ -352,11 +379,11 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
         </>
       )}
       {/* The same controls when there is no selection to put them under. */}
-      {(reads || !rect) && drag === null && (bar || !reads) && (
+      {(picking || reads || !rect) && drag === null && (bar || (!reads && !picking)) && (
         <div className="absolute bottom-6 left-1/2 flex w-max -translate-x-1/2 cursor-default flex-col items-center gap-2"
           onPointerDown={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}>
-          {!reads && (
+          {!reads && !picking && (
             <select
               aria-label="Aspect ratio"
               className="h-8 cursor-default rounded-md bg-[#202228] px-2 text-[13px] text-white"
@@ -369,7 +396,7 @@ export default function AreaOverlay({ mode = "capture" }: { mode?: "capture" | "
           {bar}
         </div>
       )}
-      {notice && !rect && (
+      {!picking && notice && !rect && (
         <div role="status"
           className="pointer-events-none absolute top-8 left-1/2 -translate-x-1/2 rounded-xl bg-black/80 px-4 py-3 text-center text-white">
           <p className="text-sm font-medium">{notice}</p>

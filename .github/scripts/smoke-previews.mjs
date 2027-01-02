@@ -1,5 +1,5 @@
 // Smoke test for a built Owl: image previews, the Annotate editor, opening an
-// image, reading text, the settings and the All-In-One bar. `tauri dev` does not apply the
+// image, reading text, the settings, the All-In-One bar and window capture. `tauri dev` does not apply the
 // production CSP or the editor window's permissions as users get them, so only a
 // built app shows it.
 //
@@ -59,6 +59,7 @@ let overlay;
 let editor;
 let textOverlay;
 let modeOverlay;
+let staged;
 const editorLogs = [];
 try {
   main = await attach(await until("main window", async () =>
@@ -473,6 +474,49 @@ try {
     `document.body.innerText.includes(${JSON.stringify("Saved locally · " + display)})`), 15_000)
     .catch(() => false);
 
+  // A covered window of this script's own, picked by its real shortcut.
+  staged = spawn("powershell", ["-NoProfile", "-STA", "-EncodedCommand", Buffer.from(`
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+foreach ($box in @(@('Owl smoke window', 'Red', 150), @('Owl smoke cover', 'Blue', 300))) {
+  $form = New-Object Windows.Forms.Form
+  $form.Text = $box[0]; $form.BackColor = [Drawing.Color]::FromName($box[1]); $form.TopMost = $true
+  $form.StartPosition = 'Manual'; $form.Location = "$($box[2]),$($box[2])"; $form.Size = '480,340'
+  $form.Show(); $form.Activate()
+}
+[Windows.Forms.Application]::Run()`, "utf16le").toString("base64")], { stdio: "ignore" });
+  await sleep(5_000);
+  const latest = 'document.querySelector(\'img[alt="Latest desktop capture"]\')';
+  const before = await main.run(`${latest}?.src ?? ""`);
+  // Ctrl, Shift, 2.
+  pressSystemWide(0x11, 0x10, 0x32);
+  const picker = await attach(await until("window picker", async () =>
+    (await targets()).find((t) => t.url.includes("#area-window")), 30_000));
+  await settled(picker, '[role="application"] img');
+  await until("the picker's hint", () => picker.run('document.body.innerText.includes("Tab to cycle")'), 20_000);
+  // Only whether the badge names our window is kept, never another title.
+  report.windowFound = await until("our window to be offered", async () => {
+    await picker.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await sleep(250);
+    return picker.run(`document.querySelector('[data-testid="window-badge"]')?.textContent.startsWith("Owl smoke window")`);
+  }, 30_000).catch(() => false);
+  if (report.windowFound) {
+    await picker.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+      .catch(() => {}); // the overlay closes itself
+    // Its own colour where the other window lies over it, and out to the edges.
+    report.windowPixels = await until("the window's picture", () => main.run(`(() => {
+      const image = ${latest};
+      if (!image?.complete || !image.naturalWidth || image.src === ${JSON.stringify(before)}) return null;
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
+      const pen = canvas.getContext("2d");
+      pen.drawImage(image, 0, 0);
+      const red = (x, y) => [...pen.getImageData(x, y, 1, 1).data].slice(0, 3).join() === "255,0,0";
+      const { width, height } = canvas;
+      return [[width * 0.75, height * 0.75], [0, height / 2], [width - 1, height / 2], [width / 2, height - 1]]
+        .map(([x, y]) => red(Math.floor(x), Math.floor(y))).join();
+    })()`), 30_000);
+  }
+  staged.kill();
+
   // 10. Delete the capture while an editor is on it, fit the narrowest window,
   // then close Owl's window: Owl must end with the last editor, not before.
   report.cspViolations = await main.run("window.__violations");
@@ -527,6 +571,7 @@ try {
     ...editorLogs, ...(editor?.log ?? [])])]
     .map((text) => text.slice(0, 200));
   report.appExitCode = child.exitCode;
+  staged?.kill();
   try {
     execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
   } catch {
@@ -564,10 +609,11 @@ if (report.editorText?.title !== "Text copied to clipboard" || !report.editorTex
 if (report.coveredText?.title !== "No text found" || report.coveredText.copied) failed.push("coveredText");
 if (!report.textLanguages?.startsWith("auto ")) failed.push("textLanguages");
 if (!report.textSettingKept || !report.textSettingRestored) failed.push("textSetting");
-if (report.modeBar !== "Area, Fullscreen, Window (off), Scrolling (off), Timer (off), Text, Record (off)") {
+if (report.modeBar !== "Area, Fullscreen, Window, Scrolling (off), Timer (off), Text, Record (off)") {
   failed.push("modeBar");
 }
 if (!report.modeBarCapture?.startsWith("Captured the selected area") || !report.modeBarSize) failed.push("modeBarCapture");
+if (!report.windowFound || report.windowPixels !== "true,true,true,true") failed.push("windowCapture");
 if (report.shortcutRecorded !== "Ctrl + Alt + Win + F9" || report.shortcutAlert !== "") failed.push("shortcutRecorded");
 if (!report.shortcutOpenedHistory) failed.push("shortcutOpenedHistory");
 if (!report.shortcutRestored) failed.push("shortcutRestored");
@@ -585,7 +631,7 @@ if (failed.length) {
   console.log(readFileSync(stderrFile, "utf8"));
   console.error(`FAILED: ${failed.join(", ")}`);
 } else {
-  console.log("All previews loaded; the editor, text reading, settings and All-In-One work.");
+  console.log("All previews loaded; the editor, text reading, settings, All-In-One and window capture work.");
 }
 // Open debugger sockets would keep Node alive.
 process.exit(failed.length ? 1 : 0);

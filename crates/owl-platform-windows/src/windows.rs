@@ -38,6 +38,13 @@ pub(crate) fn passes_cheap_filters(
     visible && !minimized && !cloaked && !own_process && !tool_window && !bounds.is_empty()
 }
 
+/// Overlays that draw over the screen and let every click through.
+pub(crate) fn is_click_through(ex_style: u32) -> bool {
+    // WS_EX_TRANSPARENT and WS_EX_LAYERED, which together pass clicks on.
+    const BOTH: u32 = 0x0000_0020 | 0x0008_0000;
+    ex_style & BOTH == BOTH
+}
+
 pub fn is_capturable_window(candidate: &WindowCandidate) -> bool {
     let window = &candidate.geometry;
     passes_cheap_filters(
@@ -199,14 +206,16 @@ mod imp {
             // SAFETY: reading window style bits is valid for an enumerated HWND.
             let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
             let tool_window = style & WS_EX_TOOLWINDOW.0 != 0;
-            if !passes_cheap_filters(
-                visible,
-                minimized,
-                cloaked,
-                own_process,
-                tool_window,
-                bounds,
-            ) {
+            if is_click_through(style)
+                || !passes_cheap_filters(
+                    visible,
+                    minimized,
+                    cloaked,
+                    own_process,
+                    tool_window,
+                    bounds,
+                )
+            {
                 continue;
             }
             // SAFETY: GetWindow returns Err/no owner when there is no owner.

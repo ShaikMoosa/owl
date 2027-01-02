@@ -23,7 +23,7 @@ type Mode = { id: string; label: string; icon: LucideIcon; ready: boolean };
 /** Capture modes in the Owl All-In-One design. `ready` means it works today. */
 export const MODES: Mode[] = [
   { id: "capture.area", label: "Area", icon: Crop, ready: true },
-  { id: "capture.window", label: "Window", icon: AppWindow, ready: false },
+  { id: "capture.window", label: "Window", icon: AppWindow, ready: true },
   { id: "capture.fullscreen", label: "Fullscreen", icon: Monitor, ready: true },
   { id: "capture.scrolling", label: "Scrolling", icon: ScrollText, ready: false },
   { id: "capture.timer", label: "Timer", icon: Timer, ready: false },

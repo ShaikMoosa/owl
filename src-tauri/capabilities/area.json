@@ -9,6 +9,8 @@
     "core:default",
     "allow-area-backdrop",
     "allow-area-notice",
+    "allow-area-windows",
+    "allow-capture-area-window",
     "allow-copy-text",
     "allow-finish-area-capture",
     "allow-read-area-text"

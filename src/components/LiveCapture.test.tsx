@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LiveCapture from "./LiveCapture";
-import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture, capturePreviousArea, openEditor, beginTextCapture, readCaptureText, beginAllInOne } from "../lib/bridge";
+import { captureAsset, readCapturePng, retryCapture, copyCapture, saveCapture, beginAreaCapture, capturePreviousArea, openEditor, beginTextCapture, readCaptureText, beginAllInOne, beginWindowCapture } from "../lib/bridge";
 
-vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), beginAllInOne: vi.fn(async () => {}), capturePreviousArea: vi.fn(), openEditor: vi.fn(), beginTextCapture: vi.fn(), readCaptureText: vi.fn(), copyText: vi.fn(), showWindow: vi.fn(async () => {}) }));
+vi.mock("../lib/bridge", () => ({ captureAsset: vi.fn(), readCapturePng: vi.fn(), retryCapture: vi.fn(), copyCapture: vi.fn(), saveCapture: vi.fn(), onAction: async () => () => {}, onAreaResult: async () => () => {}, onHistoryFailed: async () => () => {}, beginAreaCapture: vi.fn(), beginAllInOne: vi.fn(async () => {}), beginWindowCapture: vi.fn(async () => {}), capturePreviousArea: vi.fn(), openEditor: vi.fn(), beginTextCapture: vi.fn(), readCaptureText: vi.fn(), copyText: vi.fn(), showWindow: vi.fn(async () => {}) }));
 
 describe("LiveCapture", () => {
   beforeEach(() => {
@@ -266,5 +266,37 @@ describe("LiveCapture All-In-One", () => {
     act(() => ask("capture.all_in_one"));
     expect(beginAllInOne).toHaveBeenCalledWith(false, false);
     expect(onRequested).toHaveBeenCalled();
+  });
+});
+
+describe("LiveCapture window", () => {
+  it("opens the window picker from its button and from a shortcut", async () => {
+    let ask: (id: string) => void = () => {};
+    const subscribe = vi.fn(async (handler: (id: string) => void) => {
+      ask = handler;
+      return () => {};
+    });
+    const onRequested = vi.fn();
+    vi.mocked(beginWindowCapture).mockClear();
+    render(<LiveCapture mode="window" subscribe={subscribe} onRequested={onRequested} />);
+    fireEvent.click(screen.getByRole("button", { name: "Capture window" }));
+    expect(beginWindowCapture).toHaveBeenCalledWith(false, false);
+    await waitFor(() => expect(subscribe).toHaveBeenCalled());
+    act(() => ask("capture.window"));
+    expect(beginWindowCapture).toHaveBeenCalledTimes(2);
+    expect(onRequested).toHaveBeenCalled();
+    expect(captureAsset).not.toHaveBeenCalled();
+  });
+});
+
+describe("LiveCapture window options", () => {
+  it("does not offer the cursor, which a window's own picture never has", () => {
+    vi.mocked(beginWindowCapture).mockClear();
+    const view = render(<LiveCapture mode="fullscreen" />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include mouse cursor" }));
+    view.rerender(<LiveCapture mode="window" />);
+    expect(screen.getByRole("checkbox", { name: "Include mouse cursor" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Capture window" }));
+    expect(beginWindowCapture).toHaveBeenCalledWith(false, false);
   });
 });

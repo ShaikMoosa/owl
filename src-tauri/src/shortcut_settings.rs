@@ -269,6 +269,7 @@ mod tests {
                 ("Screenshots", "capture.area"),
                 ("Screenshots", "capture.previous_area"),
                 ("Screenshots", "capture.fullscreen"),
+                ("Screenshots", "capture.window"),
                 ("Screenshots", "capture.text"),
                 ("General", "history.open"),
                 ("General", "overlay.hide"),
@@ -309,10 +310,10 @@ mod tests {
             changed(&[], "history.open", Some("Ctrl+Shift+4"), true).unwrap_err(),
             "Already used by Capture area. Pick another combination."
         );
-        assert!(changed(&[], "capture.window", Some("Ctrl+Alt+W"), true).is_err());
+        assert!(changed(&[], "capture.scrolling", Some("Ctrl+Alt+W"), true).is_err());
         assert!(changed(&[], "history.open", None, true).is_err());
-        // Capture window is not in this build, so its default is free to use.
-        assert!(changed(&[], "history.open", Some("Ctrl+Shift+2"), true).is_ok());
+        // Recording is not in this build, so its default is free to use.
+        assert!(changed(&[], "history.open", Some("Ctrl+Shift+5"), true).is_ok());
     }
 
     #[test]

@@ -45,7 +45,7 @@ describe("command allowlist", () => {
   it("gives the overlay only what an overlay does", () => {
     expect(area.windows).toEqual(["area"]);
     expect(granted(area).sort()).toEqual(
-      ["area_backdrop", "area_notice", "copy_text", "finish_area_capture", "read_area_text"]
+      ["area_backdrop", "area_notice", "area_windows", "capture_area_window", "copy_text", "finish_area_capture", "read_area_text"]
     );
   });
 

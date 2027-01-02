@@ -7,6 +7,7 @@ pub mod capture;
 pub mod clipboard;
 mod monitors;
 pub mod ocr;
+mod window_capture;
 mod windows;
 
 #[cfg(windows)]
@@ -18,6 +19,7 @@ pub use capture::{
 pub use monitors::list_monitors;
 pub use ocr::WindowsOcr;
 use thiserror::Error;
+pub use window_capture::{capture_window, window_icon};
 pub use windows::{
     WindowCandidate, WindowGeometry, capturable_windows, is_capturable_window, list_windows,
 };
@@ -36,6 +38,12 @@ pub enum PlatformError {
     CaptureTooLarge { width: u32, height: u32 },
     #[error("could not allocate display capture buffer: {0}")]
     CaptureAllocation(String),
+    #[error("That window has closed")]
+    WindowClosed,
+    #[error("That window is minimised")]
+    WindowMinimized,
+    #[error("That window is not responding")]
+    WindowNotResponding,
 }
 
 #[cfg(test)]
@@ -140,6 +148,17 @@ mod tests {
             false,
             RectI::new(0, 0, 0, 1)
         ));
+    }
+
+    #[test]
+    fn a_see_through_overlay_that_passes_clicks_on_is_not_a_window_to_pick() {
+        use crate::windows::is_click_through;
+        const TRANSPARENT: u32 = 0x20;
+        const LAYERED: u32 = 0x0008_0000;
+        assert!(is_click_through(TRANSPARENT | LAYERED));
+        assert!(!is_click_through(LAYERED));
+        assert!(!is_click_through(TRANSPARENT));
+        assert!(!is_click_through(0));
     }
 
     #[cfg(windows)]
