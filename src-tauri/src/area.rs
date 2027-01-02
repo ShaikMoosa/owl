@@ -18,7 +18,7 @@ use owl_platform_windows::{
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::ipc::Response;
 use tauri::{
@@ -34,6 +34,8 @@ const HIDE_SETTLE: Duration = Duration::from_millis(200);
 
 /// The display under the overlay, as it was frozen.
 struct Frozen {
+    /// Tells this overlay from the ones before it.
+    number: u64,
     monitor: MonitorGeometry,
     image: CapturedImage,
 }
@@ -53,6 +55,8 @@ enum Purpose {
 #[derive(Default)]
 pub struct AreaSession {
     frozen: Mutex<Option<Frozen>>,
+    /// How many displays have been frozen.
+    frozen_so_far: AtomicU64,
     /// The windows last offered to the picker, front first.
     windows: Mutex<Vec<WindowGeometry>>,
     /// Why the overlay is open, when it was not what was asked for.
@@ -97,6 +101,34 @@ impl AreaSession {
     fn display(&self) -> Option<RectI> {
         let frozen = self.frozen.lock().ok()?;
         frozen.as_ref().map(|frozen| frozen.monitor.bounds)
+    }
+
+    /// Freeze this picture under a new overlay.
+    fn show(&self, monitor: MonitorGeometry, image: CapturedImage) -> Result<(), String> {
+        let number = self.frozen_so_far.fetch_add(1, Ordering::SeqCst);
+        *self.frozen.lock().map_err(|_| "area state unavailable")? = Some(Frozen {
+            number,
+            monitor,
+            image,
+        });
+        Ok(())
+    }
+
+    /// Which overlay is up, to tell it from a later one.
+    fn showing(&self) -> Option<u64> {
+        self.frozen
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|frozen| frozen.number)
+    }
+
+    /// Take what was frozen, if overlay `number` is still the one up.
+    fn take_shown(&self, number: u64) -> Option<Frozen> {
+        self.frozen
+            .lock()
+            .ok()?
+            .take_if(|frozen| frozen.number == number)
     }
 
     /// The selected pixels of the frozen display, which stays in place.
@@ -322,10 +354,7 @@ async fn select_area(
     let frozen = freeze(app, monitor.id.clone(), options).await;
     let bounds = monitor.bounds;
     let opened = frozen.and_then(|image| {
-        *session
-            .frozen
-            .lock()
-            .map_err(|_| "area state unavailable")? = Some(Frozen { monitor, image });
+        session.show(monitor, image)?;
         *session
             .notice
             .lock()
@@ -533,8 +562,14 @@ pub async fn finish_area_capture(
     selection: Option<Selection>,
     remember: Option<bool>,
 ) -> Result<(), String> {
-    let (frozen, editor) = close_overlay(&app, selection.is_some())?;
-    let (Some(Frozen { monitor, image }), Some(selection)) = (frozen, selection) else {
+    let frozen = app
+        .state::<AreaSession>()
+        .frozen
+        .lock()
+        .map_err(|_| "area state unavailable")?
+        .take();
+    let editor = close_overlay(&app, selection.is_some());
+    let (Some(Frozen { monitor, image, .. }), Some(selection)) = (frozen, selection) else {
         show_awaiting_editor(&app, editor);
         return Ok(());
     };
@@ -554,18 +589,10 @@ pub async fn finish_area_capture(
     deliver(&app, image, selection, editor).await
 }
 
-/// Take the overlay down and bring Owl back. Gives what was frozen, if it was
-/// still there, and the empty editor this capture was started from.
-fn close_overlay(
-    app: &AppHandle,
-    keeping: bool,
-) -> Result<(Option<Frozen>, Option<String>), String> {
+/// Take the overlay down and bring Owl back, once what was frozen has been
+/// taken. Gives the empty editor this capture was started from.
+fn close_overlay(app: &AppHandle, keeping: bool) -> Option<String> {
     let session = app.state::<AreaSession>();
-    let frozen = session
-        .frozen
-        .lock()
-        .map_err(|_| "area state unavailable")?
-        .take();
     if let Some(window) = app.get_webview_window(AREA_WINDOW) {
         let _ = window.destroy();
     }
@@ -573,7 +600,7 @@ fn close_overlay(
         session.keeping_a_capture();
     }
     session.bring_back(app);
-    Ok((frozen, awaiting_editor(app)))
+    awaiting_editor(app)
 }
 
 /// Publish what was captured, into the waiting editor if there is one.
@@ -646,6 +673,23 @@ mod tests {
             .iter()
             .map(|pixel| pixel[0])
             .collect()
+    }
+
+    #[test]
+    fn a_result_for_an_overlay_that_has_closed_is_not_taken() {
+        let session = AreaSession::default();
+        assert_eq!(session.showing(), None);
+        session.show(display("one", 0, 1920), image()).unwrap();
+        let first = session.showing().unwrap();
+        // Cancelled, and another capture started.
+        session.frozen.lock().unwrap().take();
+        assert!(session.take_shown(first).is_none());
+        session.show(display("one", 0, 1920), image()).unwrap();
+        assert!(session.take_shown(first).is_none());
+        // The newer overlay is untouched, and its own result is taken once.
+        let second = session.showing().unwrap();
+        assert!(session.take_shown(second).is_some());
+        assert!(session.take_shown(second).is_none());
     }
 
     #[test]

@@ -41,13 +41,12 @@ fn crop_to_frame(image: CapturedImage, window: RectI, frame: RectI) -> CapturedI
 }
 
 /// Windows draws the thin frame of some windows itself, so it comes out black
-/// in the window's own picture. An edge that is mostly black for a pixel or
-/// two, and not further in, takes the colour beside it. Anything black that
-/// runs deeper is part of the picture.
-fn fill_undrawn_edges(image: &mut CapturedImage) {
-    const THICKEST: usize = 2;
+/// in the window's own picture. An edge that is mostly black no deeper than
+/// that `line` takes the colour beside it. Anything black that runs deeper is
+/// part of the picture.
+fn fill_undrawn_edges(image: &mut CapturedImage, line: usize) {
     let (width, height) = (image.width as usize, image.height as usize);
-    if width <= THICKEST || height <= THICKEST {
+    if line == 0 || width <= line || height <= line {
         return;
     }
     let black = |rgba: &[u8], at: usize| rgba[at..at + 3] == [0, 0, 0];
@@ -71,7 +70,7 @@ fn fill_undrawn_edges(image: &mut CapturedImage) {
                 * 2
                 > length
         };
-        let Some(drawn) = (0..=THICKEST).find(|&depth| !mostly_black(&image.rgba, depth)) else {
+        let Some(drawn) = (0..=line).find(|&depth| !mostly_black(&image.rgba, depth)) else {
             continue;
         };
         for depth in 0..drawn {
@@ -82,6 +81,21 @@ fn fill_undrawn_edges(image: &mut CapturedImage) {
                 }
             }
         }
+    }
+}
+
+/// How thick a line Windows draws round a window with this `style`. Windows
+/// reports a thickness even for windows it draws no line round: those without a
+/// title bar or resize border, and maximised ones.
+fn frame_line(style: u32, maximized: bool, reported: u32) -> usize {
+    // WS_CAPTION (both its bits) and WS_THICKFRAME.
+    const CAPTION: u32 = 0x00C0_0000;
+    const RESIZABLE: u32 = 0x0004_0000;
+    let framed = style & CAPTION == CAPTION || style & RESIZABLE != 0;
+    if framed && !maximized {
+        reported as usize
+    } else {
+        0
     }
 }
 
@@ -112,14 +126,17 @@ mod imp {
     use crate::capture::imp::{DpiAwarenessGuard, render_bitmap};
     use std::ffi::c_void;
     use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, DwmGetWindowAttribute,
+    };
     use windows::Win32::Graphics::Gdi::{
         BLACKNESS, GetDC, HDC, PatBlt, ROP_CODE, ReleaseDC, WHITENESS,
     };
     use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
     use windows::Win32::UI::WindowsAndMessaging::{
-        DI_NORMAL, DrawIconEx, GetWindowRect, GetWindowThreadProcessId, HICON, IsHungAppWindow,
-        IsIconic, IsWindow, PW_RENDERFULLCONTENT,
+        DI_NORMAL, DrawIconEx, GWL_STYLE, GetWindowLongPtrW, GetWindowRect,
+        GetWindowThreadProcessId, HICON, IsHungAppWindow, IsIconic, IsWindow, IsZoomed,
+        PW_RENDERFULLCONTENT,
     };
 
     const ICON_SIDE: i32 = 32;
@@ -150,6 +167,28 @@ mod imp {
             value.right.saturating_sub(value.left),
             value.bottom.saturating_sub(value.top),
         )
+    }
+
+    /// The line Windows draws round this window; none before Windows 11, which
+    /// cannot say.
+    fn line_round(hwnd: HWND) -> usize {
+        let mut reported = 0u32;
+        // SAFETY: `reported` is a writable u32 of the size passed.
+        let asked = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_VISIBLE_FRAME_BORDER_THICKNESS,
+                (&mut reported as *mut u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        if asked.is_err() {
+            return 0;
+        }
+        // SAFETY: these queries only read the state of the window.
+        let (style, maximized) =
+            unsafe { (GetWindowLongPtrW(hwnd, GWL_STYLE), IsZoomed(hwnd).as_bool()) };
+        frame_line(style as u32, maximized, reported)
     }
 
     pub(super) fn capture_window(
@@ -203,7 +242,7 @@ mod imp {
                 .ok_or_else(|| PlatformError::Windows("Windows could not draw that window".into()))
         })?;
         let mut picture = crop_to_frame(picture, whole, frame);
-        fill_undrawn_edges(&mut picture);
+        fill_undrawn_edges(&mut picture, line_round(hwnd));
         Ok(picture)
     }
 
@@ -308,9 +347,9 @@ mod tests {
         }
     }
 
-    fn filled(rows: &[&str]) -> CapturedImage {
+    fn filled(rows: &[&str], line: usize) -> CapturedImage {
         let mut image = drawn(rows);
-        fill_undrawn_edges(&mut image);
+        fill_undrawn_edges(&mut image, line);
         image
     }
 
@@ -319,16 +358,39 @@ mod tests {
         // A title bar, then the sides and bottom that came out black.
         let window = ["GGGGGG", "BRRRRB", "BRRRRB", "BRRRRB", "BRRRRB", "BBBBBB"];
         let whole = ["GGGGGG", "RRRRRR", "RRRRRR", "RRRRRR", "RRRRRR", "RRRRRR"];
-        assert_eq!(filled(&window), drawn(&whole));
+        assert_eq!(filled(&window, 1), drawn(&whole));
     }
 
     #[test]
     fn black_that_is_part_of_the_picture_is_left_alone() {
         let dark = ["BBBB", "BBBB", "BBBB", "BBBB"];
-        assert_eq!(filled(&dark), drawn(&dark));
+        assert_eq!(filled(&dark, 2), drawn(&dark));
         // A black sidebar three pixels wide, and letters that touch an edge.
         let sidebar = ["BBBRRR", "BBBRRR", "BBBRRB", "BBBRRR", "BBBRRR", "BBBRRR"];
-        assert_eq!(filled(&sidebar), drawn(&sidebar));
+        assert_eq!(filled(&sidebar, 2), drawn(&sidebar));
+    }
+
+    #[test]
+    fn a_line_an_app_draws_along_its_own_edge_is_kept() {
+        let underlined = ["RRRR", "RRRR", "RRRR", "BBBB"];
+        // A window Windows draws no frame round.
+        assert_eq!(filled(&underlined, 0), drawn(&underlined));
+        // A line thicker than the frame is the app's own.
+        let two_thick = ["RRRR", "RRRR", "BBBB", "BBBB"];
+        assert_eq!(filled(&two_thick, 1), drawn(&two_thick));
+    }
+
+    #[test]
+    fn only_a_window_with_a_frame_that_shows_has_a_line_to_fill() {
+        const CAPTION: u32 = 0x00C0_0000;
+        const RESIZABLE: u32 = 0x0004_0000;
+        const THIN_BORDER: u32 = 0x0080_0000;
+        assert_eq!(frame_line(CAPTION, false, 1), 1);
+        assert_eq!(frame_line(RESIZABLE, false, 2), 2);
+        // Windows reports a thickness for these too, but draws nothing.
+        assert_eq!(frame_line(0, false, 1), 0);
+        assert_eq!(frame_line(THIN_BORDER, false, 1), 0);
+        assert_eq!(frame_line(CAPTION | RESIZABLE, true, 1), 0);
     }
 
     #[test]

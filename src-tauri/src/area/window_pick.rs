@@ -108,15 +108,17 @@ pub async fn capture_area_window(app: AppHandle, id: usize) -> Result<(), String
         .get(id)
         .map(|window| (window.hwnd, window.process_id))
         .ok_or("that window is not in this capture")?;
+    let shown = session.showing().ok_or("no area capture is in progress")?;
     let image = tauri::async_runtime::spawn_blocking(move || {
         capture_window(hwnd, process_id).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| format!("window capture task failed: {error}"))??;
-    // A second click, or Esc, may have closed the overlay meanwhile.
-    let (Some(_), editor) = close_overlay(&app, true)? else {
+    // A slow window can finish after Esc, or after another overlay has opened.
+    if session.take_shown(shown).is_none() {
         return Ok(());
-    };
+    }
+    let editor = close_overlay(&app, true);
     let whole = Selection {
         x: 0,
         y: 0,

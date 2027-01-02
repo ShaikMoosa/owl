@@ -20,6 +20,7 @@ export default function WindowPicker({ frame, toPixel }: {
 }) {
   // Front first; `null` until they have been listed.
   const [windows, setWindows] = useState<Choice[] | null>(null);
+  const [unlisted, setUnlisted] = useState(false);
   const [target, setTarget] = useState<number | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const busy = useRef(false);
@@ -38,7 +39,7 @@ export default function WindowPicker({ frame, toPixel }: {
         }));
       },
       () => {
-        if (!cancelled) setWindows([]);
+        if (!cancelled) setUnlisted(true);
       }
     );
     return () => {
@@ -133,6 +134,9 @@ export default function WindowPicker({ frame, toPixel }: {
       )}
       <p className={`${pill} top-[8%]`}>Click to capture window · Space for area · Tab to cycle · Esc to cancel</p>
       {failure && <p role="alert" className={`${pill} top-[calc(8%+44px)]`}>{failure}. Pick another one.</p>}
+      {unlisted && (
+        <p role="alert" className={`${pill} top-1/2`}>Could not list the windows. Press Space to select an area.</p>
+      )}
       {windows?.length === 0 && (
         <p role="status" className={`${pill} top-1/2`}>No windows to capture on this display. Press Space to select an area.</p>
       )}

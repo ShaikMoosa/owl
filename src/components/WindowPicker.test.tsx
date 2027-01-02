@@ -142,6 +142,13 @@ describe("picking a window", () => {
     expect(screen.getByRole("status")).toHaveTextContent("No windows to capture on this display");
   });
 
+  it("says the list could not be read, not that it is empty", async () => {
+    vi.mocked(areaWindows).mockRejectedValue("window list task failed");
+    await open();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not list the windows. Press Space to select an area.");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("is reached from the All-In-One bar, and left the same way", async () => {
     await open("all");
     const button = (name: string) => screen.getByRole("button", { name });
