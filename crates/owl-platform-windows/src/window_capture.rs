@@ -87,7 +87,9 @@ fn fill_undrawn_edges(image: &mut CapturedImage, line: usize) {
 /// How thick a line Windows draws round a window with this `style`. Windows
 /// reports a thickness even for windows it draws no line round: those without a
 /// title bar or resize border, and maximised ones.
-fn frame_line(style: u32, maximized: bool, reported: u32) -> usize {
+fn frame_line(style: u32, maximized: bool, reported: Option<u32>) -> usize {
+    // Windows 10 has no way to say how thick its line is: it is one pixel.
+    let reported = reported.unwrap_or(1);
     // WS_CAPTION (both its bits) and WS_THICKFRAME.
     const CAPTION: u32 = 0x00C0_0000;
     const RESIZABLE: u32 = 0x0004_0000;
@@ -169,8 +171,7 @@ mod imp {
         )
     }
 
-    /// The line Windows draws round this window; none before Windows 11, which
-    /// cannot say.
+    /// The line Windows draws round this window.
     fn line_round(hwnd: HWND) -> usize {
         let mut reported = 0u32;
         // SAFETY: `reported` is a writable u32 of the size passed.
@@ -182,13 +183,10 @@ mod imp {
                 std::mem::size_of::<u32>() as u32,
             )
         };
-        if asked.is_err() {
-            return 0;
-        }
         // SAFETY: these queries only read the state of the window.
         let (style, maximized) =
             unsafe { (GetWindowLongPtrW(hwnd, GWL_STYLE), IsZoomed(hwnd).as_bool()) };
-        frame_line(style as u32, maximized, reported)
+        frame_line(style as u32, maximized, asked.is_ok().then_some(reported))
     }
 
     pub(super) fn capture_window(
@@ -385,12 +383,15 @@ mod tests {
         const CAPTION: u32 = 0x00C0_0000;
         const RESIZABLE: u32 = 0x0004_0000;
         const THIN_BORDER: u32 = 0x0080_0000;
-        assert_eq!(frame_line(CAPTION, false, 1), 1);
-        assert_eq!(frame_line(RESIZABLE, false, 2), 2);
+        assert_eq!(frame_line(CAPTION, false, Some(1)), 1);
+        assert_eq!(frame_line(RESIZABLE, false, Some(2)), 2);
         // Windows reports a thickness for these too, but draws nothing.
-        assert_eq!(frame_line(0, false, 1), 0);
-        assert_eq!(frame_line(THIN_BORDER, false, 1), 0);
-        assert_eq!(frame_line(CAPTION | RESIZABLE, true, 1), 0);
+        assert_eq!(frame_line(0, false, Some(1)), 0);
+        assert_eq!(frame_line(THIN_BORDER, false, Some(1)), 0);
+        assert_eq!(frame_line(CAPTION | RESIZABLE, true, Some(1)), 0);
+        // Windows 10 cannot say how thick its line is; it is one pixel.
+        assert_eq!(frame_line(CAPTION, false, None), 1);
+        assert_eq!(frame_line(0, false, None), 0);
     }
 
     #[test]
